@@ -28,7 +28,7 @@ use library::matcher::{Clues, Found, Match, match_table};
 use library::plan::{Layout, There, plan, there};
 use library::vps::{self, Database, GAME_LINK};
 
-const USAGE: &str = "usage: vpi-library identify <file or folder> | match <table.vpx>... [--explain] | match-all <folder> [--compare <tested-tables.md>] [--key <links.md>] [--report <file.md>] | fetch | copy-out <drop> <its file> <to> | drop <files or folders>... | scores <table.vpx>... | script-options <table.vpx>... | physics <table.vpx>... | remove-plan <part of a name> | pup [<pack folder>...] | dmd-places <folder or table>... [--pictures <folder>] | guide <a saved guide page>...   [--vps <vpsdb.json>]";
+const USAGE: &str = "usage: vpi-library identify <file or folder> | match <table.vpx>... [--explain] | match-all <folder> [--compare <tested-tables.md>] [--key <links.md>] [--report <file.md>] | fetch | copy-out <drop> <its file> <to> | drop <files or folders>... [--on <part of a table's name>] | scores <table.vpx>... | script-options <table.vpx>... | physics <table.vpx>... | remove-plan <part of a name> | pup [<pack folder>...] | dmd-places <folder or table>... [--pictures <folder>] | guide <a saved guide page>...   [--vps <vpsdb.json>]";
 
 fn main() -> std::process::ExitCode {
     match run() {
@@ -52,6 +52,7 @@ fn run() -> Result<(), String> {
     let key = take("--key").map(PathBuf::from);
     let report = take("--report").map(PathBuf::from);
     let pictures = take("--pictures").map(PathBuf::from);
+    let on = take("--on");
     let explain = args.iter().position(|a| a == "--explain").map(|at| args.remove(at)).is_some();
     let command = args.first().cloned().ok_or(USAGE)?;
     let rest: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
@@ -114,7 +115,7 @@ fn run() -> Result<(), String> {
                 return Err(USAGE.into());
             }
             let db = load(vps_path.as_deref())?;
-            drop_report(&rest, &db)
+            drop_report(&rest, &db, on.as_deref())
         }
         "health" => {
             // every installed table's health check, as its page shows it: what isn't right
@@ -915,7 +916,9 @@ fn read_tested_tables(path: &Path) -> Result<Vec<(String, Ids)>, String> {
 /// A drop sorted out as the app's drop window shows it, the library's tables known (from what the
 /// app remembers of them): its downloads, each one's table or the table it's for, its rows. Nothing
 /// is copied.
-fn drop_report(paths: &[PathBuf], db: &Database) -> Result<(), String> {
+/// A drop sorted as the drop window sorts it, nothing copied: `on`, part of a library table's file
+/// name, sorts it as dropped on that table's page.
+fn drop_report(paths: &[PathBuf], db: &Database, on: Option<&str>) -> Result<(), String> {
     // the library's tables as the app remembers them, brought up to date as the app does
     let path = library::installed::Remembered::default_path().ok_or("no APPDATA folder")?;
     let mut remembered = library::installed::Remembered::load(&path);
@@ -935,10 +938,26 @@ fn drop_report(paths: &[PathBuf], db: &Database) -> Result<(), String> {
                 helpers: read.helpers.clone(),
                 music: read.music.clone(),
                 file: Some(PathBuf::from(path)),
+                future_pinball: false,
+                waiting: false,
             }
         })
         .collect();
-    let downloads = library::drop::inspect(paths, db, &known, &Layout::reference(), library::drop::Tie::Found, &[]);
+    let dropped_on = match on {
+        Some(part) => {
+            let part = part.to_lowercase();
+            Some(known.iter().find(|k| k.stem.to_lowercase().contains(&part)).ok_or_else(|| format!("no table in the library named with “{part}”"))?)
+        }
+        None => None,
+    };
+    let tie = match dropped_on {
+        Some(k) => library::drop::Tie::On(k),
+        None => library::drop::Tie::Found,
+    };
+    let mut downloads = library::drop::inspect(paths, db, &known, &Layout::reference(), tie, &[]);
+    // one table's POVs, settings or physics across the drop: one plays, the others its versions, as
+    // the app's drop window settles them
+    library::drop::versions_apart(&mut downloads);
     println!("{} download(s), {} tables in the library known", downloads.len(), known.len());
     for d in &downloads {
         println!();
@@ -984,6 +1003,8 @@ fn drop_report(paths: &[PathBuf], db: &Database) -> Result<(), String> {
             }
         }
     }
+    // the archives inside downloads: their passing copies taken away
+    library::drop::let_go(downloads.iter().map(|d| d.source.as_path()));
     Ok(())
 }
 

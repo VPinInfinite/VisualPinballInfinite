@@ -44,6 +44,8 @@ pub mod scripts_1080;
 pub mod settings_1080;
 pub mod table;
 pub mod test;
+pub mod versions;
+pub mod waiting;
 pub mod vps;
 pub mod vpx;
 pub mod vpx_addon;

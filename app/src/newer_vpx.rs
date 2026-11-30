@@ -62,7 +62,7 @@ fn run(app: &AppHandle) {
     if app.state::<Option<crate::shot::Shot>>().is_some() {
         return;
     }
-    let (vpx, build, todo) = {
+    let (vpx, build, todo, layout) = {
         let shared = app.state::<Shared>();
         let st = shared.0.lock().unwrap();
         let Some((vpx, build)) = st.layout.as_ref().and_then(newest_10_8_1) else { return };
@@ -71,7 +71,7 @@ fn run(app: &AppHandle) {
             .iter()
             .filter_map(|k| st.tables.iter().find(|t| crate::library::key(&t.path) == *k).map(|t| (k.clone(), t.path.clone(), t.stem.clone())))
             .collect();
-        (vpx, build, todo)
+        (vpx, build, todo, st.layout.clone())
     };
     if todo.is_empty() {
         return;
@@ -83,7 +83,11 @@ fn run(app: &AppHandle) {
             std::thread::sleep(Duration::from_secs(5));
         }
         task.step(n as u32, Some(format!("Trying {name} in VPX {} build {build}", vpx.line())));
-        let report = ::library::vpx_test::test(&vpx, path, &vpi_settings::vpx_settings_text());
+        let report = {
+            // VPinMAME's folders where its script reads them, as for a game
+            let _vpinmame_folders = crate::vpm_folders::for_game(path, layout.as_ref());
+            ::library::vpx_test::test(&vpx, path, &vpi_settings::vpx_settings_text())
+        };
         let plays = report.look != "bad";
         {
             let shared = app.state::<Shared>();

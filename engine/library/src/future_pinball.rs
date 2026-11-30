@@ -47,6 +47,13 @@ impl Install {
     pub fn tables_folder(&self) -> PathBuf {
         self.folder.join("Tables")
     }
+
+    /// Where Future Pinball keeps the table `table`'s saved games and high scores between plays,
+    /// made at its first play: `fpRAM\<table>.fpRAM`, named for the table's file.
+    pub fn saved_games(&self, table: &Path) -> PathBuf {
+        let stem = table.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        self.folder.join("fpRAM").join(format!("{stem}.fpRAM"))
+    }
 }
 
 /// Where Future Pinball is: the folder the settings name (`named`), where it's there; else beside
@@ -95,17 +102,23 @@ pub fn tables(install: &Install) -> Vec<PathBuf> {
 /// 2.0)`), is matched by its own name too, what comes before its first ` - ` or `(`, the nearer
 /// match kept.
 pub fn matched<'a>(db: &'a Database, table: &Path) -> Option<(&'a Game, Option<&'a TableFile>)> {
-    let name = table.file_stem()?.to_string_lossy().into_owned();
+    let found = match_of(db, table.file_stem()?.to_string_lossy().as_ref());
+    found.game.filter(|_| found.distance <= matcher::NOT_FOUND).map(|g| (g, found.table_file))
+}
+
+/// The match `matched` takes, for a table file's stem (`name`), with how near and how sure it is:
+/// a drop shows it as a VPX table's.
+pub fn match_of<'a>(db: &'a Database, name: &str) -> matcher::Match<'a> {
     let by = |file_name: &str| matcher::match_table_as(db, &matcher::Clues { file_name: file_name.to_string(), ..Default::default() }, &[FORMAT]);
-    let mut found = by(&name);
-    let own = own_name(&name);
+    let mut found = by(name);
+    let own = own_name(name);
     if found.distance > matcher::CONFIRMING && own != name && !own.is_empty() {
         let by_own = by(&own);
         if by_own.game.is_some() && by_own.distance < found.distance {
             found = by_own;
         }
     }
-    found.game.filter(|_| found.distance <= matcher::NOT_FOUND).map(|g| (g, found.table_file))
+    found
 }
 
 /// A table file's own name where it gives no maker and year: what comes before its first ` - ` or
@@ -379,9 +392,78 @@ pub fn play_command(install: &Install, table: &Path) -> std::process::Command {
     command
 }
 
+/// DMD Extensions' mirror of a table's score display, where it's set up beside Future Pinball as
+/// Future Pinball's guides set it up (TerryRed's): its program (`dmdext.exe`), its settings
+/// (`DmdDevice.ini`), and FP Intercept's `OpenGL32.dll` beside Future Pinball's program, which hands
+/// it the DMD's frames through a pipe (DMD Extensions' `FutureDmdSink`, its `futuredmd` pipe).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DmdMirror {
+    pub program: PathBuf,
+    pub settings: Option<PathBuf>,
+    pub folder: PathBuf,
+}
+
+/// DMD Extensions' mirror for `install`, where its program and FP Intercept are both there.
+pub fn dmd_mirror(install: &Install) -> Option<DmdMirror> {
+    let folder = &install.folder;
+    // without FP Intercept, Future Pinball hands it no frames
+    if !folder.join("OpenGL32.dll").is_file() {
+        return None;
+    }
+    let program = [folder.join("dmdext.exe"), folder.join("dmdext").join("dmdext.exe")].into_iter().find(|p| p.is_file())?;
+    let settings = [folder.join("DmdDevice.ini"), folder.join("dmdext").join("DmdDevice.ini")].into_iter().find(|p| p.is_file());
+    Some(DmdMirror { program, settings, folder: folder.clone() })
+}
+
+/// The mirror started for a game, as Future Pinball's guides start it (`DMDExt_FP.BAT`): from Future
+/// Pinball's folder, its frames from Future Pinball (`--source=futurepinball`), quitting once the
+/// table has ended (`-q`), 60 frames a second, its settings file in place of the command line's
+/// (`--use-ini`), the game named for its own settings in it (`-g`); with no window of its own but
+/// its virtual DMD's.
+pub fn dmd_mirror_command(mirror: &DmdMirror, game: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(&mirror.program);
+    command.current_dir(&mirror.folder).args(["mirror", "--source=futurepinball", "-q", "--fps", "60"]);
+    if let Some(ini) = &mirror.settings {
+        command.arg(format!("--use-ini={}", ini.display()));
+    }
+    if !game.is_empty() {
+        command.arg("-g").arg(game);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: its console unseen
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dmd_extensions_mirror_found_beside_future_pinball_and_started_as_its_guides_start_it() {
+        let dir = std::env::temp_dir().join(format!("vpi-fp-dmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dmdext")).unwrap();
+        std::fs::write(dir.join(PROGRAM), b"").unwrap();
+        let install = Install { folder: dir.clone(), loader: None };
+        std::fs::write(dir.join("dmdext.exe"), b"").unwrap();
+        // no FP Intercept: no frames, no mirror
+        assert_eq!(dmd_mirror(&install), None);
+        std::fs::write(dir.join("OpenGL32.dll"), b"").unwrap();
+        std::fs::write(dir.join("dmdext").join("DmdDevice.ini"), b"[virtualdmd]\nenabled = true\n").unwrap();
+        let m = dmd_mirror(&install).unwrap();
+        assert_eq!((m.program.clone(), m.settings.clone()), (dir.join("dmdext.exe"), Some(dir.join("dmdext").join("DmdDevice.ini"))));
+        let c = dmd_mirror_command(&m, "RetroFlair");
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..5], ["mirror", "--source=futurepinball", "-q", "--fps", "60"]);
+        assert!(args[5].starts_with("--use-ini=") && args[5].ends_with("DmdDevice.ini"));
+        assert_eq!(args[6..], ["-g", "RetroFlair"]);
+        assert_eq!(c.get_current_dir(), Some(dir.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn bams_open_composite_loader_told_from_its_steamvr_one() {

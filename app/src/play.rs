@@ -61,9 +61,13 @@ enum Run {
 }
 
 /// PLAY: `asked`, as it stands, Play Hardcore — what makes it softcore set aside for the game
-/// (`hardcore`) — or Play Softcore, its achievements kept as softcore whatever it plays as.
-pub fn play(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, asked: Asked) -> Result<(), String> {
-    start(app, id, preset, stay, Run::Play(asked))
+/// (`hardcore`) — or Play Softcore, its achievements kept as softcore whatever it plays as. In VR,
+/// the table's VR build in its place (`vr_build_for`); `own_tab`, a table file picked on its own
+/// tab of its table's page.
+pub fn play(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, asked: Asked, own_tab: bool) -> Result<(), String> {
+    let run = Run::Play(asked);
+    let vr = vr_build_for(app, id, &run, own_tab);
+    start(app, vr.as_deref().unwrap_or(id), preset, stay, run)
 }
 
 /// The table played to try a layout of its PinUP pack, written down in `trying`: not counted as a
@@ -74,8 +78,9 @@ pub fn try_layout(app: &AppHandle, id: &str, trying: PathBuf) -> Result<(), Stri
 
 /// PLAY in a VR headset, this game alone, whatever Settings › VR says: VPX's BGFX program, 10.8.1
 /// or newer, with its VR on in the game's copy of its settings.
-pub fn play_vr(app: &AppHandle, id: &str, stay: bool) -> Result<(), String> {
-    start(app, id, None, stay, Run::Vr)
+pub fn play_vr(app: &AppHandle, id: &str, stay: bool, own_tab: bool) -> Result<(), String> {
+    let vr = vr_build_for(app, id, &Run::Vr, own_tab);
+    start(app, vr.as_deref().unwrap_or(id), None, stay, Run::Vr)
 }
 
 /// The table played with its score display's frames recorded for colouring it, into `dump`:
@@ -306,7 +311,7 @@ fn now_ms() -> i64 {
 /// asked for (`app_menu`). Played in VR (`vr`, or VPX's switch always on): VPX's VR switched on for
 /// the game, its sharpening off (it draws a line in the headset); and wherever VPX may play it in
 /// VR, the headset's resolution kept for the VR program it plays with (`vr::res_factor_change`).
-fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, recording: bool, app_menu: bool, vr: bool) -> Vec<Change> {
+fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, recording: bool, app_menu: bool, vr: bool, vr_room: bool) -> Vec<Change> {
     let main = vpi_settings::read_all();
     let mut changes = Vec::new();
     if !vpx.has_addons() {
@@ -320,6 +325,11 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
         // the outputs numbered as VPX's own process lists them: Windows keeps an output of its own
         // for its program (`sound::route_older`), which DirectSound lists second there
         changes.extend(::library::settings_1080::changes(&main, &own, &crate::sound::direct_sound_outputs_for(&vpx.program), crate::sound::default_output().as_deref()));
+        // its log written, as VPX's newer builds always write theirs (`vpinball.log` in its folder):
+        // what the notes after a game read, and what a problem report takes
+        if vpi_settings::get(&own, "Editor", "EnableLog").map(str::trim) != Some("1") {
+            changes.push(Change::set("Editor", "EnableLog", "1"));
+        }
         return changes;
     }
     let preset_text = match preset.filter(|p| !p.trim().is_empty()) {
@@ -364,6 +374,11 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
         && let Some(change) = crate::vr::res_factor_change(&main)
     {
         changes.push(change);
+    }
+    // a table with a VR room of its own, made for VR or for both, has its own backglass in it: VPX's
+    // added one left out for its game, as for the screens it changes nothing
+    if (vr || vr_may_start(vpx, &main)) && vr_room && vpi_settings::get(&main, "PlayerVR", "AddBackglass").and_then(vpi_settings::vpx_bool) == Some(true) {
+        changes.push(Change::set("PlayerVR", "AddBackglass", 0));
     }
     // VPX's sharpening draws a line in the headset: off for a game in VR, the screens keeping theirs
     let always_vr = vpi_settings::get(&main, "PlayerVR", "AskToTurnOn").and_then(vpi_settings::vpx_int) == Some(0);
@@ -434,6 +449,32 @@ fn vpx_for_vr(layout: Option<&::library::plan::Layout>) -> Result<::library::vpx
 /// Whether a VPX program is its BGFX one, the one that plays in VR.
 fn is_bgfx(program: &Path) -> bool {
     program.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(::library::vpx::PROGRAMS[0]))
+}
+
+/// The table file to play in the table `id`'s place (`builds::vr_build_for`) where the game plays
+/// in VR: Play it in VR, VPX's switch always on, or on where a headset answers as VPX would ask
+/// (asked here only for a table with another to play, as VPX's own check comes later). None
+/// otherwise.
+fn vr_build_for(app: &AppHandle, id: &str, run: &Run, own_tab: bool) -> Option<String> {
+    let shared = app.state::<Shared>();
+    let (edition, layout) = {
+        let st = shared.0.lock().unwrap();
+        let edition = crate::builds::vr_build_for(&st, id, own_tab)?;
+        let layout = st.tables.iter().find(|t| t.id == id).and_then(|t| crate::library::layout_for(&st, &t.path)).or_else(|| st.layout.clone());
+        (edition, layout)
+    };
+    let in_vr = match run {
+        Run::Vr => true,
+        _ => {
+            let vpx = vpx_to_play(layout.as_ref()).ok()?;
+            let settings = vpi_settings::parse_ini(&::library::vpx::settings_text(&vpx));
+            vr_always(&vpx, &settings) || (vr_autodetect(&vpx, &settings) && vpx.program.parent().map(crate::vr::check_in).is_some_and(|c| c.ready))
+        }
+    };
+    if in_vr {
+        eprintln!("in VR its VR build plays, {edition}, in the place of {id}");
+    }
+    in_vr.then_some(edition)
 }
 
 /// Whether VPX's VR switch is always on (`[PlayerVR]` `AskToTurnOn` 0), in its BGFX program.
@@ -563,6 +604,10 @@ struct Prepared {
 fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) -> Result<(), String> {
     let shared = app.state::<Shared>();
     let counted = matches!(run, Run::Play(_) | Run::Vr | Run::Record(_));
+    // a page made for its game before its table file: nothing to play yet
+    if shared.0.lock().unwrap().tables.iter().any(|t| t.id == id && t.waiting) {
+        return Err("Its table file isn't here yet: get one from Table files on VPS on its page, or drop yours onto its page.".into());
+    }
     // a Future Pinball table: played in Future Pinball, through BAM
     let fp = shared.0.lock().unwrap().tables.iter().find(|t| t.id == id && ::library::future_pinball::is_table(&t.path)).map(|t| t.path.clone());
     if let Some(path) = fp {
@@ -603,7 +648,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         _ => vpx_to_play(layout.as_ref())?,
     };
     let prefs = ::library::vpx::prefs_override();
-    let (path, name, at, rom, saved_under, achievements, rom_only) = {
+    let (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room) = {
         let mut st = shared.0.lock().unwrap();
         if st.playing.is_some() {
             return Err("A table is playing already.".into());
@@ -619,11 +664,14 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             Run::TryLayout(_) => None,
         };
         let (path, name, rom, saved_under) = (t.path.clone(), t.stem.clone(), t.holds.rom_set.clone(), t.read.saved_under.clone());
+        // its PinUP pack, for its VR layout in a game in VR; whether it brings a VR room of its own
+        let pup_pack = t.holds.pup_pack.clone();
+        let vr_room = matches!(crate::builds::made_for(&st, t).key(), "vr" | "hybrid");
         // Play Hardcore keeps a script beside it that only changes its ROM
         let rom_only = matches!(run, Run::Play(Asked::Hardcore)) && crate::achievements::only_its_rom_changed_in(&st, t);
         st.playing = Some(id.to_string());
         let at = if counted { library::record_play(&mut st, &path) } else { 0 };
-        (path, name, at, rom, saved_under, achievements, rom_only)
+        (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room)
     };
     let recording = match &run {
         Run::Record(dump) => Some(dump.clone()),
@@ -631,6 +679,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
     };
     let hardcore = matches!(run, Run::Play(Asked::Hardcore));
     let vr_asked = matches!(run, Run::Vr);
+    let trying_layout = matches!(run, Run::TryLayout(_));
     let prepared = (|| -> Result<Prepared, String> {
         // the add-ons VPX plays with, decided the first time, and the folders they look in: VPX
         // 10.8.1's, as 10.8.0 takes none
@@ -665,7 +714,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         // Play Hardcore: what makes it softcore set aside for the game
         let (table_ini, hardcore_changes) = if hardcore { crate::hardcore::set_aside(&path, rom.as_deref(), rom_only, &vpi_settings::parse_ini(&vpx_settings))? } else { (None, Vec::new()) };
         // VPX's settings for this game alone, where a preset, a recording or Play Hardcore changes them
-        let mut changes = run_changes(&vpx, &path, preset, recording.is_some(), crate::pause_menu::ours(&app), matches!(run, Run::Vr));
+        let mut changes = run_changes(&vpx, &path, preset, recording.is_some(), crate::pause_menu::ours(&app), matches!(run, Run::Vr), vr_room);
         changes.extend(hardcore_changes);
         let ini = if changes.is_empty() {
             None
@@ -720,6 +769,10 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
     std::thread::Builder::new()
         .name("vpx".into())
         .spawn(move || {
+            // VPinMAME's folders where a table's script reads them from Windows' registry, written
+            // for the game — its machine's first start too — where the classic VPinMAME isn't
+            // installed, and taken out when it ends
+            let _vpinmame_folders = crate::vpm_folders::for_game(&path, layout.as_ref());
             // in 10.8.1's capture mode, whichever VPX plays: the machine's memory is where both keep it
             if let Some(quiet) = first_start.then(|| vpx_with_addons(layout.as_ref(), "A machine's first start").ok()).flatten() {
                 let _ = app.emit("vpx-first-start", &name);
@@ -790,6 +843,15 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                 }
             }
             let in_vr = vr_asked || (vr_may_start(&vpx, &vpx_settings_now) && !no_headset);
+            // a game in VR: the table's PinUP pack's VR layout in its place for the game, where it
+            // offers one, its own files put back after the game
+            if in_vr
+                && !trying_layout
+                && let Some(pack) = &pup_pack
+                && let Some(file) = crate::pup_packs::vr_layout_for_game(pack)
+            {
+                eprintln!("{name}: its PinUP pack's VR layout, {file}, in place for the game");
+            }
             // the VR program chosen for VPX in Settings › VR, for its game alone, Windows' own left as
             // it is
             if in_vr && let Some(runtime) = crate::vr::chosen() {

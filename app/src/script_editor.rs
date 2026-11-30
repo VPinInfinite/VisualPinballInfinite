@@ -160,9 +160,12 @@ pub fn check(vpx: &::library::vpx::Vpx, table: &Path, text: &str, crlf: bool) ->
         std::fs::copy(&file, dir.join("before.vbs")).map_err(|e| format!("The script beside the table couldn't be kept aside: {e}"))?;
     }
     std::fs::write(dir.join("put back.txt"), format!("{}\n{}\n", file.display(), if had { "kept" } else { "new" })).map_err(|e| e.to_string())?;
+    // VPinMAME's folders where the script reads them, as for a game
+    let vpinmame_folders = crate::vpm_folders::for_game(table, None);
     let found = std::fs::write(&file, if crlf { text.replace('\n', "\r\n") } else { text.to_string() })
         .map_err(|e| format!("{}: {e}", file.display()))
         .and_then(|_| ::library::vpx_test::check(vpx, table, &vpi_settings::vpx_settings_text()));
+    drop(vpinmame_folders);
     put_back_checked()?;
     let (errors, failed) = found?;
     Ok(Checked { problems: errors.into_iter().map(|e| Problem { line: e.line, column: e.column, text: e.text }).collect(), failed })

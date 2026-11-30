@@ -218,6 +218,10 @@ pub(crate) fn version_place(dir: &Path, table: &str, ext: &str, size: u64, given
     place(n, ext)
 }
 
+/// A pack named, by the table's script or the download, as no folder can be (a name that climbs
+/// out of its folder, `..`, or holds a separator or a drive): left for the user to place.
+const NO_FOLDER: &str = "its name isn't one a folder can take: yours to place";
+
 pub fn plan(contents: &Contents, source: &Source, table: Option<&str>, rom: Option<&str>, pup: Option<&str>, helpers: &[String], layout: &Layout) -> Vec<Step> {
     let mut steps = Vec::new();
     // a table's backglasses: the one that plays named for it, the first not named as an alternative;
@@ -367,16 +371,29 @@ pub fn plan(contents: &Contents, source: &Source, table: Option<&str>, rom: Opti
                     Some(_) => format!("the pack's folder `{pack}` named `{name}`, as its table's script asks PinUP for it"),
                     None => format!("the pack's folder `{pack}` named for the game, `{name}`"),
                 });
-                (Some(layout.pup_videos.join(&name).join(below(root, p))), note)
+                if crate::installed::plain_name(&name) { (Some(layout.pup_videos.join(&name).join(below(root, p))), note) } else { (None, Some(NO_FOLDER.into())) }
             }
+            Kind::AltSound if !crate::installed::plain_name(&rom_or(contents.altsound_folder.as_deref().unwrap_or("").rsplit('/').next().unwrap_or(""))) => (None, Some(NO_FOLDER.into())),
             Kind::AltSound => {
-                let folder = contents.altsound_folder.as_deref().unwrap_or("");
-                let pack = folder.rsplit('/').next().unwrap_or("").to_string();
-                (Some(layout.vpinmame.join("altsound").join(rom_or(&pack)).join(below(folder, p))), None)
+                let main = contents.altsound_folder.as_deref().unwrap_or("");
+                let pack = main.rsplit('/').next().unwrap_or("").to_string();
+                let place = layout.vpinmame.join("altsound").join(rom_or(&pack));
+                match contents.altsound_pack_of(p) {
+                    // another pack of the download, kept beside the one that plays as a version of it
+                    Some((k, folder)) if k > 0 => {
+                        // the number the pack there now takes, kept aside for the new one, left to it
+                        let aside = usize::from(place.exists());
+                        let id = crate::versions::next_ids(&place, (contents.altsound_more.len() + aside) as u32)[k - 1 + aside];
+                        let kept = crate::versions::kept_folder(&place).unwrap_or_else(|| place.clone()).join(id.to_string());
+                        (Some(kept.join(below(folder, p))), Some("another version of its AltSound pack, kept beside the one that plays: choose which plays on the table's page".into()))
+                    }
+                    _ => (Some(place.join(below(main, p))), None),
+                }
             }
             Kind::Colouring(_) => {
                 let stem = named(p).rsplit_once('.').map_or(named(p), |(s, _)| s.to_string());
-                (Some(layout.vpinmame.join("altcolor").join(rom_or(&stem)).join(named(p))), None)
+                let name = rom_or(&stem);
+                if crate::installed::plain_name(&name) { (Some(layout.vpinmame.join("altcolor").join(name).join(named(p))), None) } else { (None, Some(NO_FOLDER.into())) }
             }
             Kind::DmdFolder => {
                 let folder = contents.dmd_folder.as_deref().unwrap_or("");

@@ -47,7 +47,7 @@
   ]);
   const shown = $derived((groups.find(([k]) => k === showing)?.[2] ?? []).slice().sort((a, b) => a.t.name.localeCompare(b.t.name)));
   const number = (n) => (n == null ? '' : n.toLocaleString());
-  const KIND = { machine: 'Its machine’s memory', script: 'Its script', none: '—' };
+  const KIND = { machine: 'Its machine’s memory', script: 'Its script', fp: 'Future Pinball', none: '—' };
 </script>
 
 <div class="page" data-loading={all || problem ? undefined : ''}>

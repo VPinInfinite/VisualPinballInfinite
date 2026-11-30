@@ -15,44 +15,59 @@
   // others say so, and one still to build is `later`. A part says
   // which tables it sets (`for`: vpx, fp, both), and the page too (`tag`), shown where Future
   // Pinball is found.
+  // For one table (`table`): its own settings, kept in its own settings file beside it, which VPX
+  // reads over every table's — each row showing the table's where it sets one, else every table's,
+  // marked and taken back to every table's row by row; a setting set as every table has it isn't
+  // its own. An option taking a setting out that every table's sets can't be the table's alone
+  // (VPX reads every table's where its file says nothing). A row or part for every table alone
+  // (`allTables`) isn't shown for one, and a part may have its own words for one (`oneName`,
+  // `oneNote`, else none). `picker`: the page's For, every table or one.
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
   import ForTag from './ForTag.svelte';
+  import TableScope from './TableScope.svelte';
   import { notice } from './store.svelte.js';
 
   // `kept`: where its settings are kept, said in place of the settings file's place
-  let { title, lead, parts, custom = {}, after = null, kept = null, tag = null } = $props();
+  let { title, lead, parts, custom = {}, after = null, kept = null, tag = null, table = null, picker = false, onclose = null } = $props();
 
   let view = $state(null);
+  // every table's: each setting's value; one table's: its own, where it sets one
   let draft = $state(null);
-  let saved = $state('');
+  // one table's: every table's values, which count where its own file says nothing
+  let main = $state(null);
+  let base = $state({});
   let busy = $state(false);
   let problem = $state('');
 
-  const changed = $derived(!!draft && JSON.stringify(draft) !== saved);
+  // a draft as text, the same whatever order its settings were set in
+  const text = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+  const changed = $derived(!!draft && text(draft) !== text(base));
 
-  // every setting the rows read, `Section/Name`
-  const keys = $derived.by(() => {
-    const all = new Set();
-    for (const p of parts) {
-      for (const r of p.rows) {
-        if (r.key) all.add(r.key);
-        for (const k of r.keys || []) all.add(k);
-        for (const o of r.options || []) if (o.set) Object.keys(o.set).forEach((k) => all.add(k));
-      }
-    }
-    return [...all];
-  });
+  // the settings a row reads, `Section/Name`
+  const rowKeys = (r) => [r.key, ...(r.keys || []), ...(r.options || []).flatMap((o) => (o?.set ? Object.keys(o.set) : []))].filter(Boolean);
+  // every setting the rows read
+  const keys = $derived([...new Set(parts.flatMap((p) => p.rows.flatMap(rowKeys)))]);
+  // the parts and rows shown: for one table, those that can be its own
+  const shownParts = $derived(table ? parts.filter((p) => !p.allTables).map((p) => ({ ...p, rows: p.rows.filter((r) => !r.allTables) })).filter((p) => p.rows.length) : parts);
+  // how many of the page's settings the table sets
+  const ownCount = $derived(table && draft ? shownParts.flatMap((p) => p.rows).filter((r) => rowKeys(r).some((k) => k in draft)).length : 0);
 
   async function load() {
     problem = '';
     try {
       const list = keys;
-      const v = await invoke('ini_values', { keys: list.map((k) => ({ section: k.split('/')[0], name: k.split('/').slice(1).join('/') })) });
+      const v = await invoke('ini_values', { keys: list.map((k) => ({ section: k.split('/')[0], name: k.split('/').slice(1).join('/') })), table: table?.id ?? null });
       view = v;
-      draft = Object.fromEntries(list.map((k, i) => [k, v.values[i]]));
-      saved = JSON.stringify(draft);
+      if (table) {
+        main = Object.fromEntries(list.map((k, i) => [k, v.values[i]]));
+        draft = Object.fromEntries(list.map((k, i) => [k, v.own?.[i] ?? null]).filter(([, x]) => x !== null));
+      } else {
+        main = null;
+        draft = Object.fromEntries(list.map((k, i) => [k, v.values[i]]));
+      }
+      base = $state.snapshot(draft);
     } catch (e) {
       problem = String(e);
     }
@@ -62,13 +77,15 @@
   async function save() {
     busy = true;
     try {
-      const before = JSON.parse(saved);
-      const sets = Object.keys(draft)
+      const before = base;
+      // one table's: a setting it no longer sets taken out of its file, to follow every table's
+      const sets = [...new Set([...Object.keys(before), ...Object.keys(draft)])]
         .filter((k) => draft[k] !== before[k])
-        .map((k) => ({ section: k.split('/')[0], name: k.split('/').slice(1).join('/'), value: draft[k] }));
-      await invoke('save_ini_values', { sets });
-      saved = JSON.stringify(draft);
-      notice('Saved. Tables started from now on play this way.', { kind: 'done' });
+        .map((k) => ({ section: k.split('/')[0], name: k.split('/').slice(1).join('/'), value: k in draft ? draft[k] : null }));
+      await invoke('save_ini_values', { sets, table: table?.id ?? null });
+      base = $state.snapshot(draft);
+      if (table) view.tableExists = true;
+      notice(table ? `Saved. ${table.short} plays this way from now on.` : 'Saved. Tables started from now on play this way.', { kind: 'done' });
     } catch (e) {
       notice(String(e), { kind: 'problem' });
     }
@@ -76,11 +93,28 @@
   }
 
   function undo() {
-    draft = JSON.parse(saved);
+    draft = $state.snapshot(base);
   }
 
-  const get = (k) => draft?.[k] ?? null;
-  const set = (k, v) => (draft[k] = v === '' || v === undefined ? null : v);
+  // one table's: its own where it sets one, else every table's
+  const get = (k) => (table ? (draft && k in draft ? draft[k] : (main?.[k] ?? null)) : (draft?.[k] ?? null));
+  function set(k, v) {
+    const value = v === '' || v === undefined ? null : v;
+    if (!table) {
+      draft[k] = value;
+      return;
+    }
+    // what's set as every table has it, or taken out, isn't its own: it follows every table's
+    if (value === null || same(main?.[k] ?? null, value)) delete draft[k];
+    else draft[k] = value;
+  }
+  // one table's: a row it sets, and that row back to every table's
+  const ownRow = (r) => !!table && !!draft && rowKeys(r).some((k) => k in draft);
+  function follow(r) {
+    for (const k of rowKeys(r)) delete draft[k];
+  }
+  // one table's: an option taking out a setting every table's sets, which VPX can't take out for one
+  const blocked = (o) => !!table && !!o?.set && Object.entries(o.set).some(([k, want]) => (Array.isArray(want) ? want[0] : want) === null && main?.[k] != null);
   const on = (v) => v != null && ['1', 'true', 'yes', 'on'].includes(String(v).trim().toLowerCase());
   const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
   // a value as the file has it, matched against what an option says: numbers by number
@@ -97,18 +131,21 @@
   }
   // shown on or off: unset, as VPX's own default (`def`); set, as the file says, a Force…Off
   // switch the other way round
-  const toggled = (r) => {
-    const v = get(r.key);
-    return v === null ? !!r.def : r.invert ? !on(v) : on(v);
-  };
-  const toggle = (r, value) => set(r.key, (r.invert ? !value : value) ? '1' : '0');
+  const toggledOf = (r, v) => (v === null ? !!r.def : r.invert ? !on(v) : on(v));
+  const toggled = (r) => toggledOf(r, get(r.key));
+  function toggle(r, value) {
+    // one table's: switched as every table has it, it follows them
+    if (table && toggledOf(r, main?.[r.key] ?? null) === value) delete draft[r.key];
+    else set(r.key, (r.invert ? !value : value) ? '1' : '0');
+  }
   const checked = (r, id) => {
     const v = get(r.key);
     return v === null ? true : v.split(',').map((x) => x.trim().toLowerCase()).includes(id);
   };
   function check(r, id, value) {
     const now = r.options.map(([o]) => o).filter((o) => (o === id ? value : checked(r, o)));
-    set(r.key, now.length === r.options.length ? null : now.join(','));
+    // all of them: unset, but for one table where every table's names some, each named
+    set(r.key, now.length === r.options.length && !(table && main?.[r.key] != null) ? null : now.join(','));
   }
   const fmt = (r, v) => (r.fmt ? r.fmt(v) : String(v));
 </script>
@@ -116,15 +153,17 @@
 <div class="page" data-loading={draft || problem ? undefined : ''}>
   <header>
     <div class="title">
-      <h1 class="display">{title}{#if tag}<ForTag which={tag} />{/if}</h1>
-      <p>{lead}</p>
+      <h1 class="display">{table && !picker ? `${title} for ${table.short}` : title}{#if tag}<ForTag which={tag} />{/if}</h1>
+      <p>{table ? `For ${table.short} alone, kept in its own settings file over every table’s: what it doesn’t set follows them.${draft ? (ownCount ? ` It sets ${ownCount === 1 ? 'one' : ownCount} of its own here.` : ' It sets none of its own here yet.') : ''}` : lead}</p>
+      {#if picker}<TableScope {table} locked={changed || busy} />{/if}
     </div>
-    {#if draft}
-      <div class="actions">
+    <div class="actions">
+      {#if draft}
         <button type="button" class="btn ghost" onclick={undo} disabled={!changed || busy}>Undo changes</button>
         <button type="button" class="btn save" onclick={save} disabled={!changed || busy}><Icon name="check" />Save</button>
-      </div>
-    {/if}
+      {/if}
+      {#if onclose}<button type="button" class="btn icon ghost" aria-label="Close" onclick={onclose}><Icon name="x" /></button>{/if}
+    </div>
   </header>
 
   {#if problem}
@@ -132,13 +171,13 @@
   {:else if !draft}
     <p class="soft">Reading the settings…</p>
   {:else}
-    {#each parts as part (part.name)}
+    {#each shownParts as part (part.name)}
       <section class="part" aria-label={part.name}>
-        <h2 class="partname">{part.name}{#if part.for}<ForTag which={part.for} />{/if}</h2>
-        {#if part.note}<p class="note">{part.note}</p>{/if}
+        <h2 class="partname">{(table && part.oneName) || part.name}{#if part.for}<ForTag which={part.for} />{/if}</h2>
+        {#if table ? part.oneNote : part.note}<p class="note">{table ? part.oneNote : part.note}</p>{/if}
         <div class="rows">
           {#each part.rows.filter((r) => !r.when || r.when(get)) as r (r.label)}
-            <div class="row" class:later={r.later}>
+            <div class="row" class:later={r.later} class:mine={ownRow(r)}>
               <span class="name">{r.label}{#if r.later}<span class="pill tobuild">To build</span>{/if}</span>
               <span class="ctl">
                 {#if r.kind === 'choice'}
@@ -146,11 +185,11 @@
                   {#if r.select}
                     <select class="select long" value={at} disabled={r.later} onchange={(e) => choose(r, Number(e.currentTarget.value))} aria-label={r.label}>
                       {#if at < 0}<option value={-1}>As the settings file has it</option>{/if}
-                      {#each r.options as o, i (i)}<option value={i} disabled={o.later}>{o.label}{o.later ? ' (to build)' : ''}</option>{/each}
+                      {#each r.options as o, i (i)}<option value={i} disabled={o.later || blocked(o)}>{o.label}{o.later ? ' (to build)' : blocked(o) ? ' (set for every table)' : ''}</option>{/each}
                     </select>
                   {:else}
                     <span class="seg" role="radiogroup" aria-label={r.label}>
-                      {#each r.options as o, i (i)}<button type="button" role="radio" aria-checked={at === i} disabled={r.later || o.later} title={o.later ? 'To build' : undefined} onclick={() => choose(r, i)}>{o.label}</button>{/each}
+                      {#each r.options as o, i (i)}<button type="button" role="radio" aria-checked={at === i} disabled={r.later || o.later || blocked(o)} title={o.later ? 'To build' : blocked(o) ? 'Every table’s setting is set: VPX can’t take it out for one table' : undefined} onclick={() => choose(r, i)}>{o.label}</button>{/each}
                     </span>
                   {/if}
                 {:else if r.kind === 'toggle'}
@@ -158,7 +197,7 @@
                 {:else if r.kind === 'slider'}
                   {@const v = num(get(r.key))}
                   {#if r.unset}
-                    <label class="own"><input type="checkbox" checked={v === null} onchange={(e) => set(r.key, e.currentTarget.checked ? null : String(r.def))} />{r.unset}</label>
+                    <label class="own" title={table && main?.[r.key] != null ? 'Every table’s setting is set: VPX can’t take it out for one table' : undefined}><input type="checkbox" checked={v === null} disabled={!!table && main?.[r.key] != null} onchange={(e) => set(r.key, e.currentTarget.checked ? null : String(r.def))} />{r.unset}</label>
                   {/if}
                   <input type="range" min={r.min} max={r.max} step={r.step} value={v ?? r.def} disabled={r.unset && v === null} oninput={(e) => set(r.key, e.currentTarget.value)} aria-label={r.label} />
                   <span class="val">{v === null ? (r.unset ? '' : fmt(r, r.def)) : fmt(r, v)}</span>
@@ -174,6 +213,10 @@
                 {:else if r.kind === 'info'}
                   <span class="val">{r.text}</span>
                 {/if}
+                {#if ownRow(r)}
+                  <span class="pill this">This table</span>
+                  <button type="button" class="btn small ghost" onclick={() => follow(r)} title="Back to every table’s setting">Use every table’s</button>
+                {/if}
               </span>
               {#if r.what || r.vpx}<span class="what">{typeof r.what === 'function' ? r.what(get) : (r.what ?? '')}{#if r.vpx}<span class="vpx">{r.vpx}</span>{/if}</span>{/if}
             </div>
@@ -181,8 +224,12 @@
         </div>
       </section>
     {/each}
-    {@render after?.()}
-    <p class="file">{kept ?? `Kept in ${view.file}${view.exists ? '' : ' (made when you first save)'}.`} A table’s own settings always win over these.</p>
+    {#if !table}{@render after?.()}{/if}
+    {#if table}
+      <p class="file">Kept in {view.tableFile}{view.tableExists ? '' : ' (made when you first save)'}, beside the table: VPX reads it over every table’s settings.</p>
+    {:else}
+      <p class="file">{kept ?? `Kept in ${view.file}${view.exists ? '' : ' (made when you first save)'}.`} A table’s own settings always win over these{picker ? ': For, above, sets one table’s' : ''}.</p>
+    {/if}
   {/if}
 </div>
 
@@ -221,6 +268,9 @@
   .switch input, .own input { accent-color: var(--accent); }
   .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
   .tobuild { background: #2a2414; color: #ffd27a; }
+  /* a setting the table sets for itself, over every table's */
+  .this { background: var(--accent-bg); color: #fff; }
+  .row.mine .name { color: #fff; font-weight: 600; }
   .file { margin: 0; color: var(--faint); font-size: 13px; }
   @media (max-width: 900px) { .what { margin-left: 0; } }
 </style>

@@ -22,6 +22,7 @@ Tables needing a look have a triangle on their tile, and gather under **Needs at
 - **In both:** often something it needs is missing, such as a script it loads, the folder of its DMD's pictures and videos, or its ROM. Its page says what (above). Otherwise VPX's log says what stopped it (below), and **Report a problem with it…** in its **…** menu puts the table's details and the log in a report for us.
 - **Every table, in a VR headset or trying to:** Settings › VR's **VR** may be set to play tables in a headset. **Always** plays every table there; **When the headset is on** plays a table on your screens when the headset doesn't answer. Where VPX started a table for a headset and couldn't, the table's page says so after the game, with **Turn VR off**: see [After a game](Playing#after-a-game) and [VR](VR).
 - **A Future Pinball table:** see [Future Pinball](Future-Pinball#when-something-isnt-right).
+- **"Unable to open registry key … Visual PinMame\globals…":** some tables' scripts ask Windows where the classic VPinMAME keeps its files, which only the classic VPinMAME's own setup records. Where it isn't installed, the app records them for each game itself, naming the folders VPX's own PinMAME plays the table from, and takes them out again when the game ends, so these tables play with VPX alone and nothing stays behind. A game started from a front end doesn't get them.
 
 ## Common problems
 

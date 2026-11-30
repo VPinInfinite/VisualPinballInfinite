@@ -28,7 +28,129 @@ pub struct FpState {
     pub tables: usize,
     /// Whether Windows' fullscreen optimizations are turned off for its games (`NO_OPTIMIZATIONS`).
     pub no_optimizations: bool,
+    /// DMD Extensions' mirror of its score display, where it's set up beside it: whether it's on
+    /// (`DMD_MIRROR`); none where it isn't set up.
+    pub dmd: Option<bool>,
 }
+
+/// The setting that turns DMD Extensions' mirror of a table's score display off for its games
+/// (`[VPI] FuturePinballDmd = 0`); on where it's set up beside Future Pinball, unless turned off.
+pub const DMD_MIRROR: &str = "FuturePinballDmd";
+
+fn dmd_mirror_on() -> bool {
+    vpi_settings::get(&vpi_settings::read_all(), "VPI", DMD_MIRROR).and_then(vpi_settings::vpx_bool) != Some(false)
+}
+
+/// DMD Extensions' mirror for its games turned on or off (Settings › Library).
+#[tauri::command]
+pub fn fp_set_dmd(on: bool) -> Result<(), String> {
+    vpi_settings::save(&[if on { vpi_settings::Change::remove("VPI", DMD_MIRROR) } else { vpi_settings::Change::set("VPI", DMD_MIRROR, 0) }]).map_err(|e| e.to_string())
+}
+
+/// DMD Extensions' mirror started for a game where it's set up and on: none in VR, where its virtual
+/// DMD would show on the desktop alone.
+fn start_dmd_mirror(install: &::library::future_pinball::Install, game: &str) -> Option<std::process::Child> {
+    if !dmd_mirror_on() {
+        return None;
+    }
+    let mirror = ::library::future_pinball::dmd_mirror(install)?;
+    match ::library::future_pinball::dmd_mirror_command(&mirror, game).spawn() {
+        Ok(child) => {
+            eprintln!("DMD Extensions' mirror of its score display started: {}", mirror.program.display());
+            Some(child)
+        }
+        Err(e) => {
+            eprintln!("DMD Extensions' mirror didn't start ({}): {e}", mirror.program.display());
+            None
+        }
+    }
+}
+
+/// The mirror ended with its game: left a moment to quit by itself, as it does once the table has
+/// ended, then ended.
+fn end_dmd_mirror(mut mirror: std::process::Child) {
+    for _ in 0..30 {
+        if mirror.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = mirror.kill();
+    let _ = mirror.wait();
+}
+
+/// Where the app's Screens settings put the score display, in desktop pixels: its own window's
+/// place, or its place inside the playfield's; none where it shows nowhere.
+fn score_display_place() -> Option<(i32, i32, u32, u32)> {
+    let view = crate::screens::load().ok()?;
+    let find = |id: &str| view.settings.windows.iter().find(|w| w.id == id);
+    let screen = |name: &str| view.screens.iter().find(|s| s.name == name);
+    let w = find("scoreView")?;
+    let size = |v: i32| u32::try_from(v).ok().filter(|v| *v > 0);
+    match w.output.as_str() {
+        "window" => {
+            let s = screen(&w.screen)?;
+            if w.fullscreen {
+                return Some((s.x, s.y, size(s.width)?, size(s.height)?));
+            }
+            Some((s.x + w.x, s.y + w.y, size(w.width)?, size(w.height)?))
+        }
+        "inside" => {
+            let p = find("playfield")?;
+            let s = screen(&p.screen)?;
+            let (px, py) = if p.fullscreen { (s.x, s.y) } else { (s.x + p.x, s.y + p.y) };
+            Some((px + w.x, py + w.y, size(w.width)?, size(w.height)?))
+        }
+        _ => None,
+    }
+}
+
+/// DMD Extensions' virtual DMD kept where the app's Screens settings put the score display while a
+/// game plays, until `ended`: moved there once it shows, and again should it move (its own settings
+/// may place it anywhere; it's WPF's, placed in its own units). Looked at ten times a second until
+/// it has stayed there ten seconds, then each second. Its order among the windows left as its
+/// settings keep it (on top).
+#[cfg(windows)]
+fn keep_dmd_in_place(ended: &std::sync::atomic::AtomicBool, pid: u32, (x, y, w, h): (i32, i32, u32, u32)) {
+    use std::ffi::c_void;
+    use std::time::{Duration, Instant};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowPos(hwnd: *mut c_void, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_NOOWNERZORDER: u32 = 0x0200;
+    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+    let started = Instant::now();
+    let mut steady: Option<Instant> = None;
+    let mut said = false;
+    while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+        let calm = steady.is_some_and(|at| at.elapsed() > Duration::from_secs(10));
+        std::thread::sleep(if calm { Duration::from_secs(1) } else { Duration::from_millis(100) });
+        let Some(&(hwnd, wx, wy, ww, wh)) = crate::pause_menu::windows_of(vec![pid]).first() else {
+            // gone, or not shown yet (its window shows with the first frame)
+            if started.elapsed() > Duration::from_secs(600) {
+                return;
+            }
+            continue;
+        };
+        if (wx, wy, ww, wh) == (x, y, w as i32, h as i32) {
+            steady.get_or_insert_with(Instant::now);
+            continue;
+        }
+        steady = None;
+        // SAFETY: a window Windows found, its place set without the focus
+        unsafe { SetWindowPos(hwnd as *mut c_void, 0, x, y, w as i32, h as i32, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+        if !said {
+            eprintln!("DMD Extensions' virtual DMD moved from {wx}, {wy}, {ww} x {wh} to the score display's place, {x}, {y}, {w} x {h}");
+            said = true;
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_dmd_in_place(_ended: &std::sync::atomic::AtomicBool, _pid: u32, _place: (i32, i32, u32, u32)) {}
 
 /// The install, from the settings' folder for it (`[VPI]` `FuturePinballFolder`) and VPX's.
 pub fn install() -> Option<::library::future_pinball::Install> {
@@ -52,8 +174,11 @@ pub async fn fp_state() -> Result<FpState, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let no_optimizations = vpi_settings::get(&vpi_settings::read_all(), "VPI", NO_OPTIMIZATIONS).and_then(vpi_settings::vpx_bool) == Some(true);
         match install() {
-            Some(install) => FpState { folder: Some(install.folder.display().to_string()), bam: install.loader.is_some(), tables: ::library::future_pinball::tables(&install).len(), no_optimizations },
-            None => FpState { folder: None, bam: false, tables: 0, no_optimizations },
+            Some(install) => {
+                let dmd = ::library::future_pinball::dmd_mirror(&install).map(|_| dmd_mirror_on());
+                FpState { folder: Some(install.folder.display().to_string()), bam: install.loader.is_some(), tables: ::library::future_pinball::tables(&install).len(), no_optimizations, dmd }
+            }
+            None => FpState { folder: None, bam: false, tables: 0, no_optimizations, dmd: None },
         }
     })
     .await
@@ -170,9 +295,15 @@ fn start_game(app: &AppHandle, id: Option<&str>, table: &Path, counted: bool, re
     {
         command.env("XR_RUNTIME_JSON", manifest);
     }
+    // its score display through DMD Extensions' mirror, waiting for its frames before Future Pinball
+    // starts (its pipe's server)
+    let mirror = if vr_loader.is_none() { start_dmd_mirror(&install, &name) } else { None };
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => {
+            if let Some(m) = mirror {
+                end_dmd_mirror(m);
+            }
             put_screens_back();
             put_scaling_back();
             app.state::<Shared>().0.lock().unwrap().playing = None;
@@ -184,6 +315,11 @@ fn start_game(app: &AppHandle, id: Option<&str>, table: &Path, counted: bool, re
     {
         let ended = ended.clone();
         let _ = std::thread::Builder::new().name("future-pinball-sound".into()).spawn(move || crate::sound::route_future_pinball(&ended));
+    }
+    // the mirror's virtual DMD where the app's Screens settings put the score display
+    if let (Some(m), Some(place)) = (&mirror, score_display_place()) {
+        let (ended, pid) = (ended.clone(), m.id());
+        let _ = std::thread::Builder::new().name("future-pinball-dmd".into()).spawn(move || keep_dmd_in_place(&ended, pid, place));
     }
     // its window's border taken off and the window fitted to its screen as it shows
     if let Some(place) = borderless {
@@ -233,6 +369,9 @@ fn start_game(app: &AppHandle, id: Option<&str>, table: &Path, counted: bool, re
         .spawn(move || {
             let _ = child.wait();
             ended.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(m) = mirror {
+                end_dmd_mirror(m);
+            }
             crate::pause_menu::end(&app);
             put_screens_back();
             put_scaling_back();

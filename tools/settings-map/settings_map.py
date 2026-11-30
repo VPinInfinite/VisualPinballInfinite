@@ -30,8 +30,8 @@ VPX = ROOT / "vpx-build" / "vpinball-5436"
 # the VPX the app is made for (library::vpx::MADE_FOR): its settings make the app's catalog, for the
 # Advanced page, while the map and the public list stay those of VPX 5436 beside our player. Its
 # source, sparse (src/core and plugins), at the build's commit: `git fetch --depth 1 --filter=blob:none`
-VPX_APP = ROOT / "vpx-build" / "vpinball-7001"
-VPX_APP_NAME = "VPX 10.9.0 build 7001"
+VPX_APP = ROOT / "vpx-build" / "vpinball-7053"
+VPX_APP_NAME = "VPX 10.9.0 build 7053"
 STATUS = pathlib.Path(__file__).resolve().parent / "status.json"
 OUT = ROOT / "docs" / "private" / "settings-map.md"
 CATALOG = ROOT / "app" / "ui" / "src" / "lib" / "settings-catalog.json"
@@ -245,6 +245,30 @@ def vpx_core(root=VPX):
     return unique
 
 
+def macro_calls(text, name_pattern):
+    """Each call of a macro whose name matches `name_pattern`: its name and the text between its
+    brackets, read to the bracket that closes it, strings kept whole (a description may hold
+    brackets and semicolons of its own)."""
+    for m in re.finditer(r"\b(" + name_pattern + r")\s*\(", text):
+        depth, quote, i = 1, False, m.end()
+        while i < len(text) and depth:
+            c = text[i]
+            if quote:
+                if c == "\\":
+                    i += 1
+                elif c == '"':
+                    quote = False
+            elif c == '"':
+                quote = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            i += 1
+        if depth == 0:
+            yield m.group(1), text[m.end():i - 1]
+
+
 def vpx_plugins(root=VPX):
     """VPX's plugins' settings (`MSGPI_*_SETTING(var, "Key", "Label", "Description", ...)`)."""
     out = []
@@ -255,15 +279,15 @@ def vpx_plugins(root=VPX):
         plugin = m.group(1)
         seen = set()
         for src in sorted(cfg.parent.rglob("*.cpp")):
-            for d in re.finditer(r"MSGPI_[A-Z_]*SETTING[A-Z_]*\(([^;]*)\);", src.read_text(encoding="utf-8", errors="replace")):
-                args = split_args(d.group(1))
+            for macro_name, inside in macro_calls(src.read_text(encoding="utf-8", errors="replace"), r"MSGPI_[A-Z_]*SETTING[A-Z_]*"):
+                args = split_args(inside)
                 if len(args) < 4:
                     continue
                 key = literal(args[1])
                 if not key or key in seen:
                     continue
                 seen.add(key)
-                macro = re.match(r"MSGPI_([A-Z]+)_", d.group(0)).group(1)
+                macro = re.match(r"MSGPI_([A-Z]+)_", macro_name).group(1)
                 values = None
                 if macro == "ENUM" and len(args) > 7:
                     # the choices' names, an array the same file declares

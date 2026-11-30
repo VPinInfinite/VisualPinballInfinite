@@ -17,9 +17,12 @@
   import Icon from './Icon.svelte';
   import { app, notice, savePrefs } from './store.svelte.js';
   import ForTag from './ForTag.svelte';
+  import TableScope from './TableScope.svelte';
   import { KINDS, ORDER, shapeName } from './windows.js';
 
-  let { table = null, onclose = null } = $props();
+  // `picker`: the page's For, every table or one (Settings); without it, the page for `table`
+  // alone, from its page
+  let { table = null, onclose = null, picker = false } = $props();
 
   let view = $state(null);
   // the presets kept, and a new one's name while it's asked for
@@ -565,8 +568,9 @@
 <div class="page" role="presentation" data-loading={draft || problem ? undefined : ''} onpointermove={moveTo} onpointerup={up} onpointercancel={up}>
   <header>
     <div class="title">
-      <h1 class="display">{table ? `Screens for ${table.short}` : 'Screens'}<ForTag which="both" /></h1>
-      <p>{#if table}For this table alone, kept in its own settings file over your usual screens; what's the same as them isn't written.{:else}Where each of VPX’s windows goes. Drag them on the map, or on your screens themselves; VPX takes them from here whenever a table starts.{/if}</p>
+      <h1 class="display">{table && !picker ? `Screens for ${table.short}` : 'Screens'}<ForTag which="both" /></h1>
+      <p>{#if table}For {picker ? `${table.short} alone` : 'this table alone'}, kept in its own settings file over your usual screens; what's the same as them isn't written.{:else}Where each of VPX’s windows goes. Drag them on the map, or on your screens themselves; VPX takes them from here whenever a table starts.{/if}</p>
+      {#if picker}<TableScope {table} locked={changed || busy} />{/if}
     </div>
     <div class="actions">
       {#if naming}
@@ -648,10 +652,10 @@
       <div class="seg wide" role="radiogroup" aria-label="The table’s view">
         <button type="button" role="radio" aria-checked={draft.view === 'desktop'} onclick={() => (draft.view = 'desktop')}>Desktop</button>
         <button type="button" role="radio" aria-checked={draft.view === 'cabinet'} onclick={() => (draft.view = 'cabinet')}>Cabinet</button>
-        <button type="button" role="radio" aria-checked={draft.view === 'fss'} onclick={() => (draft.view = 'fss')}>Full single screen</button>
+        <button type="button" role="radio" aria-checked={draft.view === 'desktopOnly'} onclick={() => (draft.view = 'desktopOnly')}>Desktop only</button>
       </div>
       <p class="note">
-        {#if draft.view === 'cabinet'}The view for a cabinet’s playfield screen, looking down on the table as a player standing at it; on a portrait screen the table runs up it.{:else if draft.view === 'fss'}The whole table and its backglass on one portrait screen, as some tables offer.{:else}The view for a desk: the table seen from in front, its score display on its backdrop.{/if}
+        {#if draft.view === 'cabinet'}The view for a cabinet’s playfield screen, looking down on the table as a player standing at it; on a portrait screen the table runs up it.{:else if draft.view === 'desktopOnly'}The view for a desk, always: a table with a full single screen view of its own (the whole table and its backglass on one portrait screen) shows the desktop view all the same.{:else}The view for a desk: the table seen from in front, its score display on its backdrop. A table with a full single screen view of its own shows that one.{/if}
       </p>
     </section>
 

@@ -32,6 +32,24 @@ pub struct Known {
     pub music: Vec<String>,
     /// Its table file, where it's on disk (not one inside an archive).
     pub file: Option<PathBuf>,
+    /// A Future Pinball table: its files go where Future Pinball's own find them
+    /// (`beside_future_pinball_table`).
+    pub future_pinball: bool,
+    /// A page made for its game on VPS, its table file not here yet (`file` the one it will be): a
+    /// table file of its game joins it as it's added.
+    pub waiting: bool,
+}
+
+/// A page to be made for a download's game: VPS knows the game its files are for, and the library
+/// has no table of it yet. Its files go in named for the game, as VPS names it, and a table file
+/// of the game joins it later.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewPage {
+    /// Its VPS game.
+    pub game: String,
+    /// VPS's name for it, `Name (Maker Year)`: the stem its files are named for.
+    pub stem: String,
 }
 
 /// Where a drop's downloads that bring no table of their own go (files dropped onto the window
@@ -97,8 +115,18 @@ impl From<&TableFound> for Known {
             helpers: t.helpers.clone(),
             music: t.music.clone(),
             file: t.on_disk.clone(),
+            future_pinball: crate::future_pinball::is_table(Path::new(&t.file)),
+            waiting: false,
         }
     }
+}
+
+/// The page made for `game` on VPS, for a download's files where the library has no table of it:
+/// named as VPS names the game, its machine the ROM the download names, if any.
+fn page_for(db: &Database, game: &str, contents: &Contents) -> Option<Known> {
+    let g = db.game(game)?;
+    let stem = crate::rename::vps_name(&g.name, Some(&g.manufacturer), g.year);
+    (!stem.is_empty()).then(|| Known { stem, game_name: contents.rom_hints().into_iter().next(), vps_game: Some(g.id.clone()), waiting: true, ..Known::default() })
 }
 
 /// One row of a download: a file, or a pack's many files.
@@ -278,6 +306,11 @@ pub struct Download {
     pub table: Option<TableFound>,
     /// The library's table its files are for, when it brings none of its own, by its file's stem.
     pub for_table: Option<String>,
+    /// The page made for its game, where the library has no table of it (`for_table` its stem).
+    pub new_page: Option<NewPage>,
+    /// The library's page waiting for the table it brings, by its stem: made for the game before
+    /// its table came, joined by it as it's added.
+    pub joins: Option<String>,
     /// How that table was found, or why none was.
     pub for_note: Option<String>,
     /// The machine (ROM) it's for.
@@ -345,7 +378,7 @@ fn tables_under(dir: &Path, depth: usize) -> usize {
             if depth < 6 {
                 n += tables_under(&p, depth + 1);
             }
-        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpx")) {
+        } else if is_table_file(&p.to_string_lossy()) {
             n += 1;
         }
     }
@@ -360,7 +393,21 @@ fn tables_under(dir: &Path, depth: usize) -> usize {
 pub fn downloads_in(path: &Path) -> Vec<(String, PathBuf, Result<Listing, String>)> {
     let named = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
     if !path.is_dir() {
-        return vec![(named(path), path.to_path_buf(), archive::list(path))];
+        // a part of an archive of many tables, by the place `archive_parts` gives it: that part alone
+        if !path.exists()
+            && let Some(file) = path.ancestors().skip(1).find(|a| a.is_file() && archive::format_of(a).is_some())
+        {
+            let part = archive::list(file).ok().and_then(|l| archive_parts(file, &l)).and_then(|parts| parts.into_iter().find(|(_, p, _)| p.as_os_str().eq_ignore_ascii_case(path.as_os_str())));
+            return vec![part.unwrap_or_else(|| (named(path), path.to_path_buf(), Err("It isn't in its archive any more.".into())))];
+        }
+        let listing = archive::list(path);
+        // an archive of many tables (a table maker's collection): split as a folder of them is
+        if let Ok(l) = &listing
+            && let Some(parts) = archive_parts(path, l)
+        {
+            return parts;
+        }
+        return vec![(named(path), path.to_path_buf(), listing)];
     }
     let mut children: Vec<PathBuf> = std::fs::read_dir(path).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     children.sort();
@@ -371,7 +418,7 @@ pub fn downloads_in(path: &Path) -> Vec<(String, PathBuf, Result<Listing, String
     let archives: Vec<&PathBuf> = children.iter().filter(|p| p.is_file() && archive::format_of(p).is_some() && !later_part(p)).collect();
     let folders: Vec<&PathBuf> = children.iter().filter(|p| p.is_dir()).collect();
     let loose: Vec<&PathBuf> = children.iter().filter(|p| p.is_file() && archive::format_of(p).is_none()).collect();
-    let loose_tables = loose.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpx"))).count();
+    let loose_tables = loose.iter().filter(|p| is_table_file(&p.to_string_lossy())).count();
     let tables_in_folders: Vec<usize> = folders.iter().map(|f| tables_under(f, 0)).collect();
     let places_with_tables = loose_tables.min(1) + tables_in_folders.iter().filter(|n| **n > 0).count();
     // a zip named as PinMAME names a ROM set, beside a table, is that table's ROM
@@ -393,7 +440,7 @@ pub fn downloads_in(path: &Path) -> Vec<(String, PathBuf, Result<Listing, String
     let mut taken = vec![false; loose.len()];
     let stems: Vec<String> = loose.iter().map(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()).collect();
     for (i, p) in loose.iter().enumerate() {
-        if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpx")) {
+        if !is_table_file(&p.to_string_lossy()) {
             continue;
         }
         let mut entries = Vec::new();
@@ -413,6 +460,212 @@ pub fn downloads_in(path: &Path) -> Vec<(String, PathBuf, Result<Listing, String
         }
     }
     out
+}
+
+/// Where an archive inside a download is copied out to be read as a download of its own, while the
+/// drop window shows it (`inner_downloads`): a folder for each, named for the process and a count.
+pub fn passing_folder() -> PathBuf {
+    std::env::temp_dir().join("vpi-drop-inner")
+}
+
+/// The passing copies among `sources`, downloads' files, taken away (the drop window closed, or
+/// showing another drop): each copy's own folder in `passing_folder`.
+pub fn let_go<'a>(sources: impl IntoIterator<Item = &'a Path>) {
+    let folder = passing_folder();
+    for source in sources {
+        if let Some(own) = source.parent().filter(|p| p.parent() == Some(folder.as_path())) {
+            let _ = std::fs::remove_dir_all(own);
+        }
+    }
+}
+
+/// The passing copies a process no longer running left behind (one that ended while its drop window
+/// showed some): their folders, named for the process.
+pub fn clear_passing() {
+    let running: Vec<u32> = crate::processes::running_with_ids().into_iter().map(|(id, _)| id).collect();
+    for entry in std::fs::read_dir(passing_folder()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let by = name.split('-').next().and_then(|id| id.parse::<u32>().ok());
+        if by.is_none_or(|id| !running.contains(&id)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether a download's files are a ROM set's: its ROM files, beside what's to read.
+fn is_rom_set(contents: &Contents) -> bool {
+    contents.files.iter().any(|(_, k)| *k == Kind::Rom) && contents.files.iter().all(|(_, k)| matches!(k, Kind::Rom | Kind::Readme))
+}
+
+/// The archives inside the downloads `items` whose files aren't a ROM set — a PinUP pack zipped
+/// inside a download of a table's packs, named for its ROM as packs are — each a download of its own
+/// after the one holding it, which leaves it out: read where it's on disk, else copied out to a
+/// passing file first (`passing_folder`, taken away by `let_go`). A ROM set's zip stays its
+/// download's, as do the zips inside a PinUP pack (its layouts), and an archive that can't be read.
+pub fn inner_downloads(items: Vec<(String, PathBuf, Result<Listing, String>)>) -> Vec<(String, PathBuf, Result<Listing, String>)> {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let mut out = Vec::new();
+    for (name, source, listing) in items {
+        let Ok(mut listing) = listing else {
+            out.push((name, source, listing));
+            continue;
+        };
+        let inner: Vec<archive::Entry> = crate::analysis::analyse(&listing)
+            .files
+            .into_iter()
+            .filter(|(e, kind)| matches!(kind, Kind::InnerArchive | Kind::Rom) && archive::format_of(Path::new(&e.path)).is_some())
+            .map(|(e, _)| e)
+            .collect();
+        let mut opened = Vec::new();
+        for e in inner {
+            let (path, passing) = match on_disk(&listing, &e) {
+                Some(p) => (p, None),
+                // one too big for the room the temp folder's drive has left stays in its download
+                None if !archive::room_in_temp(e.size) => continue,
+                None => {
+                    let own = passing_folder().join(format!("{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+                    let to = own.join(file_name(&e.path));
+                    let copied = std::fs::create_dir_all(&own)
+                        .map_err(|x| x.to_string())
+                        .and_then(|_| std::fs::File::create(&to).map_err(|x| x.to_string()))
+                        .and_then(|mut f| listing.copy_out(&e.path, &mut f, archive::copy_limit(e.size)));
+                    if copied.is_err() {
+                        let _ = std::fs::remove_dir_all(&own);
+                        continue;
+                    }
+                    (to, Some(own))
+                }
+            };
+            match archive::list(&path) {
+                Ok(l) if !is_rom_set(&crate::analysis::analyse(&l)) => {
+                    listing.entries.retain(|x| x.path != e.path);
+                    opened.push((format!("{} (inside {name})", file_name(&e.path)), path, Ok(l)));
+                }
+                _ => {
+                    if let Some(own) = passing {
+                        let _ = std::fs::remove_dir_all(own);
+                    }
+                }
+            }
+        }
+        out.push((name, source, Ok(listing)));
+        out.extend(opened);
+    }
+    out
+}
+
+/// A download's own file on disk, where it's a part of an archive (`archive_parts`): the archive.
+pub fn dropped_file(source: &Path) -> &Path {
+    source.ancestors().find(|a| a.exists()).unwrap_or(source)
+}
+
+/// One part of an archive: its name, the entry it's known by inside the archive, its entries.
+type Part = (String, String, Vec<usize>);
+
+/// The downloads an archive holds, where it holds more than one table: split as a folder of them is
+/// (`downloads_in`) — each table with the files beside it named for it; a folder holding one table
+/// that table's download, all of it; a folder of several split the same way; a folder holding no
+/// table with the table beside it whose name it begins, a word of its own (`Diablo.UltraDMD` with
+/// `Diablo Pinball (Original 2017).vpx`), else by itself; the rest each by itself. Each part named
+/// for its table, folder or file, its place the archive's path with that entry's inside it, which
+/// `downloads_in` takes back to that part alone. None where the archive holds one table or none.
+fn archive_parts(path: &Path, listing: &Listing) -> Option<Vec<(String, PathBuf, Result<Listing, String>)>> {
+    let entries: Vec<String> = listing.entries.iter().map(|e| e.path.replace('\\', "/")).collect();
+    if entries.iter().filter(|p| is_table_file(p)).count() < 2 {
+        return None;
+    }
+    let mut parts: Vec<Part> = Vec::new();
+    split_folder("", &entries, &mut parts, 0);
+    let place = |inside: &str| inside.split('/').filter(|s| !s.is_empty()).fold(path.to_path_buf(), |p, s| p.join(s));
+    Some(
+        parts
+            .into_iter()
+            .map(|(name, inside, of)| {
+                let entries = of.iter().map(|&i| listing.entries[i].clone()).collect();
+                (name, place(&inside), Ok(Listing { source: listing.source.clone(), entries }))
+            })
+            .collect(),
+    )
+}
+
+/// Whether a file is a table: VPX's, or Future Pinball's.
+fn is_table_file(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, x)| x.eq_ignore_ascii_case("vpx") || x.eq_ignore_ascii_case("fpt"))
+}
+
+/// The parts of an archive's folder `dir` (`""`, its top, or a folder's path with its `/`), as
+/// `archive_parts` makes them, each by its entries' places in `entries`; `depth` folders down, a
+/// folder below `SPLIT_DEPTH` one part, however many tables it holds (an archive's folders can nest
+/// thousands deep).
+fn split_folder(dir: &str, entries: &[String], out: &mut Vec<Part>, depth: usize) {
+    let under: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].len() > dir.len() && entries[i].starts_with(dir) && !entries[i].ends_with('/')).collect();
+    let rest = |i: usize| &entries[i][dir.len()..];
+    let loose: Vec<usize> = under.iter().copied().filter(|&i| !rest(i).contains('/')).collect();
+    let mut folders: Vec<&str> = Vec::new();
+    for &i in &under {
+        if let Some((f, _)) = rest(i).split_once('/')
+            && !folders.contains(&f)
+        {
+            folders.push(f);
+        }
+    }
+    let stem_of = |i: usize| {
+        let n = rest(i);
+        n.rsplit_once('.').map_or(n, |(s, _)| s).to_lowercase()
+    };
+    // the tables here, each with the files beside it named for it
+    let mut taken = vec![false; entries.len()];
+    let mut tables: Vec<Part> = Vec::new();
+    for &i in loose.iter().filter(|&&i| is_table_file(&entries[i])) {
+        let stem = stem_of(i);
+        let mut of = Vec::new();
+        for &j in &loose {
+            if !taken[j] && (j == i || stem_of(j) == stem) {
+                taken[j] = true;
+                of.push(j);
+            }
+        }
+        tables.push((rest(i).to_string(), entries[i].clone(), of));
+    }
+    let mut alone: Vec<Part> = Vec::new();
+    for f in folders {
+        let inside = format!("{dir}{f}/");
+        let all: Vec<usize> = under.iter().copied().filter(|&i| entries[i].starts_with(&inside)).collect();
+        let held: Vec<usize> = all.iter().copied().filter(|&i| is_table_file(&entries[i])).collect();
+        match held.len() {
+            0 => {
+                // with the table here whose name it begins, else by itself
+                let base = f.split('.').next().unwrap_or(f).trim().to_lowercase();
+                let named: Vec<usize> = (0..tables.len()).filter(|&k| begins_with_word(&tables[k].0.to_lowercase(), &base)).collect();
+                if base.chars().count() >= 3 && named.len() == 1 {
+                    tables[named[0]].2.extend(all);
+                } else {
+                    alone.push((f.to_string(), inside.trim_end_matches('/').to_string(), all));
+                }
+            }
+            1 => {
+                let name = entries[held[0]].rsplit('/').next().unwrap_or(&entries[held[0]]).to_string();
+                out.push((name, entries[held[0]].clone(), all));
+            }
+            _ if depth < SPLIT_DEPTH => split_folder(&inside, entries, out, depth + 1),
+            _ => out.push((f.to_string(), inside.trim_end_matches('/').to_string(), all)),
+        }
+    }
+    out.extend(tables);
+    out.extend(alone);
+    for &j in &loose {
+        if !taken[j] {
+            out.push((rest(j).to_string(), entries[j].clone(), vec![j]));
+        }
+    }
+}
+
+/// How many folders down an archive's folders are split into a part each.
+const SPLIT_DEPTH: usize = 8;
+
+/// Whether `name` begins with `word`, as a word of its own: what follows it isn't a letter or digit.
+fn begins_with_word(name: &str, word: &str) -> bool {
+    !word.is_empty() && name.starts_with(word) && !name[word.len()..].chars().next().is_some_and(char::is_alphanumeric)
 }
 
 /// The screens' name for a kind of file.
@@ -498,11 +751,22 @@ pub fn windows_in_words(text: &str, playfield: (i32, i32)) -> Option<Vec<String>
     (!said.is_empty()).then_some(said)
 }
 
-/// A download's rows: each file its own, a pack's files one.
+/// A program, or a file Windows runs as one (`.exe`, `.dll`, a batch file, a shortcut…): nothing
+/// placed such a file is never put in place from a download, wherever the user would put it, as one
+/// planted beside the tables would run with VPX or the app's next look for it.
+fn is_program(path: &str) -> bool {
+    const RUN: [&str; 17] = ["exe", "dll", "com", "scr", "msi", "msp", "bat", "cmd", "ps1", "lnk", "cpl", "sys", "hta", "pif", "vbe", "wsf", "jar"];
+    file_name(path).rsplit_once('.').is_some_and(|(_, e)| RUN.iter().any(|r| e.eq_ignore_ascii_case(r)))
+}
+
+/// A download's rows: each file its own, a pack's files one; a program nothing placed none.
 fn rows_of(steps: &[Step]) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let pack = |k: Kind| matches!(k, Kind::PupPack | Kind::AltSound | Kind::DmdFolder | Kind::Music);
     for (i, s) in steps.iter().enumerate() {
+        if s.to.is_none() && s.kind == Kind::Other && is_program(&s.from) {
+            continue;
+        }
         // what nothing placed at the download's top, a picture or video say: one row each, for the
         // user to place (PinUP Popper's media folders among the places)
         if s.to.is_none() && matches!(s.kind, Kind::Other | Kind::Media) && !s.from.contains('/') {
@@ -555,8 +819,10 @@ fn rows_of(steps: &[Step]) -> Vec<Row> {
             }
             continue;
         }
+        // a pack going into a kept folder, another version of one the download brings, a row of its own
+        let kept_of = |st: &Step| st.to.as_deref().and_then(crate::versions::place_of_kept).map(|(_, id)| id);
         if pack(s.kind)
-            && let Some(row) = rows.iter_mut().find(|r| r.kind == kind_key(s.kind))
+            && let Some(row) = rows.iter_mut().find(|r| r.kind == kind_key(s.kind) && r.under.is_none() && kept_of(&steps[r.steps[0]]) == kept_of(s))
         {
             row.files += 1;
             row.size += s.size;
@@ -592,6 +858,11 @@ fn rows_of(steps: &[Step]) -> Vec<Row> {
             row.state = "unsorted".into();
             continue;
         }
+        // another version kept: named for what it's a version of
+        if let Some((place, _)) = of[0].to.as_deref().and_then(crate::versions::place_of_kept) {
+            row.label = format!("{}, another version", capitalised(of[0].kind.describe()));
+            row.name = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| row.name.clone());
+        }
         row.state = if theres.is_empty() {
             "skip"
         } else if theres.iter().any(|t| matches!(t, There::Different | There::Named)) {
@@ -604,10 +875,28 @@ fn rows_of(steps: &[Step]) -> Vec<Row> {
             "new"
         }
         .into();
+        // a coloring where another one is there under another name: there already, a different one
+        if row.state == "new"
+            && matches!(of[0].kind, Kind::Colouring(_))
+            && let Some(dir) = of[0].to.as_deref().and_then(Path::parent)
+            && std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| is_colour_file(&e.path()))
+        {
+            row.state = "replace".into();
+            let said = "another coloring is there for this ROM".to_string();
+            row.note = Some(match row.note.take() {
+                Some(n) => format!("{n}; {said}"),
+                None => said,
+            });
+        }
         // a picture for the table changes how it looks: offered, not ticked
         row.include = matches!(row.state.as_str(), "new" | "some" | "replace") && of[0].kind != Kind::TablePicture;
     }
     rows
+}
+
+/// One of a coloring's own files: Serum's, PIN2DMD's.
+fn is_colour_file(path: &Path) -> bool {
+    path.is_file() && path.extension().is_some_and(|e| ["crz", "crom", "cromc", "pal", "vni", "pac"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// What a source is, in words.
@@ -624,8 +913,8 @@ fn described(listing: &Listing, files: usize) -> String {
 
 /// Why no table was found for a download's files.
 enum Untied {
-    /// What they are says they're another table's: why, in words.
-    Elsewhere(String),
+    /// They're for a game VPS knows that the library has no table of: the game, and why, in words.
+    NotHere { game: String, why: String },
     /// Nothing says which.
     Unknown,
 }
@@ -633,7 +922,7 @@ enum Untied {
 impl Untied {
     fn said(self) -> String {
         match self {
-            Untied::Elsewhere(why) => why,
+            Untied::NotHere { why, .. } => why,
             Untied::Unknown => "which table it's for: to choose".into(),
         }
     }
@@ -675,7 +964,7 @@ fn table_for<'a>(contents: &Contents, known: &'a [Known], db: &Database) -> Resu
         if let Some(k) = known.iter().find(|k| k.vps_game.as_deref() == Some(game.id.as_str())) {
             return Ok((k, format!("by its game on VPS, {}", game.name)));
         }
-        return Err(Untied::Elsewhere(format!("for {} on VPS, which isn't in your library", game.name)));
+        return Err(Untied::NotHere { game: game.id.clone(), why: format!("for {} on VPS, which isn't in your library", game.name) });
     }
     // a name holding a table's whole game name as VPS has it, letters only, a release's words
     // beside it ("Diablo Pinball v4 16.9 With Full DMD", Diablo Pinball's): the longest such name
@@ -733,16 +1022,23 @@ fn backglass_of_another(contents: &Contents, game: Option<&str>, db: &Database) 
 /// AltSound, colour and ROM folders — those the download's table and machine allow.
 pub fn places(d: &Download, layout: &Layout) -> Vec<(&'static str, String, PathBuf)> {
     let mut out = vec![("tables", "Beside the table".to_string(), layout.tables.clone()), ("music", "The table's music folder".into(), layout.tables.join("music")), ("scripts", "VPX's scripts".into(), layout.scripts.clone())];
-    if let Some(p) = d.pup.as_deref().or(d.rom.as_deref()) {
+    // names from the table's script or the download, each one plain name: none climbs out of the
+    // folder it's for
+    let plain = |n: &&str| crate::installed::plain_name(n);
+    if let Some(p) = d.pup.as_deref().or(d.rom.as_deref()).filter(plain) {
         out.push(("pupPack", "Its PinUP pack".into(), layout.pup_videos.join(p)));
+        // its attract videos, where the pack plays some at random (`Attract Randomizer`)
+        if let Some(attract) = std::fs::read_dir(layout.pup_videos.join(p)).into_iter().flatten().flatten().map(|e| e.path()).find(|f| f.is_dir() && f.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("Attract Randomizer"))) {
+            out.push(("pupAttract", "Its PinUP pack's attract videos".into(), attract));
+        }
     }
-    if let Some(r) = &d.rom {
+    if let Some(r) = d.rom.as_deref().filter(plain) {
         out.push(("altSound", "Its machine's AltSound".into(), layout.vpinmame.join("altsound").join(r)));
         out.push(("colour", "Its machine's color files".into(), layout.vpinmame.join("altcolor").join(r)));
         out.push(("roms", "ROMs".into(), layout.vpinmame.join("roms")));
     }
     // the table's own media, beside it, shown on its page; and its screenshots
-    if let Some(stem) = d.stem.as_deref() {
+    if let Some(stem) = d.stem.as_deref().filter(plain) {
         let dir = d.table_dir.clone().unwrap_or_else(|| layout.tables.clone());
         out.push(("tableMedia", "The table's media".into(), dir.join(format!("{stem} media"))));
         if let Some(data) = std::env::var_os("APPDATA") {
@@ -798,6 +1094,114 @@ fn found(listing: &Listing, entry: &archive::Entry, db: &Database) -> (TableFoun
         on_disk: on_disk(listing, entry),
     };
     (t, note)
+}
+
+/// The table a download brings: its VPX table (the first, where it brings several), else its
+/// Future Pinball table (`found_future_pinball`).
+fn table_brought(listing: &Listing, contents: &Contents, db: &Database) -> Option<(TableFound, Option<String>)> {
+    if let Some(e) = contents.tables().first() {
+        return Some(found(listing, e, db));
+    }
+    let fpt = contents.files.iter().find(|(e, k)| *k == Kind::FuturePinball && crate::future_pinball::is_table(Path::new(&e.path)))?;
+    Some(found_future_pinball(listing, &fpt.0, db))
+}
+
+/// A Future Pinball table a drop brings, as `found` gives a VPX table: matched to VPS by its file's
+/// name among the games VPS lists a Future Pinball table file for, as the library matches its
+/// tables (`future_pinball::match_of`); its file isn't read (nothing of it is a VPX table's).
+fn found_future_pinball(listing: &Listing, entry: &archive::Entry, db: &Database) -> (TableFound, Option<String>) {
+    let m = crate::future_pinball::match_of(db, stem(&entry.path));
+    let near = m.distance <= matcher::NOT_FOUND;
+    let game = m.game.filter(|_| near);
+    let file = m.table_file.filter(|_| near);
+    let t = TableFound {
+        file: file_name(&entry.path).to_string(),
+        stem: stem(&entry.path).to_string(),
+        game_id: game.map(|g| g.id.clone()),
+        game: game.map(|g| g.name.clone()),
+        maker: game.map(|g| g.manufacturer.clone()).filter(|s| !s.is_empty()),
+        year: game.and_then(|g| g.year),
+        file_id: file.map(|f| f.id.clone()),
+        version: file.and_then(|f| f.version.clone()),
+        authors: file.map(|f| f.authors.clone()).unwrap_or_default(),
+        sure: game.is_some() && m.found.sure(),
+        how: if game.is_some() { m.found.describe().to_string() } else { "not found on VPS".to_string() },
+        game_name: None,
+        pinmame: false,
+        pup_names: Vec::new(),
+        helpers: Vec::new(),
+        own_name: None,
+        own_authors: None,
+        own_version: None,
+        music: Vec::new(),
+        on_disk: on_disk(listing, entry),
+    };
+    (t, None)
+}
+
+/// A Future Pinball table's files put where Future Pinball's own find them, the plan having put
+/// them beside VPX's tables: its B2S backglass, and B2S's screen file for it, beside it in Future
+/// Pinball's tables folder under the names they came with (B2S looks for the name the table's
+/// script gives it, in the folder the table plays from); its manual beside it, as the plan named it;
+/// what only a VPX table has — its views, physics, settings, script, pictures — left out.
+fn beside_future_pinball_table(steps: &mut [Step], layout: &Layout, stem: &str) {
+    media_for_future_pinball(steps, layout);
+    let tables = layout.future_pinball.as_ref().map(|fp| fp.join("Tables"));
+    let missing = format!("for {stem}, a Future Pinball table: Future Pinball isn't found on this PC");
+    for s in steps.iter_mut() {
+        match s.kind {
+            Kind::Backglass | Kind::BackglassPlaces => {
+                s.to = tables.as_ref().map(|t| t.join(file_name(&s.from)));
+                s.note = Some(if tables.is_some() { "beside its Future Pinball table, under the name it came with: B2S looks for the one the table's script gives it".into() } else { missing.clone() });
+            }
+            Kind::Manual => {
+                s.to = tables.as_ref().zip(s.to.as_deref().and_then(Path::file_name)).map(|(t, n)| t.join(n));
+                s.note = Some(if tables.is_some() { "to read, kept beside its Future Pinball table".into() } else { missing.clone() });
+            }
+            Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::TablePicture => {
+                s.to = None;
+                s.note = Some("a VPX table's file: this table plays in Future Pinball".into());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A Future Pinball table's front-end media where the front ends keep its program's, the plan
+/// having put them in their VPX ones: PinUP Popper's Future Pinball emulator's folders (its
+/// `DirMedia`, `POPMedia\Future Pinball` as Popper sets it up), PinballX's and PinballY's Future
+/// Pinball systems'; the folders they share between systems as they are; none in a front end with
+/// no Future Pinball system playing Future Pinball's tables.
+fn media_for_future_pinball(steps: &mut [Step], layout: &Layout) {
+    let Some(fp_tables) = layout.future_pinball.as_ref().map(|f| f.join("Tables")) else { return };
+    let popper_vpx = crate::installed::pop_media(layout);
+    let popper_fp = crate::popper::database(layout)
+        .and_then(|db| crate::popper::media_dir(&db, &fp_tables))
+        .or_else(|| layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Future Pinball")))
+        .filter(|d| d.is_dir());
+    let vpx_fronts = crate::frontends::find(layout);
+    let fp_fronts = crate::frontends::find_future_pinball(layout, &fp_tables);
+    for s in steps.iter_mut().filter(|s| s.kind == Kind::Media) {
+        let Some(to) = s.to.clone() else { continue };
+        if let Some(rest) = popper_vpx.as_deref().and_then(|vpx| to.strip_prefix(vpx).ok()) {
+            match &popper_fp {
+                Some(fp) => s.to = Some(fp.join(rest)),
+                None => {
+                    s.to = None;
+                    s.note = Some("front-end media for a Future Pinball table: PinUP Popper has no Future Pinball media folder".into());
+                }
+            }
+            continue;
+        }
+        let Some(fe) = vpx_fronts.iter().find(|f| to.starts_with(&f.media)) else { continue };
+        match fp_fronts.iter().find(|f| f.front == fe.front) {
+            Some(fp) => s.to = to.strip_prefix(&fe.media).ok().map(|rest| fp.media.join(rest)),
+            None => {
+                s.to = None;
+                s.note = Some(format!("front-end media for a Future Pinball table: {} has no Future Pinball system playing its tables", fe.front.name()));
+            }
+        }
+    }
 }
 
 /// A drop's file on disk: dropped as it is, or in a dropped folder; None inside an archive.
@@ -891,7 +1295,8 @@ fn fitted_to_its_rom(steps: &mut [Step], contents: &Contents, rom: &str, family:
         } else {
             (format!("an AltSound pack for {own}, another machine: left out"), true)
         };
-        for (i, s) in steps.iter_mut().enumerate().filter(|(_, s)| s.kind == Kind::AltSound) {
+        // a pack kept as another version keeps its own note
+        for (i, s) in steps.iter_mut().enumerate().filter(|(_, s)| s.kind == Kind::AltSound && !s.to.as_deref().is_some_and(|t| crate::versions::place_of_kept(t).is_some())) {
             s.note = Some(note.clone());
             if out {
                 left_out.push(i);
@@ -926,28 +1331,56 @@ fn pictures_for_the_table(steps: &mut [Step], table: Option<&Path>, table_stem: 
 /// listing and contents (or why they couldn't be read), and the table it brings, with a note.
 type Listed = (String, PathBuf, Result<(Listing, Contents), String>, Option<(TableFound, Option<String>)>);
 
+/// How many of a drop's downloads are read at once: a table inside an archive is copied out to be
+/// read, and a collection of many reads for minutes one at a time.
+const READING_AT_ONCE: usize = 4;
+
+/// Each download's files told apart and the table it brings read and matched to VPS, in the
+/// downloads' order: several at once where there are many (`READING_AT_ONCE`).
+fn read_all(items: Vec<(String, PathBuf, Result<Listing, String>)>, db: &Database) -> Vec<Listed> {
+    let one = |(name, source, listing): (String, PathBuf, Result<Listing, String>)| -> Listed {
+        match listing {
+            Ok(l) => {
+                let contents = analyse(&l);
+                let table = table_brought(&l, &contents, db);
+                (name, source, Ok((l, contents)), table)
+            }
+            Err(e) => (name, source, Err(e), None),
+        }
+    };
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(READING_AT_ONCE).min(items.len());
+    if workers <= 1 {
+        return items.into_iter().map(one).collect();
+    }
+    let total = items.len();
+    let queue = std::sync::Mutex::new(items.into_iter().enumerate());
+    let done = std::sync::Mutex::new(Vec::with_capacity(total));
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let next = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next();
+                    let Some((i, item)) = next else { break };
+                    let listed = one(item);
+                    done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((i, listed));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, listed)| listed).collect()
+}
+
 /// A drop's downloads, sorted out: the tables they bring matched to VPS, the rest tied to tables in
 /// the library or brought by the drop itself — or by the downloads the window shows already,
 /// `before` — as `tie` says, every file's place in `layout`.
 pub fn inspect(paths: &[PathBuf], db: &Database, known: &[Known], layout: &Layout, tie: Tie, before: &[Known]) -> Vec<Download> {
-    let items: Vec<(String, PathBuf, Result<Listing, String>)> = paths.iter().flat_map(|p| downloads_in(p)).collect();
+    let items = inner_downloads(paths.iter().flat_map(|p| downloads_in(p)).collect());
     let mut out: Vec<Download> = Vec::new();
     // the tables first, so the rest can be tied to the ones the drop brings
-    let mut brought: Vec<Known> = Vec::new();
-    let mut read: Vec<Listed> = Vec::new();
-    for (name, source, listing) in items {
-        match listing {
-            Ok(l) => {
-                let contents = analyse(&l);
-                let table = contents.tables().first().map(|e| found(&l, e, db));
-                if let Some((t, _)) = &table {
-                    brought.push(Known::from(t));
-                }
-                read.push((name, source, Ok((l, contents)), table));
-            }
-            Err(e) => read.push((name, source, Err(e), None)),
-        }
-    }
+    let read = read_all(items, db);
+    let mut brought: Vec<Known> = read.iter().filter_map(|(_, _, _, table)| table.as_ref().map(|(t, _)| Known::from(t))).collect();
     // the tables being added: this drop's and those the window shows already, each once
     for b in before {
         if !brought.iter().any(|x| x.stem.eq_ignore_ascii_case(&b.stem)) {
@@ -964,6 +1397,8 @@ pub fn inspect(paths: &[PathBuf], db: &Database, known: &[Known], layout: &Layou
                 what: String::new(),
                 table: None,
                 for_table: None,
+                new_page: None,
+                joins: None,
                 for_note: None,
                 rom: None,
                 pup: None,
@@ -1033,6 +1468,18 @@ pub fn with_table(d: &Download, db: &Database, layout: &Layout, table: &Known) -
     out
 }
 
+/// A download sorted out again for a page made for `game` on VPS, the user's choice where nothing
+/// said which game its files are for: none where VPS doesn't list the game.
+pub fn with_new_page(d: &Download, db: &Database, layout: &Layout, game: &str) -> Option<Download> {
+    let listing = d.listing.clone()?;
+    let contents = analyse(&listing);
+    let page = page_for(db, game, &contents)?;
+    let mut out = sorted(d.name.clone(), d.source.clone(), listing, contents, None, &[], &[], db, layout, Tie::On(&page));
+    out.for_note = Some("not in your library yet: a page is made for it from VPS, as you chose".into());
+    out.new_page = Some(NewPage { game: game.to_string(), stem: page.stem.clone() });
+    Some(out)
+}
+
 /// A download that brings no table and was tied to none sorted out again, a table having joined
 /// the window since, as files belonging to the table being added: `all_known` and `brought` as
 /// `inspect` makes them.
@@ -1063,7 +1510,25 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
         if tables > 1 {
             notes.push(format!("{tables} tables in it: the first is added; drop the others by themselves"));
         }
-        let (table, for_table_stem, for_note, rom, pup, helpers, music, table_file, home) = match table {
+        // files for a game VPS knows that the library has no table of: a page made for it, its files
+        // named for the game, which a table file of the game joins later
+        let new_page: Option<Known> = match (&table, tie) {
+            (None, Tie::Found) => match table_for(&contents, all_known, db) {
+                Err(Untied::NotHere { game, .. }) => page_for(db, &game, &contents),
+                _ => None,
+            },
+            _ => None,
+        };
+        // the VPX table it brings joining the library's page waiting for it: dropped on the page, or
+        // found surely for the page's game on VPS
+        let joins: Option<String> = table.as_ref().filter(|(t, _)| !crate::future_pinball::is_table(Path::new(&t.file))).and_then(|(t, _)| match tie {
+            Tie::On(k) if k.waiting => Some(k.stem.clone()),
+            _ => t.game_id.as_deref().filter(|_| t.sure).and_then(|g| all_known.iter().find(|k| k.waiting && k.vps_game.as_deref() == Some(g))).map(|k| k.stem.clone()),
+        });
+        if let Some(page) = &joins {
+            notes.push(format!("it joins its page in your library, {page}, made for the game before its table: the files there take the table's name"));
+        }
+        let (table, for_table_stem, for_note, rom, pup, helpers, music, table_file, home, future_pinball) = match table {
             Some((t, note)) => {
                 notes.extend(note);
                 notes.extend(backglass_of_another(&contents, t.game_id.as_deref(), db));
@@ -1072,8 +1537,10 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
                 let stem = t.stem.clone();
                 let helpers = t.helpers.clone();
                 let (music, file) = (t.music.clone(), t.on_disk.clone());
-                let home = game_folder(layout, db, t.game_id.as_deref(), &stem);
-                (Some(t), Some(stem), None, rom, pup, helpers, music, file, home)
+                // a Future Pinball table goes in Future Pinball's own tables folder, never a game's
+                let fp = crate::future_pinball::is_table(Path::new(&t.file));
+                let home = if fp { None } else { game_folder(layout, db, t.game_id.as_deref(), &stem) };
+                (Some(t), Some(stem), None, rom, pup, helpers, music, file, home, fp)
             }
             None => {
                 let (k, how) = match tie {
@@ -1088,6 +1555,7 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
                         // nothing saying which, and one table being added: that one, unless its name
                         // speaks of another game
                         Err(Untied::Unknown) if brought.len() == 1 && !names_another(&contents, &brought[0], db) => (Some(&brought[0]), Some("being added with it".to_string())),
+                        Err(Untied::NotHere { .. }) if new_page.is_some() => (new_page.as_ref(), Some("not in your library yet: a page is made for it from VPS".to_string())),
                         Err(why) => (None, Some(why.said())),
                     },
                 };
@@ -1102,13 +1570,17 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
                 // its file: as the table being added knows it, else the library's, named for it
                 let file = k.and_then(|k| k.file.clone().or_else(|| Some(layout.tables.join(format!("{}.vpx", k.stem))).filter(|p| p.is_file())));
                 // a table being added (not in the library yet): its game's folder, where it'll go
-                let home = k.filter(|_| !file.as_ref().is_some_and(|f| f.starts_with(&layout.tables))).and_then(|k| game_folder(layout, db, k.vps_game.as_deref(), &k.stem));
-                (None, k.map(|k| k.stem.clone()), how, rom, pup, helpers, music, file, home)
+                let home = k.filter(|k| !k.future_pinball && !file.as_ref().is_some_and(|f| f.starts_with(&layout.tables))).and_then(|k| game_folder(layout, db, k.vps_game.as_deref(), &k.stem));
+                (None, k.map(|k| k.stem.clone()), how, rom, pup, helpers, music, file, home, k.is_some_and(|k| k.future_pinball))
             }
         };
         let mut steps = plan(&contents, &listing.source, for_table_stem.as_deref(), rom.as_deref(), pup.as_deref(), &helpers, layout);
+        if future_pinball && let Some(stem) = for_table_stem.as_deref() {
+            beside_future_pinball_table(&mut steps, layout, stem);
+        }
         let mut left_out = Vec::new();
-        if let Some(stem) = for_table_stem.as_deref() {
+        // what a VPX table's script and folder decide: none of it a Future Pinball table's
+        if let Some(stem) = for_table_stem.as_deref().filter(|_| !future_pinball) {
             script_by_its_name(&mut steps, &listing, &contents, stem, &helpers, layout);
             music_as_its_script_plays(&mut steps, &music, layout);
             pictures_for_the_table(&mut steps, table_file.as_deref(), stem, layout);
@@ -1133,6 +1605,10 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
         }
         let checks = check_roms(&mut steps, &listing, rom.as_deref(), layout);
         let mut rows = rows_of(&steps);
+        let programs = steps.iter().filter(|s| s.to.is_none() && s.kind == Kind::Other && is_program(&s.from)).count();
+        if programs > 0 {
+            notes.push(format!("{programs} {} in it left out: the app puts no program in place", if programs == 1 { "program" } else { "programs" }));
+        }
         // media placed: in the front end's folders they go in, by its name
         if rows.iter().any(|r| r.kind == "media" && r.folder.is_some())
             && let Some(target) = crate::frontends::media_target(layout)
@@ -1167,16 +1643,28 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
             }
         }
         let readme = contents.readme.as_ref().map(|r| r.lines().filter(|l| !l.trim().is_empty()).take(6).collect::<Vec<_>>().join("\n"));
-        // the folder its table is in, or goes in: the table's own media go beside it
+        // the folder its table is in, or goes in: the table's own media go beside it — a table the
+        // download brings, where it goes (not the folder the drop holds it in); another, where it is
+        let goes_to = steps
+            .iter()
+            .find(|s| s.kind == Kind::Table || (s.kind == Kind::FuturePinball && crate::future_pinball::is_table(Path::new(&s.from))))
+            .and_then(|s| s.to.as_deref()?.parent().map(Path::to_path_buf));
+        // a table being added in the same drop has its file where the drop holds it: it goes in the
+        // tables folder (Future Pinball's for one of its)
+        let in_library = |d: &Path| d.starts_with(&layout.tables) || layout.future_pinball.as_ref().is_some_and(|fp| d.starts_with(fp.join("Tables")));
         let table_dir = home
             .clone()
-            .or_else(|| table_file.as_deref().and_then(Path::parent).map(Path::to_path_buf))
-            .or_else(|| steps.iter().find(|s| s.kind == Kind::Table).and_then(|s| s.to.as_deref()?.parent().map(Path::to_path_buf)));
+            .or_else(|| goes_to.clone().filter(|_| table.is_some()))
+            .or_else(|| table_file.as_deref().and_then(Path::parent).filter(|d| in_library(d)).map(Path::to_path_buf))
+            .or(goes_to)
+            .or_else(|| layout.future_pinball.as_ref().filter(|_| future_pinball).map(|fp| fp.join("Tables")));
         let mut d = Download {
             source,
             name,
             what: described(&listing, contents.files.len()),
             for_table: if table.is_some() { None } else { for_table_stem.clone() },
+            new_page: new_page.as_ref().filter(|_| table.is_none()).map(|k| NewPage { game: k.vps_game.clone().unwrap_or_default(), stem: k.stem.clone() }),
+            joins,
             table,
             for_note,
             rom,
@@ -1281,6 +1769,11 @@ fn check_roms(steps: &mut [Step], listing: &Listing, asked: Option<&str>, layout
         }
         let found = match rom_files_of(step, listing) {
             Ok(f) => f,
+            // a set there already isn't put over by one that can't be checked unasked
+            Err(e) if step.to.as_ref().is_some_and(|t| t.is_file()) => {
+                out.push((i, ("bad", format!("Its files couldn't be read to check them: {e}. The ROM there now is kept unless you tick this."))));
+                continue;
+            }
             Err(e) => {
                 out.push((i, ("warn", format!("Its files couldn't be read to check them: {e}"))));
                 continue;
@@ -1505,6 +1998,68 @@ pub fn media_apart(downloads: &mut [Download]) {
     }
 }
 
+/// A drop's files of a kind kept in versions that are one file each — a table's POV, its settings,
+/// its physics — going to one place, across its downloads and within one (a download's POVs for
+/// the desktop and the cabinet, both named for the table as they go in): one plays, the one named
+/// as the table already, else the first, and each of the others goes straight in as another version
+/// of it, kept beside it (`versions`), so every one is added and the one that plays is chosen on the
+/// table's page. Run again as more downloads join, those already made versions keep their numbers.
+pub fn versions_apart(downloads: &mut [Download]) {
+    use std::collections::BTreeMap;
+    let single = |r: &Row| crate::versions::Of::of_row(&r.kind).is_some_and(|of| !of.is_folder()) && r.under.is_none();
+    let mut places: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+    // the numbers already given in the kept folder of each place, by rows made versions before
+    let mut taken: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for (i, d) in downloads.iter().enumerate() {
+        for (k, r) in d.rows.iter().enumerate() {
+            let Some(to) = r.to.as_deref().filter(|_| single(r)) else { continue };
+            match crate::versions::place_of_kept(to) {
+                Some((place, id)) => taken.entry(place.to_string_lossy().to_lowercase()).or_default().push(id),
+                None => places.entry(to.to_string_lossy().to_lowercase()).or_default().push((i, k)),
+            }
+        }
+    }
+    const PLAYS: &str = "the one VPX plays; the others go in as other versions, to switch to on the table's page";
+    for (key, rows) in places {
+        if rows.len() < 2 {
+            continue;
+        }
+        let Some(place) = downloads[rows[0].0].rows[rows[0].1].to.clone() else { continue };
+        let (Some(kept), Some(name)) = (crate::versions::kept_folder(&place), place.file_name().map(|n| n.to_string_lossy().into_owned())) else { continue };
+        let own = |d: &Download, k: usize| d.rows[k].steps.first().is_some_and(|&s| file_name(&d.steps[s].from).eq_ignore_ascii_case(&name));
+        let plays = rows.iter().position(|&(i, k)| own(&downloads[i], k)).unwrap_or(0);
+        // the number the one there now takes, kept aside for the new one, left to it
+        let aside = u32::from(place.exists());
+        let taken = taken.get(&key).cloned().unwrap_or_default();
+        let wanted = rows.len() as u32 - 1;
+        let mut ids = crate::versions::next_ids(&place, wanted + aside + taken.len() as u32).into_iter().skip(aside as usize).filter(|id| !taken.contains(id));
+        for (n, &(i, k)) in rows.iter().enumerate() {
+            let d = &mut downloads[i];
+            if n == plays {
+                let row = &mut d.rows[k];
+                if !row.note.as_deref().is_some_and(|x| x.contains(PLAYS)) {
+                    row.note = Some(match row.note.take() {
+                        Some(x) => format!("{x}; {PLAYS}"),
+                        None => PLAYS.to_string(),
+                    });
+                }
+                continue;
+            }
+            let Some(id) = ids.next() else { break };
+            let to = kept.join(id.to_string()).join(&name);
+            for s in d.rows[k].steps.clone() {
+                d.steps[s].to = Some(to.clone());
+            }
+            let row = &mut d.rows[k];
+            row.to = Some(to);
+            row.label = format!("{}, another version", row.label);
+            row.state = "new".into();
+            row.include = true;
+            row.note = Some("another version, kept beside the one that plays: choose which plays on the table's page".into());
+        }
+    }
+}
+
 /// What to say of a zip named for a machine's ROM set (`own`) that holds only a colouring's files —
 /// PIN2DMD's `.pal`, `.vni` or `.pac`, Serum's `.cRZ` — not a ROM: none, where it holds anything else.
 fn colouring_zipped_as_rom(found: &[crate::roms::Found], own: &str, rom_there: bool, loose: bool) -> Option<String> {
@@ -1628,6 +2183,98 @@ mod tests {
         std::fs::write(p, b"x").unwrap();
     }
 
+    /// A zip at `path` holding these files, each a byte.
+    fn zip_of(path: &Path, names: &[&str]) {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for n in names {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, b"x").unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    /// A zip's bytes holding these files.
+    fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (n, b) in files {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, b).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    /// A download of a table's packs holding its PinUP pack zipped under its ROM's name, as packs are
+    /// named, beside its ROM's zip: the pack read as a download of its own, the ROM left a ROM.
+    #[test]
+    fn an_archive_inside_a_download_read_as_a_download_of_its_own() {
+        let d = scratch("inner");
+        let pack = zip_bytes(&[("nascar/screens.pup", b"x"), ("nascar/playlists.pup", b"x"), ("nascar/Backglass/attract.mp4", b"x")]);
+        let rom = zip_bytes(&[("nascar_400.bin", b"x"), ("nascar_u7.bin", b"x")]);
+        let outer = d.join("NASCAR PUP AND ALT SOUND.zip");
+        std::fs::write(&outer, zip_bytes(&[("NASCAR/Nascar Pup Pack/nascar.zip", &pack), ("NASCAR/roms/nascar.zip", &rom), ("NASCAR/Alt Color/nascar/nascar.cROMc", b"x")])).unwrap();
+        let items = inner_downloads(downloads_in(&outer));
+        let names: Vec<&str> = items.iter().map(|(n, _, _)| n.as_str()).collect();
+        assert_eq!(names, ["NASCAR PUP AND ALT SOUND.zip", "nascar.zip (inside NASCAR PUP AND ALT SOUND.zip)"]);
+        let outer_files: Vec<&str> = items[0].2.as_ref().unwrap().entries.iter().map(|e| e.path.as_str()).collect();
+        assert!(outer_files.contains(&"NASCAR/roms/nascar.zip") && !outer_files.contains(&"NASCAR/Nascar Pup Pack/nascar.zip"), "{outer_files:?}");
+        let (_, copy, listing) = &items[1];
+        assert!(copy.starts_with(passing_folder()), "{}", copy.display());
+        let contents = crate::analysis::analyse(listing.as_ref().unwrap());
+        assert!(contents.files.iter().any(|(e, k)| *k == Kind::PupPack && e.path == "nascar/screens.pup"));
+        // taken away once the window lets it go
+        let_go([copy.as_path()]);
+        assert!(!copy.exists() && !copy.parent().unwrap().exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_archive_of_many_tables_is_one_download_each() {
+        let d = scratch("collection");
+        let zip = d.join("A maker's tables.zip");
+        zip_of(
+            &zip,
+            &[
+                "Tables 2026/Ali (Stern 1980) [v7].vpx",
+                "Tables 2026/Blast Off (Williams 1967) [v7].vpx",
+                "Tables 2026/Blast Off (Williams 1967) [v7].directb2s",
+                "Tables 2026/Diablo Pinball (Original 2017) [v7].vpx",
+                "Tables 2026/Diablo.UltraDMD/act1.wmv",
+                "Tables 2026/Diablo.UltraDMD/az-0.jpg",
+                "Tables 2026/Two/Taxi.vpx",
+                "Tables 2026/Two/Taxi.directb2s",
+                "Tables 2026/read me.txt",
+            ],
+        );
+        let parts = downloads_in(&zip);
+        let got: Vec<(String, usize)> = parts.iter().map(|(n, _, l)| (n.clone(), l.as_ref().map(|l| l.entries.len()).unwrap_or(0))).collect();
+        // each table with what's named for it; a folder holding one table that table's; a folder of
+        // none with the table it names; the rest by itself
+        assert_eq!(got.len(), 5, "{got:?}");
+        assert!(got.contains(&("Ali (Stern 1980) [v7].vpx".into(), 1)), "{got:?}");
+        assert!(got.contains(&("Blast Off (Williams 1967) [v7].vpx".into(), 2)), "{got:?}");
+        assert!(got.contains(&("Diablo Pinball (Original 2017) [v7].vpx".into(), 3)), "{got:?}");
+        assert!(got.contains(&("Taxi.vpx".into(), 2)), "{got:?}");
+        assert!(got.contains(&("read me.txt".into(), 1)), "{got:?}");
+        // each part has a place of its own, which brings that part back alone
+        for (name, place, listing) in &parts {
+            assert!(parts.iter().filter(|(_, p, _)| p == place).count() == 1, "{place:?}");
+            let again = downloads_in(place);
+            assert_eq!(again.len(), 1, "{place:?}");
+            assert_eq!(&again[0].0, name);
+            let want: Vec<String> = listing.as_ref().unwrap().entries.iter().map(|e| e.path.clone()).collect();
+            let back: Vec<String> = again[0].2.as_ref().unwrap().entries.iter().map(|e| e.path.clone()).collect();
+            assert_eq!(back, want);
+            assert_eq!(dropped_file(place), zip.as_path());
+        }
+        // an archive of one table stays one download
+        let one = d.join("One table.zip");
+        zip_of(&one, &["Taxi/Taxi.vpx", "Taxi/Taxi.directb2s", "Taxi/pinmame/roms/taxi_l4.zip"]);
+        let whole = downloads_in(&one);
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole[0].1, one);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_folder_of_downloads_is_sorted_into_them() {
         let d = scratch("many");
@@ -1691,6 +2338,56 @@ mod tests {
         let mut steps = vec![step(name)];
         script_by_its_name(&mut steps, &listing, &contents, stem, &["core.vbs".into()], &layout);
         assert_eq!(steps[0].to, None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_future_pinball_table_dropped_is_a_table_being_added() {
+        let d = scratch("future-pinball");
+        let fp = d.join("Future Pinball");
+        let layout = Layout { future_pinball: Some(fp.clone()), per_game: true, ..Layout::under(&d.join("layout")) };
+        for f in ["Some Table.fpt", "SomeTable B2S.directb2s", "Some Table.ini", "read me.txt"] {
+            touch(&d.join("drop").join(f));
+        }
+        let got = inspect(&[d.join("drop")], &Database::default(), &[], &layout, Tie::Found, &[]);
+        assert_eq!(got.len(), 1);
+        let t = got[0].table.as_ref().expect("the download brings its table");
+        assert_eq!((t.stem.as_str(), t.file.as_str(), t.on_disk.as_deref()), ("Some Table", "Some Table.fpt", Some(d.join("drop/Some Table.fpt").as_path())));
+        let to = |from: &str| got[0].steps.iter().find(|s| s.from == from).and_then(|s| s.to.clone());
+        // in Future Pinball's tables folder, never a game's folder of VPX's; its backglass under the
+        // name it came with, which its script gives B2S; a VPX table's settings left out
+        assert_eq!(to("Some Table.fpt"), Some(fp.join("Tables/Some Table.fpt")));
+        assert_eq!(to("SomeTable B2S.directb2s"), Some(fp.join("Tables/SomeTable B2S.directb2s")));
+        assert_eq!(to("Some Table.ini"), None);
+        assert_eq!(got[0].table_dir.as_deref(), Some(fp.join("Tables").as_path()));
+        // files dropped for it later: beside it too
+        let known = Known::from(t);
+        assert!(known.future_pinball);
+        touch(&d.join("later/Another.directb2s"));
+        let later = inspect(&[d.join("later/Another.directb2s")], &Database::default(), &[], &layout, Tie::On(&known), &[]);
+        assert_eq!(later[0].steps[0].to, Some(fp.join("Tables/Another.directb2s")));
+        // without Future Pinball on the PC: nothing of it placed
+        let without = Layout { future_pinball: None, ..layout.clone() };
+        let got = inspect(&[d.join("drop")], &Database::default(), &[], &without, Tie::Found, &[]);
+        assert!(got[0].table.is_some());
+        assert!(got[0].steps.iter().all(|s| s.to.is_none()), "{:?}", got[0].steps);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_table_brought_from_a_folder_gets_its_media_where_it_goes() {
+        let d = scratch("table-dir");
+        let layout = Layout::under(&d.join("layout"));
+        touch(&d.join("Downloads/Taxi.vpx"));
+        let got = inspect(&[d.join("Downloads/Taxi.vpx")], &Database::default(), &[], &layout, Tie::Found, &[]);
+        // the table's own media beside where it goes, not in the folder it was dropped from
+        assert_eq!(got[0].table_dir.as_deref(), Some(layout.tables.as_path()));
+        // a video dropped with it, for it: the same
+        touch(&d.join("Downloads/Popper Attract 1.mp4"));
+        let got = inspect(&[d.join("Downloads/Taxi.vpx"), d.join("Downloads/Popper Attract 1.mp4")], &Database::default(), &[], &layout, Tie::Found, &[]);
+        let video = got.iter().find(|g| g.table.is_none()).expect("the video's download");
+        assert_eq!(video.for_table.as_deref(), Some("Taxi"));
+        assert_eq!(video.table_dir, None, "not the Downloads folder: places() then has the tables folder");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1853,7 +2550,7 @@ mod tests {
             colour("tz_92.cRZ", Colouring::Serum),
             Step { from: "altsound/tz_94h/altsound.csv".into(), kind: Kind::AltSound, size: 1, to: None, note: None },
         ];
-        let contents = Contents { files: Vec::new(), pup_root: None, pup_name: None, altsound_folder: Some("altsound/tz_94h".into()), dmd_folder: None, music_folder: None, readme: None, rom_set: None };
+        let contents = Contents { files: Vec::new(), pup_root: None, pup_name: None, altsound_folder: Some("altsound/tz_94h".into()), altsound_more: Vec::new(), dmd_folder: None, music_folder: None, readme: None, rom_set: None };
         let family = ["tz_92".to_string(), "tz_94h".to_string()];
         let known = |set: &str| ["tz_92", "tz_94h", "afm_113b"].contains(&set.to_lowercase().as_str());
         let left_out = fitted_to_its_rom(&mut steps, &contents, "tz_92", &family, &known, &layout);
@@ -1911,6 +2608,61 @@ mod tests {
     }
 
     #[test]
+    fn folders_nested_thousands_deep_split_no_further_than_a_few() {
+        let deep = "a/".repeat(5000);
+        let entries = vec![format!("{deep}x.vpx"), format!("{deep}y.vpx"), "z.vpx".to_string()];
+        let mut parts = Vec::new();
+        split_folder("", &entries, &mut parts, 0);
+        // the deep folder one part, below the depth splitting stops at, and the table at the top
+        assert_eq!(parts.len(), 2, "{:?}", parts.iter().map(|p| &p.0).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn programs_in_a_download_are_never_offered_a_place() {
+        let d = scratch("programs");
+        let layout = Layout::under(&d);
+        let drop = d.join("A table's extras");
+        for f in ["extras/VPinballX64.exe", "extras/plugins/pinmame/pinmame64.dll", "extras/notes.dat", "setup.bat"] {
+            let p = drop.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"x").unwrap();
+        }
+        let downloads = inspect(std::slice::from_ref(&drop), &Database { games: Vec::new() }, &[], &layout, Tie::Found, &[]);
+        let dl = &downloads[0];
+        let offered: Vec<&str> = dl.rows.iter().flat_map(|r| r.steps.iter().map(|&i| dl.steps[i].from.as_str())).collect();
+        assert!(offered.iter().all(|f| !f.ends_with(".exe") && !f.ends_with(".dll") && !f.ends_with(".bat")), "{offered:?}");
+        assert!(offered.iter().any(|f| f.ends_with("notes.dat")), "{offered:?}");
+        assert!(dl.notes.iter().any(|n| n.starts_with("3 programs in it left out")), "{:?}", dl.notes);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn files_for_a_game_not_in_the_library_make_its_page() {
+        use crate::vps::{Game, TableFile};
+        let d = scratch("new-page");
+        let layout = Layout::under(&d);
+        let db = Database { games: vec![Game { id: "ft".into(), name: "Fish Tales".into(), manufacturer: "Williams".into(), year: Some(1992), table_files: vec![TableFile { table_format: Some("VPX".into()), ..Default::default() }], ..Default::default() }] };
+        let drop = d.join("Fish Tales backglass");
+        std::fs::create_dir_all(&drop).unwrap();
+        std::fs::write(drop.join("Fish Tales.directb2s"), b"backglass").unwrap();
+        // nothing of the game in the library: a page for it, its backglass named as VPS names the game
+        let downloads = inspect(std::slice::from_ref(&drop), &db, &[], &layout, Tie::Found, &[]);
+        let dl = &downloads[0];
+        let page = dl.new_page.as_ref().expect("a page for its game");
+        assert_eq!((page.game.as_str(), page.stem.as_str()), ("ft", "Fish Tales (Williams 1992)"));
+        assert_eq!(dl.for_table.as_deref(), Some("Fish Tales (Williams 1992)"));
+        let row = dl.rows.iter().find(|r| r.kind == "backglass").unwrap();
+        assert_eq!(row.to.as_deref(), Some(layout.tables.join("Fish Tales (Williams 1992).directb2s").as_path()));
+        assert!(row.include, "ticked: it has a table to be named for");
+        // the page in the library: what's dropped for the game later is tied to it, no second page
+        let waiting = Known { stem: page.stem.clone(), vps_game: Some("ft".into()), file: Some(layout.tables.join("Fish Tales (Williams 1992).vpx")), waiting: true, ..Default::default() };
+        let again = inspect(std::slice::from_ref(&drop), &db, std::slice::from_ref(&waiting), &layout, Tie::Found, &[]);
+        assert!(again[0].new_page.is_none());
+        assert_eq!(again[0].for_table.as_deref(), Some("Fish Tales (Williams 1992)"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_missing_rom_said_afresh_as_the_window_changes() {
         let d = scratch("missing-rom");
         let layout = Layout::under(&d);
@@ -1920,6 +2672,8 @@ mod tests {
             what: String::new(),
             table: None,
             for_table: None,
+            new_page: None,
+            joins: None,
             for_note: None,
             rom: None,
             pup: None,

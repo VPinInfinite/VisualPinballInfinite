@@ -183,10 +183,30 @@ mod tests {
         assert_eq!(g.alt_color_files[0].kind.as_deref(), Some("Serum"));
         assert_eq!(db.game_of_table_file("1bCrozNZ").map(|(g, _)| g.name.as_str()), Some("Attack from Mars"));
     }
+
+    #[test]
+    fn curls_version_read_from_its_first_line() {
+        assert_eq!(curl_version("curl 8.22.0 (Windows) libcurl/8.22.0 Schannel zlib/1.3.2 WinIDN WinLDAP\nRelease-Date: 2026-07-01"), Some((8, 22)));
+        assert_eq!(curl_version("curl 7.55.1 (Windows) libcurl/7.55.1 WinSSL"), Some((7, 55)));
+        assert!(curl_version("curl 7.55.1 (Windows)").is_some_and(|v| v < (7, 70)));
+        assert_eq!(curl_version("not curl at all"), None);
+    }
 }
 
-/// Windows' own `curl.exe`, started without a window of its own, for the app's screens.
+/// Windows' own `curl.exe`, started without a window of its own, for the app's screens. Where it
+/// knows how (curl 7.70 on), a site's certificate whose revocation can't be checked — the server
+/// that says goes unreached, as on some networks (Schannel's `CRYPT_E_REVOCATION_OFFLINE`) — doesn't
+/// stop the download, as browsers go on too; a certificate revoked still does
+/// (`--ssl-revoke-best-effort`).
 pub fn curl() -> std::process::Command {
+    let mut command = quiet_curl();
+    if revoke_best_effort() {
+        command.arg("--ssl-revoke-best-effort");
+    }
+    command
+}
+
+fn quiet_curl() -> std::process::Command {
     let mut command = std::process::Command::new("curl.exe");
     #[cfg(windows)]
     {
@@ -195,4 +215,23 @@ pub fn curl() -> std::process::Command {
         command.creation_flags(0x0800_0000);
     }
     command
+}
+
+/// Whether Windows' curl takes `--ssl-revoke-best-effort` (curl 7.70 on): asked once.
+fn revoke_best_effort() -> bool {
+    static KNOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KNOWS.get_or_init(|| {
+        let out = quiet_curl().arg("--version").output().ok();
+        out.and_then(|o| curl_version(&String::from_utf8_lossy(&o.stdout))).is_some_and(|v| v >= (7, 70))
+    })
+}
+
+/// curl's version, from its first line: `curl 8.22.0 (Windows) libcurl/8.22.0 Schannel …`.
+fn curl_version(text: &str) -> Option<(u32, u32)> {
+    let mut words = text.split_whitespace();
+    if words.next()? != "curl" {
+        return None;
+    }
+    let mut parts = words.next()?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }

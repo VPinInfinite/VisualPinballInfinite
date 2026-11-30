@@ -442,9 +442,10 @@ fn arguments(s: &str) -> Vec<String> {
 /// `PuPlayer.Init` (the string, or the variable's value), its pack-name constants, its game name.
 pub fn pup_names(script: &str, game_name: Option<&str>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    // each a pack's folder's name: plain, none climbing out of PinUP's folder
     let mut add = |n: &str| {
         let n = n.trim();
-        if !n.is_empty() && !names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+        if crate::installed::plain_name(n) && !names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
             names.push(n.to_string());
         }
     };
@@ -492,6 +493,56 @@ pub struct TableFacts {
     /// The one of VPX's eight global physics sets it plays (its Physics set property, 1 to 8),
     /// where it plays one in its own values' place.
     pub physics_set: Option<u32>,
+    /// What tells its VR room (`vr_facts`).
+    pub vr: VrFacts,
+}
+
+/// What a table file says of a VR room: whether it brings one — none where it can't be told,
+/// `Some(false)` where nothing in it speaks of VR — and whether VPX shows it by itself in VR: a
+/// part group shown in VR alone (VPX's player mode mask, `PMSK`, VR's bit without the desktop's or
+/// the cabinet's), or a script asking VPX how it renders (`RenderingMode`). One shown by itself
+/// makes it a table for VR and the screens alike.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VrFacts {
+    pub room: Option<bool>,
+    pub by_itself: bool,
+}
+
+/// A name a table gives its VR room's parts and the script's names for them: `VR_Cab`, `VRRoom`,
+/// `VRBackglass`, `VR2`, `vr`; not a word that only begins so (`VRampLeft`).
+fn vr_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    let Some(rest) = low.strip_prefix("vr") else { return false };
+    const WORDS: [&str; 18] = ["room", "cab", "back", "stuff", "mode", "bg", "min", "mega", "digit", "part", "flip", "plung", "wall", "floor", "logo", "clock", "light", "glass"];
+    rest.is_empty() || rest.starts_with('_') || rest.starts_with(|c: char| c.is_ascii_digit()) || WORDS.iter().any(|w| rest.starts_with(w))
+}
+
+/// Its VR room, from its script and, where they could be read, its parts.
+pub fn vr_facts(script: &str, items: Option<&[vpin::vpx::gameitem::GameItemEnum]>) -> VrFacts {
+    use vpin::vpx::gameitem::GameItemEnum;
+    // VPX's player modes: the desktop's, the cabinet's, VR's
+    const DESKTOP: u32 = 0x1;
+    const CABINET: u32 = 0x4;
+    const VR: u32 = 0x10;
+    let code = strip_comments(script);
+    let named: std::collections::HashSet<String> = code
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| vr_name(w))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let asks_mode = code.to_ascii_lowercase().contains("renderingmode");
+    let (vr_group, vr_parts) = items.map_or((false, 0), |items| {
+        let group = items.iter().any(|i| matches!(i, GameItemEnum::PartGroup(g) if g.player_mode_visibility_mask.is_some_and(|m| m & VR != 0 && m & (DESKTOP | CABINET) == 0)));
+        (group, items.iter().filter(|i| vr_name(i.name())).count())
+    });
+    let room = if vr_group || vr_parts >= 3 || (asks_mode && !named.is_empty()) {
+        Some(true)
+    } else if named.is_empty() && vr_parts == 0 && !asks_mode && items.is_some() {
+        Some(false)
+    } else {
+        None
+    };
+    VrFacts { room, by_itself: room == Some(true) && (vr_group || asks_mode) }
 }
 
 pub fn read(path: &Path) -> Result<TableFacts, String> {
@@ -516,10 +567,17 @@ pub fn read_in(listing: &Listing, entry: &Entry) -> Result<TableFacts, String> {
         Source::Archive(_) => {}
     }
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", entry.path);
-    let passing = std::env::temp_dir().join(format!("vpi-library-{}.vpx", std::process::id()));
+    // each read its own passing file: a drop's tables are read several at once
+    static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let passing = std::env::temp_dir().join(format!("vpi-library-{}-{n}.vpx", std::process::id()));
+    // too big for the room the temp folder's drive has left: not copied out to be read
+    if !crate::archive::room_in_temp(entry.size) {
+        return Err(fail(&"too big to read here: the temp folder's drive hasn't the room for it"));
+    }
     let result = (|| -> Result<TableFacts, String> {
         let mut out = std::io::BufWriter::new(std::fs::File::create(&passing).map_err(|e| fail(&e))?);
-        listing.copy_out(&entry.path, &mut out, u64::MAX)?;
+        listing.copy_out(&entry.path, &mut out, crate::archive::copy_limit(entry.size))?;
         out.flush().map_err(|e| fail(&e))?;
         drop(out);
         let file = std::fs::File::open(&passing).map_err(|e| fail(&e))?;
@@ -536,6 +594,9 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
     let info = vpx.read_tableinfo().map_err(|e| e.to_string())?;
     let data = vpx.read_gamedata().map_err(|e| e.to_string())?;
     let ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller } = script_facts(&data.code.string);
+    // its parts, for its VR room; a table whose parts can't be read is read without them
+    let items = vpx.read_gameitems().ok();
+    let vr = vr_facts(&data.code.string, items.as_deref());
     let present = |s: Option<String>| s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     Ok(TableFacts {
         clues: Clues {
@@ -545,6 +606,7 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
             info_version: present(info.table_version),
             made,
             rom: game_name.clone(),
+            vr_room: vr.room,
         },
         game_name,
         pinmame,
@@ -556,6 +618,7 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
         uses_pup,
         b2s_controller,
         physics_set: (data.override_physics > 0).then_some(data.override_physics),
+        vr,
     })
 }
 
@@ -888,11 +951,13 @@ fn biff_string(data: &[u8], tag: &[u8; 4]) -> Option<String> {
 /// What a script says of the table, read without its comments.
 pub fn script_facts(script: &str) -> ScriptFacts {
     let script = strip_comments(script);
-    let game_name = GAME_NAME.captures(&script).map(|c| c[1].to_string());
+    // names the script gives that the library makes folders' and files' names of: each one plain, so
+    // none climbs out of the folder it's for (a table's script is a download's)
+    let game_name = GAME_NAME.captures(&script).map(|c| c[1].to_string()).filter(|g| crate::installed::plain_name(g));
     let pinmame = game_name.is_some() && LOAD_VPM.is_match(&script);
     let pup_names = pup_names(&script, game_name.as_deref());
-    let helpers = helper_scripts(&script);
-    let music = music_names(&script);
+    let helpers: Vec<String> = helper_scripts(&script).into_iter().filter(|h| crate::installed::plain_name(h)).collect();
+    let music: Vec<String> = music_names(&script).into_iter().filter(|m| crate::installed::plain_path(m)).collect();
     let folders = folder_names(&script);
     let saved_under = saved_under(&script);
     let uses_pup = PUP_OBJECT.is_match(&script);
@@ -904,7 +969,7 @@ pub fn script_facts(script: &str) -> ScriptFacts {
 
 /// The game name a script gives, if any.
 pub fn game_name_in(script: &str) -> Option<String> {
-    GAME_NAME.captures(&strip_comments(script)).map(|c| c[1].to_string())
+    GAME_NAME.captures(&strip_comments(script)).map(|c| c[1].to_string()).filter(|g| crate::installed::plain_name(g))
 }
 
 /// A script without its comments: `'` outside a string to the end of the line, and `Rem` lines —
@@ -938,6 +1003,43 @@ pub fn strip_comments(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_a_script_gives_that_would_climb_out_left_out() {
+        let script = "Const cGameName = \"C:\\vPinball\\VisualPinball\\Scripts\"\nLoadVPM \"01560000\", \"S11.VBS\", 3.26\nPuPlayer.Init 1, \"..\\..\\Scripts\"\nLoadCoreFiles \"..\\core.vbs\"\nPlayMusic \"..\\..\\x.mp3\"\nPlayMusic \"BLIZZARD\\01 - Track.mp3\"\n";
+        let facts = super::script_facts(script);
+        assert_eq!(facts.game_name, None);
+        assert!(!facts.pinmame);
+        assert!(facts.pup_names.iter().all(|n| crate::installed::plain_name(n)), "{:?}", facts.pup_names);
+        assert!(facts.helpers.iter().all(|h| crate::installed::plain_name(h)), "{:?}", facts.helpers);
+        assert!(facts.music.iter().all(|m| crate::installed::plain_path(m)), "{:?}", facts.music);
+        assert_eq!(super::game_name_in("Const cGameName = \"afm_113b\""), Some("afm_113b".to_string()));
+        assert_eq!(super::game_name_in("Const cGameName = \"..\""), None);
+    }
+
+    #[test]
+    fn a_vr_room_told_by_its_parts_and_its_script() {
+        use vpin::vpx::gameitem::GameItemEnum;
+        use vpin::vpx::gameitem::partgroup::PartGroup;
+        assert!(vr_name("VR_Backbox") && vr_name("VRRoom") && vr_name("vr") && vr_name("VR2") && vr_name("VRCabinet"));
+        assert!(!vr_name("VRampLeft") && !vr_name("Vroom") && !vr_name("Flipper"));
+        // a script asking VPX how it renders, its room's parts named: shown by itself, VR and the screens
+        let hybrid = vr_facts("If RenderingMode = 2 Then\n  For Each x in VR_Cab : x.Visible = True : Next\nEnd If", None);
+        assert_eq!(hybrid, VrFacts { room: Some(true), by_itself: true });
+        // a part group shown in VR alone: VPX shows it by itself
+        let group = GameItemEnum::PartGroup(PartGroup { name: "Room".into(), player_mode_visibility_mask: Some(0x10), ..Default::default() });
+        assert_eq!(vr_facts("' nothing of VR here", Some(&[group])), VrFacts { room: Some(true), by_itself: true });
+        // a group shown everywhere tells nothing
+        let all = GameItemEnum::PartGroup(PartGroup { name: "Playfield".into(), player_mode_visibility_mask: Some(0xFFFF), ..Default::default() });
+        assert_eq!(vr_facts("Sub Table1_Init : End Sub", Some(&[all])), VrFacts { room: Some(false), by_itself: false });
+        // a room switched by the table's own option, the player's to set: a room, not shown by itself
+        let parts: Vec<GameItemEnum> = ["VR_Floor", "VR_Wall", "VR_Backbox"].iter().map(|n| GameItemEnum::PartGroup(PartGroup { name: n.to_string(), ..Default::default() })).collect();
+        assert_eq!(vr_facts("Const VRRoom = 0 ' 1 = VR room on", Some(&parts)), VrFacts { room: Some(true), by_itself: false });
+        // its script naming VR, its parts unread: can't be told
+        assert_eq!(vr_facts("Const VRRoom = 0", None).room, None);
+        // a commented-out line says nothing
+        assert_eq!(vr_facts("' If RenderingMode = 2 Then VR_Cab.Visible = True", Some(&[])).room, Some(false));
+    }
+
     use super::*;
 
     #[test]

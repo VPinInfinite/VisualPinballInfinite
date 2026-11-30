@@ -50,6 +50,12 @@ pub struct Read {
     /// The one of VPX's eight global physics sets it plays, 1 to 8, where it plays one.
     #[serde(default)]
     pub physics_set: Option<u32>,
+    /// Whether it brings a VR room (`table::vr_facts`): none where it can't be told.
+    #[serde(default)]
+    pub vr_room: Option<bool>,
+    /// Whether VPX shows its VR room by itself in VR, the table made for VR and the screens alike.
+    #[serde(default)]
+    pub vr_by_itself: bool,
     /// Why it couldn't be read.
     pub error: Option<String>,
 }
@@ -63,6 +69,7 @@ impl Read {
             info_version: self.info_version.clone(),
             made: Some(self.modified),
             rom: self.game_name.clone(),
+            vr_room: self.vr_room,
         }
     }
 }
@@ -81,8 +88,9 @@ pub struct Remembered {
 /// nor object names taken for folders; 8: the names it keeps its values under; 9: Scorbit's folder
 /// not taken for its DMD's; 10: whether it plays a PinUP pack; 11: a ROM table whose script loads
 /// PinMAME naming no version; 12: the global physics set it plays; 13: whether the backglass server
-/// is its machine's controller; 14: a DMD folder its script shows nothing from left out).
-const VERSION: u32 = 14;
+/// is its machine's controller; 14: a DMD folder its script shows nothing from left out; 15: a VR
+/// room told from the table file; 16: names from the script made folders' only where each is plain).
+const VERSION: u32 = 16;
 
 impl Remembered {
     /// The default place: `Library\tables.json` in the player's data folder.
@@ -132,12 +140,49 @@ fn holds_what_a_table_uses(name: &str) -> bool {
 }
 
 fn vpx_files_in(folder: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("vpx"))).collect()
+    std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file() && is_table_file(p)).collect()
+}
+
+/// Whether `name` is one plain folder or file name, safe to join to a folder: not empty, not made of
+/// dots alone (`..` climbs out; Windows takes a name's trailing dots and spaces off, so `...` is the
+/// folder itself), no folder separator, drive's colon or other character Windows refuses in a name.
+/// A name from outside — a table file's, its script's, a download's — is checked before it's a
+/// folder's.
+pub fn plain_name(name: &str) -> bool {
+    let kept = name.trim_end_matches(['.', ' ']);
+    !kept.is_empty() && kept != "." && kept != ".." && !name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+}
+
+/// Whether `path` is a plain path below a folder: each of its parts, between `/` or `\`, a name that
+/// stays where it is — not empty, not dots alone, no drive's colon — none of it the start of a path
+/// from the top. The wildcards a script's music names may hold (`*`, `?`) are let be, as the music it
+/// plays is looked for by them.
+pub fn plain_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with(['/', '\\'])
+        && path.split(['/', '\\']).all(|part| {
+            let kept = part.trim_end_matches(['.', ' ']);
+            !kept.is_empty() && kept != "." && kept != ".." && !part.chars().any(|c| c.is_control() || matches!(c, ':' | '"' | '<' | '>' | '|'))
+        })
+}
+
+/// A table file: a `.vpx` whose name doesn't start with a dot. VPX Editor's copy of a table it
+/// has opened (`.source.vpx`, in its work folder) and the resource files a Mac adds beside a file
+/// (`._<table>.vpx`) aren't tables.
+fn is_table_file(p: &Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("vpx")) && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
+}
+
+/// VPX Editor's work folder for a table it has opened, beside the table: `<table>_work`, the
+/// table taken apart into files, with the table file as it opened it, `.source.vpx`. It keeps the
+/// folder to resume the editing, so it stays until the editing starts afresh.
+fn is_editor_work_folder(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with("_work")) && dir.join(".source.vpx").is_file()
 }
 
 /// The folders below the tables folder a table may keep its own files in, as VPX 10.8.1 reads a
 /// table in a folder of its own (`Tables\<folder>\<table>.vpx`): one level down, never one of the
-/// folders a table's files go in.
+/// folders a table's files go in, nor VPX Editor's work folder for a table.
 fn table_folders(folder: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(folder)
         .into_iter()
@@ -146,6 +191,7 @@ fn table_folders(folder: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter(|e| !holds_what_a_table_uses(&e.file_name().to_string_lossy()))
         .map(|e| e.path())
+        .filter(|p| !is_editor_work_folder(p))
         .collect()
 }
 
@@ -210,6 +256,8 @@ pub fn scan(folder: &Path, remembered: &mut Remembered, mut progress: impl FnMut
                 read.uses_pup = facts.uses_pup;
                 read.b2s_controller = facts.b2s_controller;
                 read.physics_set = facts.physics_set;
+                read.vr_room = facts.vr.room;
+                read.vr_by_itself = facts.vr.by_itself;
             }
             Err(e) => read.error = Some(e),
         }
@@ -373,6 +421,11 @@ pub struct Holds {
     /// Other files beside it named for it, which nothing reads: a second POV (`<table> (1).pov`),
     /// a read-me.
     pub beside: Vec<PathBuf>,
+    /// A Future Pinball table's BAM settings (`BAM\cfg\<table>.cfg`), which BAM finds by the table
+    /// file's name.
+    pub bam_settings: Option<PathBuf>,
+    /// A Future Pinball table's saved games and high scores (`fpRAM\<table>.fpRAM`).
+    pub saved: Option<PathBuf>,
 }
 
 /// A script a table loads, and where it is: beside the table, else with VPX's scripts.
@@ -546,16 +599,17 @@ pub fn number_after(stem: &str, name_stem: &str) -> Option<u32> {
 /// Files beside the table named for it that nothing reads: `<stem>.<other kind>`, or a companion
 /// numbered as a second download is (`<stem> (1).pov`) — but none another table's own, and no
 /// backglass, numbered so as a version (`backglass_versions`).
-fn beside_named(stem: &str, files: &[String], dir: &Path) -> Vec<PathBuf> {
+fn beside_named(stem: &str, files: &[String], dir: &Path, table_ext: &str) -> Vec<PathBuf> {
     let low = stem.to_lowercase();
-    let stems: Vec<String> = files.iter().filter_map(|f| f.to_lowercase().strip_suffix(".vpx").map(str::to_string)).collect();
+    let suffix = format!(".{table_ext}");
+    let stems: Vec<String> = files.iter().filter_map(|f| f.to_lowercase().strip_suffix(&suffix).map(str::to_string)).collect();
     let mut out: Vec<PathBuf> = files
         .iter()
         .filter(|f| {
             let f = f.to_lowercase();
             let Some((name_stem, ext)) = f.rsplit_once('.') else { return false };
             if name_stem == low {
-                return !OWN.contains(&ext);
+                return ext != table_ext && !OWN.contains(&ext);
             }
             // numbered: `<stem> (n)`, not a table of its own
             !crate::backglass::KINDS.contains(&ext) && number_after(&low, name_stem).is_some() && !stems.iter().any(|s| s == name_stem)
@@ -567,10 +621,11 @@ fn beside_named(stem: &str, files: &[String], dir: &Path) -> Vec<PathBuf> {
 }
 
 /// A table's other backglasses beside it, `<stem> (n).directb2s` and `<stem> (n).B2SPro` — none
-/// another table's own — by their numbers.
-fn backglass_versions(stem: &str, files: &[String], dir: &Path) -> Vec<PathBuf> {
+/// another table's own (a `.<table_ext>` of that name) — by their numbers.
+fn backglass_versions(stem: &str, files: &[String], dir: &Path, table_ext: &str) -> Vec<PathBuf> {
     let low = stem.to_lowercase();
-    let stems: Vec<String> = files.iter().filter_map(|f| f.to_lowercase().strip_suffix(".vpx").map(str::to_string)).collect();
+    let suffix = format!(".{table_ext}");
+    let stems: Vec<String> = files.iter().filter_map(|f| f.to_lowercase().strip_suffix(&suffix).map(str::to_string)).collect();
     let mut found: Vec<(u32, PathBuf)> = files
         .iter()
         .filter_map(|f| {
@@ -647,8 +702,13 @@ fn media_for(stem: &str, folders: &[(String, PathBuf, Vec<String>)]) -> Vec<Medi
 
 /// Popper's kinds of media, each with the names in its folder: read once for the whole library.
 pub fn media_folders(layout: &Layout) -> Vec<(String, PathBuf, Vec<String>)> {
-    let Some(root) = pop_media(layout) else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(&root) else { return Vec::new() };
+    pop_media(layout).map(|root| media_folders_in(&root)).unwrap_or_default()
+}
+
+/// The kinds of media in one of Popper's emulators' media folders (`root`, `POPMedia\<emulator>`),
+/// each with the names in its folder.
+pub fn media_folders_in(root: &Path) -> Vec<(String, PathBuf, Vec<String>)> {
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut folders: Vec<(String, PathBuf, Vec<String>)> = entries
         .filter_map(Result::ok)
         .filter(|e| e.path().is_dir())
@@ -780,7 +840,7 @@ pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<
     Holds {
         backglass: beside("directb2s"),
         backglass_pro: beside_files.iter().find(|f| f.to_lowercase() == format!("{}.b2spro", stem.to_lowercase())).map(|f| table_dir.join(f)),
-        backglasses: backglass_versions(&stem, beside_files, &table_dir),
+        backglasses: backglass_versions(&stem, beside_files, &table_dir, "vpx"),
         // only where its folder is there: a folder each table rarely has
         pictures: if beside_folders.iter().any(|f| f.eq_ignore_ascii_case(&format!("{stem} pictures"))) { table_pictures(&table_dir, &stem) } else { Vec::new() },
         own_media: if beside_folders.iter().any(|f| f.eq_ignore_ascii_case(&format!("{stem} media"))) { table_media(&table_dir, &stem) } else { Vec::new() },
@@ -812,13 +872,155 @@ pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<
         helpers,
         folders,
         folders_missing,
-        beside: beside_named(&stem, beside_files, &table_dir),
+        beside: beside_named(&stem, beside_files, &table_dir, "vpx"),
+        bam_settings: None,
+        saved: None,
     }
+}
+
+/// What's around Future Pinball's tables, read once for the library: its tables folder's files,
+/// PinUP Popper's names for its games and the media in its Future Pinball emulator's folders, and
+/// PinballX's and PinballY's Future Pinball systems' media.
+#[derive(Default)]
+pub struct AroundFuturePinball {
+    pub tables: PathBuf,
+    pub files: Vec<String>,
+    pub popper_names: std::collections::HashMap<String, String>,
+    pub media: Vec<(String, PathBuf, Vec<String>)>,
+    pub fronts: Vec<crate::frontends::Found>,
+}
+
+impl AroundFuturePinball {
+    pub fn read(layout: &Layout, install: &crate::future_pinball::Install) -> AroundFuturePinball {
+        let tables = install.folder.join("Tables");
+        let (files, _) = listing(&tables);
+        let db = crate::popper::database(layout);
+        let popper_names = db
+            .as_deref()
+            .and_then(|db| crate::popper::games(db, &tables).ok())
+            .map(|games| games.into_iter().filter(|g| !g.name.trim().is_empty()).map(|g| (g.file.to_lowercase(), g.name)).collect())
+            .unwrap_or_default();
+        // Popper's folder for the emulator playing Future Pinball's tables, else its usual one
+        let root = db
+            .as_deref()
+            .and_then(|db| crate::popper::media_dir(db, &tables))
+            .filter(|d| d.is_dir())
+            .or_else(|| layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Future Pinball")).filter(|d| d.is_dir()));
+        let media = root.as_deref().map(media_folders_in).unwrap_or_default();
+        let fronts = crate::frontends::read_all_future_pinball(layout, &tables);
+        AroundFuturePinball { tables, files, popper_names, media, fronts }
+    }
+}
+
+/// What the Future Pinball table at `path` holds, where Future Pinball, BAM, B2S and the front ends
+/// look: its backglass named for it beside it, others kept numbered beside it; BAM's settings for it
+/// and its saved games (`BAM\cfg\<table>.cfg`, `fpRAM\<table>.fpRAM`), found by the table file's
+/// name; its PinUP pack, named as the table (a PinEvent table's backglass and display); the front
+/// ends' media for it, in their Future Pinball folders; the other files beside it named for it.
+pub fn holds_future_pinball(layout: &Layout, install: &crate::future_pinball::Install, around: &AroundFuturePinball, path: &Path) -> Holds {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    // a table one folder down has its own folder's files beside it
+    let own_files;
+    let files: &[String] = if same_dir(&dir, &around.tables) {
+        &around.files
+    } else {
+        own_files = listing(&dir).0;
+        &own_files
+    };
+    let file = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut media = media_for(&stem, &around.media);
+    if let Some(name) = around.popper_names.get(&file).filter(|n| !n.eq_ignore_ascii_case(&stem)) {
+        media.extend(media_for(name, &around.media));
+    }
+    for front in &around.fronts {
+        media.extend(front.media_for(&file));
+    }
+    let pack = layout.pup_videos.join(&stem);
+    Holds {
+        backglass: existing(path.with_extension("directb2s")),
+        backglass_pro: files.iter().find(|f| f.to_lowercase() == format!("{}.b2spro", stem.to_lowercase())).map(|f| dir.join(f)),
+        backglasses: backglass_versions(&stem, files, &dir, "fpt"),
+        pup_pack: pack.join("screens.pup").is_file().then_some(pack),
+        media,
+        beside: beside_named(&stem, files, &dir, "fpt"),
+        bam_settings: existing(install.folder.join("BAM").join("cfg").join(format!("{stem}.cfg"))),
+        saved: existing(install.saved_games(path)),
+        ..Holds::default()
+    }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_names_and_names_that_climb_out() {
+        for good in ["Attack from Mars (Bally 1995)", "afm_113b", "taf_l7", ".source", "x."] {
+            assert!(plain_name(good), "{good}");
+        }
+        for bad in ["", ".", "..", "...", ". .", "..\\x", "../x", "C:x", "a/b", "a\\b", "a|b", "a\u{0}b"] {
+            assert!(!plain_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn vpx_editors_work_folder_and_dot_files_are_no_tables() {
+        let root = std::env::temp_dir().join(format!("vpi-editor-work-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        };
+        for f in ["Fireball (Bally 1972).vpx", "Fireball (Bally 1972)_work/.source.vpx", "Fireball (Bally 1972)_work/script.vbs", "._Fireball (Bally 1972).vpx", "Gorgar/Gorgar (Williams 1979).vpx", "Gorgar/._Gorgar (Williams 1979).vpx", "Night_work/Night.vpx"] {
+            put(&root.join(f));
+        }
+        let names: Vec<String> = table_files(&root).unwrap().iter().map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/")).collect();
+        // a folder named so without VPX Editor's copy in it is a table's own folder
+        assert_eq!(names, ["Fireball (Bally 1972).vpx", "Gorgar/Gorgar (Williams 1979).vpx", "Night_work/Night.vpx"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_future_pinball_tables_files_where_future_pinball_bam_and_popper_keep_them() {
+        let root = std::env::temp_dir().join(format!("vpi-fp-holds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fp = root.join("FuturePinball");
+        let tables = fp.join("Tables");
+        let put = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        };
+        for f in ["RetroFlair.fpt", "RetroFlair.directb2s", "RetroFlair (1).directb2s", "RetroFlair.pdf", "Other.fpt", "Other.directb2s"] {
+            put(&tables.join(f));
+        }
+        put(&fp.join("BAM").join("cfg").join("RetroFlair.cfg"));
+        put(&fp.join("fpRAM").join("RetroFlair.fpRAM"));
+        put(&root.join("PUPVideos").join("RetroFlair").join("screens.pup"));
+        put(&root.join("POPMedia").join("Future Pinball").join("Wheel").join("RetroFlair.png"));
+        put(&root.join("POPMedia").join("Visual Pinball X").join("Wheel").join("RetroFlair.png"));
+        let layout = Layout::under(&root);
+        let install = crate::future_pinball::Install { folder: fp.clone(), loader: None };
+        let around = AroundFuturePinball::read(&layout, &install);
+        let h = holds_future_pinball(&layout, &install, &around, &tables.join("RetroFlair.fpt"));
+        assert_eq!(h.backglass, Some(tables.join("RetroFlair.directb2s")));
+        assert_eq!(h.backglasses, [tables.join("RetroFlair (1).directb2s")]);
+        assert_eq!(h.bam_settings, Some(fp.join("BAM").join("cfg").join("RetroFlair.cfg")));
+        assert_eq!(h.saved, Some(fp.join("fpRAM").join("RetroFlair.fpRAM")));
+        assert_eq!(h.pup_pack, Some(root.join("PUPVideos").join("RetroFlair")));
+        // Popper's Future Pinball folders, never its VPX ones
+        let media: Vec<PathBuf> = h.media.iter().map(|m| m.path.clone()).collect();
+        assert_eq!(media, [root.join("POPMedia").join("Future Pinball").join("Wheel").join("RetroFlair.png")]);
+        // what's named for it beside it, nothing another table's
+        assert_eq!(h.beside, [tables.join("RetroFlair.pdf")]);
+        let other = holds_future_pinball(&layout, &install, &around, &tables.join("Other.fpt"));
+        assert!(other.backglasses.is_empty() && other.bam_settings.is_none() && other.media.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn aliases_as_libpinmame() {
@@ -890,8 +1092,8 @@ mod tests {
         let dir = PathBuf::from(r"C:\t");
         // a read-me; a second backglass is a version of its backglass; the numbered table's own
         // backglass is its own
-        assert_eq!(beside_named("SpongeBob 2.1", &around.files, &dir), [dir.join("SpongeBob 2.1.txt")]);
-        assert_eq!(backglass_versions("SpongeBob 2.1", &around.files, &dir), [dir.join("SpongeBob 2.1 (1).directb2s")]);
+        assert_eq!(beside_named("SpongeBob 2.1", &around.files, &dir, "vpx"), [dir.join("SpongeBob 2.1.txt")]);
+        assert_eq!(backglass_versions("SpongeBob 2.1", &around.files, &dir, "vpx"), [dir.join("SpongeBob 2.1 (1).directb2s")]);
     }
 
     #[test]

@@ -95,6 +95,42 @@ pub fn stays_inside(name: &str) -> bool {
         && name.split(['/', '\\']).all(|part| part != ".." && !part.contains(':') && !part.chars().any(char::is_control))
 }
 
+/// How much of the temp folder's drive is kept free when an archive's file is copied out to it.
+const ROOM_KEPT: u64 = 4 << 30;
+
+/// Whether a file of `bytes` can be copied out to the temp folder, `ROOM_KEPT` left free on its
+/// drive: an archive's own word on a file's size can be anything (a small archive can hold a file
+/// of a hundred gigabytes of nothing), and a drop is read before anything's chosen. Where the
+/// drive's room can't be told, yes.
+pub fn room_in_temp(bytes: u64) -> bool {
+    free_bytes(&std::env::temp_dir()).is_none_or(|free| bytes.saturating_add(ROOM_KEPT) <= free)
+}
+
+/// How much more `dir`'s drive can take, as Windows tells it.
+#[cfg(windows)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+    }
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    // SAFETY: a NUL-ended name; the one count asked for written by the call
+    (unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// The most of an archive's file copied out: its size as the archive gives it, and a little more,
+/// so an archive that understates it can't fill the drive.
+pub fn copy_limit(size: u64) -> u64 {
+    size.saturating_add(1 << 20)
+}
+
 /// An archive's kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {

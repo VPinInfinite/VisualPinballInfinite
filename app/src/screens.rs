@@ -233,8 +233,8 @@ pub struct WindowPlace {
 #[serde(rename_all = "camelCase")]
 pub struct ScreenSettings {
     pub windows: Vec<WindowPlace>,
-    /// The table's view (VPX's `[Player]` `BGSet`): `desktop`, `cabinet` or `fss` (a full
-    /// single screen).
+    /// The table's view (VPX's `[Player]` `BGSet`): `desktop` (0: a table's full single screen
+    /// view where it has one), `cabinet` (1) or `desktopOnly` (2: the desktop view even there).
     pub view: String,
     /// The DMD over the backglass's picture (`[Plugin.B2S]` `BackglassDMDOverlay` and
     /// `…AutoPos`): `off`, `auto` (found in its picture) or `placed` (where the settings say).
@@ -385,7 +385,7 @@ pub(crate) fn settings_of(entries: &[(String, String, String)], screens: &[Scree
         windows,
         view: match vpi_settings::int(entries, "Player", "BGSet", 0, 2) {
             Some(1) => "cabinet",
-            Some(2) => "fss",
+            Some(2) => "desktopOnly",
             _ => "desktop",
         }
         .into(),
@@ -459,7 +459,7 @@ fn changes(entries: &[(String, String, String)], base: &[(String, String, String
     if full || after.view != before.view {
         let view = match after.view.as_str() {
             "cabinet" => 1,
-            "fss" => 2,
+            "desktopOnly" => 2,
             _ => 0,
         };
         out.push(Change::set("Player", "BGSet", view));

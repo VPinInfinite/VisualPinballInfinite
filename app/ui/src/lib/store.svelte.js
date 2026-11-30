@@ -16,6 +16,9 @@ export const app = $state({
   page: 'library',
   /** the settings page shown: screens, sound, controls and the rest */
   settingsPage: 'screens',
+  /** the table the settings pages that take one are for, by ID, its own settings over every
+   *  table's (Screens, Picture, Cabinet); null: every table */
+  settingsTable: null,
   /** what VPX's log said of the last game that the player can do something about: { id, notes }, shown on its table's page until dismissed */
   lastNotes: null,
   /** VPX 10.8.0 plays the tables, keeping its own settings apart from the newer VPX's (Settings › Library) */
@@ -249,6 +252,8 @@ export function tagPlaylists(tables) {
   // what plays them, VPX or Future Pinball, where the library holds both
   const formats = new Map();
   for (const t of tables) {
+    // a page waiting for its table file plays in neither yet
+    if (t.waiting) continue;
     const f = t.format === 'fp' ? 'fp' : 'vpx';
     if (!formats.has(f)) formats.set(f, { id: `tag:format:${f}`, label: f === 'fp' ? 'Future Pinball' : 'VPX', kind: 'format', list: [] });
     formats.get(f).list.push(t);
@@ -363,11 +368,15 @@ function setDownloads(downloads, reset = -1) {
   const kept = new Map(drop.downloads.map((d, i) => [at(d), drop.choices[i]]));
   // what's done with what's there already, as the settings say (ask each time unless the user chose)
   const first = app.prefs.alreadyDefault || 'ask';
-  const fit = (r) => (first === 'keepBoth' && isPack(r) ? 'append' : first === 'append' && !isPack(r) ? 'replace' : first);
+  // keeping both, for a kind kept in versions, is another version of it
+  const fit = (r) => (first === 'keepBoth' && versioned(r) ? 'version' : first === 'keepBoth' && isPack(r) ? 'append' : first === 'append' && !isPack(r) ? 'replace' : first);
   const asked = (d) => Object.fromEntries(d.rows.map((r, k) => [k, r]).filter(([, r]) => r.state === 'replace' || r.state === 'some').map(([k, r]) => [k, fit(r)]).filter(([, v]) => v !== 'ask'));
   // a media card's place to begin with: the app's guess, else the table's own media
   const placed = (d) => Object.fromEntries(d.rows.map((r, k) => [k, r]).filter(([, r]) => r.media).map(([k, r]) => [k, r.media.guess || 'tableMedia']));
-  drop.choices = downloads.map((d, i) => (i !== reset && kept.get(at(d))) || { include: d.rows.map((r) => r.include), put: placed(d), already: asked(d), keepWindows: {}, fresh: true });
+  // a table the library has another release of: another build of its table, the one it plays from
+  // now (`plays`, that table's ID), unless the user chooses otherwise
+  const plays = (d) => (d.sameMachine?.length && d.table && !d.installedId ? d.sameMachine[0][0] : null);
+  drop.choices = downloads.map((d, i) => (i !== reset && kept.get(at(d))) || { include: d.rows.map((r) => r.include), put: placed(d), already: asked(d), keepWindows: {}, plays: plays(d), fresh: true });
   // a file going where one ticked before it goes (two backglasses for one table): left unticked
   const taken = new Set();
   downloads.forEach((d, i) =>
@@ -385,6 +394,9 @@ function setDownloads(downloads, reset = -1) {
 
 /** A drop's row for a pack — a folder of files — rather than a single file. */
 export const isPack = (r) => r.files > 1 || ['pupPack', 'altSound', 'dmdFolder', 'folder'].includes(r.kind);
+/** A drop's row of a kind kept in several versions (`library::versions`): there already, the new one
+ * is added as another version unless chosen otherwise. */
+export const versioned = (r) => ['pupPack', 'altSound', 'coloring', 'pov', 'tableSettings', 'physics'].includes(r.kind);
 
 /** Files dropped: sorted out by the engine side and shown, onto the drop window when it's open
  * (joining what's there), else for the table they were dropped on, if any. */
@@ -467,7 +479,7 @@ function addedLines(results) {
     const who = tableOf(res);
     const d = drop.downloads[res.index];
     const choice = drop.choices[res.index];
-    const t = per.get(who) || { who, isNew: false, kinds: [], copied: 0, bytes: 0, replaced: 0, keptBoth: 0, tested: false };
+    const t = per.get(who) || { who, isNew: false, kinds: [], copied: 0, bytes: 0, replaced: 0, keptBoth: 0, versions: 0, once: 0, tested: false };
     t.isNew ||= res.tables.some((x) => x.new);
     for (const [k, r] of (d?.rows || []).entries()) if (choice?.include[k] && r.state !== 'same' && !t.kinds.includes(r.label.toLowerCase())) t.kinds.push(r.label.toLowerCase());
     const a = res.added;
@@ -475,6 +487,8 @@ function addedLines(results) {
     t.bytes += a.bytes;
     t.replaced += a.replaced;
     t.keptBoth += a.keptBoth;
+    t.versions += a.versionsKept || 0;
+    t.once += a.keptOnce || 0;
     t.tested ||= res.tested.some(([, look]) => look === 'good');
     per.set(who, t);
   }
@@ -483,6 +497,8 @@ function addedLines(results) {
     const bits = [`${t.kinds.length ? `${t.kinds.join(', ')}: ` : ''}${files}${t.bytes ? `, ${sizeOf(t.bytes)}` : ''}`];
     if (t.replaced) bits.push(`${t.replaced} replaced, the old in the Recycle Bin`);
     if (t.keptBoth) bits.push(`${t.keptBoth} kept beside the old, numbered`);
+    if (t.versions) bits.push(`the old ${t.versions === 1 ? 'one' : 'ones'} kept as another version: Change… on the table’s page switches back`);
+    if (t.once) bits.push(`${t.once} the same as a version kept, so kept once`);
     if (t.tested) bits.push('tested: it works');
     return { who: t.who, isNew: t.isNew, what: bits.join(' · ') };
   });
@@ -492,6 +508,11 @@ function addedLines(results) {
  * closes and a notice at the top right says what was added, fading; either
  * way the library shows the tables added once it has them. */
 export async function addDrop() {
+  // a pack or file kept in versions, there already: another version, unless chosen otherwise
+  drop.downloads.forEach((d, i) => d.rows.forEach((r, k) => {
+    const c = drop.choices[i];
+    if (c?.include[k] && (r.state === 'replace' || r.state === 'some') && versioned(r) && !c.already?.[k]) c.already = { ...(c.already || {}), [k]: 'version' };
+  }));
   Object.assign(drop, { busy: true, error: '', progress: { download: 0, of: drop.downloads.length, name: '', done: 0, total: 0 } });
   const stop = await listen('drop-progress', (e) => (drop.progress = e.payload));
   let results = null;
@@ -1047,8 +1068,12 @@ export async function openColourProgram(p) {
  * achievements kept as softcore, a guest playing, say), else as it stands. */
 export async function play(t, preset = null, mode = null) {
   try {
+    // a build picked on its own tab of its table's page plays itself, in VR too; the one its tile
+    // plays gives way to the table's VR build in VR
+    const builds = buildsOf(t);
+    const ownTab = builds.length > 1 && shownBuild(builds)?.id !== t.id;
     // cabinet mode stays behind the player; the desktop app steps aside once its window shows
-    await invoke('play', { id: t.id, preset, stay: !!app.cabinet, mode });
+    await invoke('play', { id: t.id, preset, stay: !!app.cabinet, mode, ownTab });
   } catch (e) {
     notice(String(e), { kind: 'problem' });
   }
@@ -1162,6 +1187,8 @@ export const PROBLEM_KINDS = [
 export function problems(t) {
   const out = [];
   const add = (kind, look, text) => out.push({ kind, look, text });
+  // a page made for its game before its table file: its files are here, waiting for it
+  if (t.waiting) add('missing', 'warn', 'No table file yet: get one from Table files on VPS on its page, or drop yours onto its page');
   if (t.readError) add('read', 'bad', 'Its file couldn’t be read');
   if (t.guess) add('match', 'warn', 'Its VPS match is a guess, to confirm');
   if (t.rom && !t.holds.rom) add('missing', 'bad', `Its ROM (${t.rom}) isn’t installed. ${t.onVps.game ? 'Get it from the table’s VPS page and drop it onto the app.' : 'Drop it onto the app once you have it.'}`);
@@ -1218,8 +1245,8 @@ export const VPS_TAGS = [
  * file. */
 export function tagsOf(t) {
   const out = [];
-  // what plays it: VPX, or Future Pinball
-  out.push(t.format === 'fp' ? { label: 'FP', kind: 'format', title: 'A Future Pinball table, played in Future Pinball' } : { label: 'VPX', kind: 'format', title: 'A Visual Pinball X table, played in VPX' });
+  // what plays it: VPX, or Future Pinball (a page waiting for its table file, neither yet)
+  if (!t.waiting) out.push(t.format === 'fp' ? { label: 'FP', kind: 'format', title: 'A Future Pinball table, played in Future Pinball' } : { label: 'VPX', kind: 'format', title: 'A Visual Pinball X table, played in VPX' });
   if (t.holds.backglass) out.push({ label: 'B2S', kind: 'has', title: 'Its backglass file' });
   if (t.holds.rom) out.push({ label: 'ROM', kind: 'has', title: 'Its ROM' });
   if (t.holds.pupPack) out.push({ label: 'PUP', kind: 'has', title: 'Its PinUP pack' });

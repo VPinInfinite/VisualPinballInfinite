@@ -5,7 +5,8 @@
   // scripts that keep their own, as VPX keeps them — its machine's memory where its PinMAME keeps
   // it, the values its script saves. Before a table's first game in VPX, those this app's own player
   // kept, which come along to VPX at that game; the card saying so where neither keeps any that can
-  // be read.
+  // be read. A Future Pinball table's as Future Pinball keeps them in its saved games, its card
+  // high scores alone (no achievements for its tables).
   import { invoke } from '@tauri-apps/api/core';
   import TableAchievements from './TableAchievements.svelte';
   import { app, savePrefs, openLink } from './store.svelte.js';
@@ -23,7 +24,8 @@
   });
 
   // which side of the card shows: its achievements or its high scores
-  const side = $derived(app.prefs.scoreCard === 'achievements' ? 'achievements' : 'scores');
+  const fp = $derived(t.format === 'fp');
+  const side = $derived(!fp && app.prefs.scoreCard === 'achievements' ? 'achievements' : 'scores');
   function setSide(v) {
     app.prefs.scoreCard = v;
     savePrefs();
@@ -45,8 +47,9 @@
 
   const ours = $derived(hs?.kept.find((k) => k.by === 'ours'));
   const vpx = $derived(hs?.kept.find((k) => k.by === 'vpx'));
+  const fpKept = $derived(hs?.kept.find((k) => k.by === 'fp'));
   // VPX's, which plays the table; before its first game there, this app's own player's
-  const kept = $derived(vpx ?? ours);
+  const kept = $derived(fpKept ?? vpx ?? ours);
 
   const scores = $derived(kept?.scores ?? []);
   const champions = $derived(kept?.champions ?? []);
@@ -62,7 +65,7 @@
 <section class="panel scores" id="achievements" aria-label="Achievements and high scores">
   <div class="head">
     <span class="flip" role="tablist" aria-label="Show">
-      <button type="button" role="tab" aria-selected={side === 'achievements'} onclick={() => setSide('achievements')}>Achievements</button>
+      {#if !fp}<button type="button" role="tab" aria-selected={side === 'achievements'} onclick={() => setSide('achievements')}>Achievements</button>{/if}
       <button type="button" role="tab" aria-selected={side === 'scores'} onclick={() => setSide('scores')}>High scores</button>
     </span>
     {#if side === 'scores'}
@@ -97,7 +100,7 @@
     {:else if hs.kind === 'none'}
       <p class="quiet">None that can be read: it drives no machine, and its script saves no high scores of its own. Yours shows the scores of your games here.</p>
     {:else if !scores.length && !champions.length}
-      <p class="quiet">{hs.problem ?? (hs.kind === 'machine' ? 'None yet: its machine keeps them once it’s played.' : 'None yet: its script keeps them once it’s played.')}</p>
+      <p class="quiet">{hs.problem ?? (hs.kind === 'machine' ? 'None yet: its machine keeps them once it’s played.' : hs.kind === 'fp' ? 'None yet: Future Pinball keeps them once a game makes one.' : 'None yet: its script keeps them once it’s played.')}</p>
     {:else}
       <ol class="list">
         {#each scores as e, i (i)}
@@ -123,7 +126,7 @@
         </ol>
       {/if}
       <p class="said">
-        {vpx ? said(vpx) : `Kept by this app’s own player, ${games(ours)}changed ${date(ours?.changed)}: they come along to VPX at its first game there.`}
+        {fpKept ? `Kept by Future Pinball, changed ${date(fpKept.changed)}.` : vpx ? said(vpx) : `Kept by this app’s own player, ${games(ours)}changed ${date(ours?.changed)}: they come along to VPX at its first game there.`}
       </p>
       {#if hs.kind === 'machine'}
         <p class="credit">Read from its machine’s memory with the <button type="button" class="link" onclick={() => openLink('https://github.com/tomlogic/pinball-memory-maps')}>Pinball Memory Maps</button>, under the ODbL.</p>

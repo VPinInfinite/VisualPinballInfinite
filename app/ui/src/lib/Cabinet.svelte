@@ -11,11 +11,16 @@
   import Icon from './Icon.svelte';
   import { notice } from './store.svelte.js';
 
+  // for one table (`table`): its own playfield screen and place, over every table's (`IniPage`);
+  // `picker`, the page's For
+  let { table = null, picker = false, onclose = null } = $props();
+
   const parts = [
     {
       name: 'The playfield screen and you',
       for: 'vpx',
       note: 'For the cabinet view, VPX’s window mode: the table drawn at its real size behind the glass.',
+      oneNote: 'For the cabinet view, VPX’s window mode: the table drawn at its real size behind the glass.',
       rows: [
         { label: 'The screen’s width', kind: 'number', key: 'Player/ScreenWidth', min: 10, max: 300, step: 0.01, placeholder: 'The screen’s own', unit: 'cm, its picture’s width', what: 'Unset: the screen’s own, as it reports it.', vpx: '[Player] ScreenWidth' },
         { label: 'Its tilt', kind: 'number', key: 'Player/ScreenInclination', min: -90, max: 90, step: 0.5, placeholder: '0', unit: '° up from flat', vpx: '[Player] ScreenInclination' },
@@ -28,6 +33,7 @@
     {
       name: 'Toys (DOF)',
       for: 'vpx',
+      allTables: true,
       note: 'With VPX’s own DOF add-on (Settings › Library), your DOF Config Tool files are read from the directoutputconfig folder in VPX’s settings folder; the classic DOF, run by B2S Server, reads DOF’s own folder. Import your configuration, or bring over one kept elsewhere.',
       rows: [{ label: 'Its configuration', kind: 'custom', name: 'dof' }],
     },
@@ -74,7 +80,7 @@
   </span>
 {/snippet}
 
-<IniPage title="Cabinet" tag="both" lead="The real cabinet: its playfield screen and where you stand at it, its boards and sensors, and its toys. A real DMD panel is on the Picture page." {parts} custom={{ dof: dofRow }} />
+<IniPage title="Cabinet" tag="both" lead="The real cabinet: its playfield screen and where you stand at it, its boards and sensors, and its toys. A real DMD panel is on the Picture page." {parts} custom={{ dof: dofRow }} {table} {picker} {onclose} />
 
 <style>
   .dof { display: flex; flex-direction: column; gap: 8px; }

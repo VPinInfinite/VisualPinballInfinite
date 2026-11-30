@@ -61,6 +61,15 @@ pub fn games(db: &Path, tables: &Path) -> Result<Vec<Game>, String> {
     Ok(out)
 }
 
+/// The media folder of the emulator whose games' folder is `tables` (`DirMedia`: `POPMedia\Future
+/// Pinball` for Future Pinball's tables, as Popper sets it up), where the list names one.
+pub fn media_dir(db: &Path, tables: &Path) -> Option<PathBuf> {
+    let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let emu = *emulators(&c, tables).ok()?.first()?;
+    let dir: Option<String> = c.query_row("SELECT DirMedia FROM Emulators WHERE EMUID = ?1", params![emu], |r| r.get(0)).ok().flatten();
+    dir.map(|d| PathBuf::from(d.trim())).filter(|d| !d.as_os_str().is_empty())
+}
+
 /// The game for the table file `file` (its name alone), case aside.
 pub fn game_for(db: &Path, tables: &Path, file: &str) -> Result<Option<Game>, String> {
     Ok(games(db, tables)?.into_iter().find(|g| g.file.eq_ignore_ascii_case(file)))

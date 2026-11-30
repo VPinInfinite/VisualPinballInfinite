@@ -216,7 +216,7 @@
     ],
     "Player.BGSet": [
       "works",
-      "the view: desktop, cabinet or full single screen; for one table on its Settings window"
+      "the view: desktop (a table's full single screen view where it has one), cabinet, or desktop only (the full single screen view off); for one table on its Settings window"
     ],
     "Player.CabinetAutofitMode": [
       "later",
@@ -860,6 +860,13 @@
       "kind": "bool",
       "def": "0",
       "what": "1: Windows' fullscreen optimizations turned off for Future Pinball's program and BAM's loader during its games, against stutters in its full screen, and put back after; 0, left as Windows has them."
+    },
+    {
+      "key": "FuturePinballDmd",
+      "label": "Future Pinball's score display through DMD Extensions",
+      "kind": "bool",
+      "def": "1",
+      "what": "1: where DMD Extensions is set up beside Future Pinball (its program and FP Intercept's OpenGL32.dll), its mirror started with each game, its virtual DMD where Settings › Screens puts the score display; 0, not started."
     },
     {
       "key": "VrProgram",

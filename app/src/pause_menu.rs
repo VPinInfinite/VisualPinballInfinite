@@ -1656,8 +1656,14 @@ fn future_pinball_window() -> Option<(isize, i32, i32, i32, i32)> {
 
 /// Future Pinball's windows shown, the largest first: each one's handle and where it is, in desktop
 /// pixels.
-#[cfg(windows)]
 pub(crate) fn future_pinball_windows() -> Vec<(isize, i32, i32, i32, i32)> {
+    windows_of(::library::processes::running_with_ids().into_iter().filter(|(_, name)| name.eq_ignore_ascii_case(::library::future_pinball::PROGRAM)).map(|(pid, _)| pid).collect())
+}
+
+/// The windows shown of these processes, the largest first: each one's handle and where it is, in
+/// desktop pixels.
+#[cfg(windows)]
+pub(crate) fn windows_of(pids: Vec<u32>) -> Vec<(isize, i32, i32, i32, i32)> {
     use std::ffi::c_void;
     #[repr(C)]
     #[derive(Default)]
@@ -1674,7 +1680,6 @@ pub(crate) fn future_pinball_windows() -> Vec<(isize, i32, i32, i32, i32)> {
         fn IsWindowVisible(hwnd: *mut c_void) -> i32;
         fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
     }
-    let pids: Vec<u32> = ::library::processes::running_with_ids().into_iter().filter(|(_, name)| name.eq_ignore_ascii_case(::library::future_pinball::PROGRAM)).map(|(pid, _)| pid).collect();
     if pids.is_empty() {
         return Vec::new();
     }
@@ -1710,7 +1715,7 @@ pub(crate) fn future_pinball_windows() -> Vec<(isize, i32, i32, i32, i32)> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn future_pinball_windows() -> Vec<(isize, i32, i32, i32, i32)> {
+pub(crate) fn windows_of(_pids: Vec<u32>) -> Vec<(isize, i32, i32, i32, i32)> {
     Vec::new()
 }
 

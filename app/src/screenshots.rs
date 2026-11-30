@@ -20,6 +20,10 @@ pub struct Shot {
 
 /// The table's folder of screenshots, by its table file's name.
 pub fn folder(stem: &str) -> Option<PathBuf> {
+    // a table file named so that its name would climb out of the folder (`...vpx`) has none
+    if !::library::installed::plain_name(stem) {
+        return None;
+    }
     Some(crate::library::data_folder()?.join("Screenshots").join(stem))
 }
 

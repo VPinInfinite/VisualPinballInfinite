@@ -4,7 +4,7 @@
 //! (`library::install`), the screens told how far it's come; the library read again after.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use library::drop::{Download, Known, Tie, places};
@@ -44,6 +44,8 @@ fn settle(downloads: &mut [Download], layout: &library::plan::Layout) {
     library::drop::backglasses_apart(downloads, three);
     // two downloads' media for one screen of one table: each kept, numbered as the front end numbers
     library::drop::media_apart(downloads);
+    // two POVs (or settings, or physics) for one table: one plays, the others kept as its versions
+    library::drop::versions_apart(downloads);
     library::drop::note_missing_roms(downloads, layout);
 }
 
@@ -113,6 +115,9 @@ fn liken(st: &State, downloads: &mut [Download]) {
 /// The ID the screens give a table being added in the drop, not in the library yet.
 const NEW: &str = "new:";
 
+/// The ID the screens give a page to be made for a VPS game, its table file not here yet.
+const PAGE: &str = "page:";
+
 /// The tables the downloads bring, as files are tied to them.
 fn brought(downloads: &[Download]) -> Vec<Known> {
     downloads.iter().filter_map(|d| d.table.as_ref()).map(Known::from).collect()
@@ -152,9 +157,13 @@ fn media_key(d: &Download) -> String {
 }
 
 /// The library's tables matched to `game` on VPS, but the one named `stem`: their IDs and file names.
-fn releases_of(st: &State, game: Option<&str>, stem: &str) -> Vec<(String, String)> {
+fn releases_of(st: &State, game: Option<&str>, stem: &str, future_pinball: bool) -> Vec<(String, String)> {
     let Some(game) = game else { return Vec::new() };
-    st.tables.iter().filter(|t| t.on_vps.sure && t.on_vps.game.as_deref() == Some(game) && !t.stem.eq_ignore_ascii_case(stem)).map(|t| (t.id.clone(), t.stem.clone())).collect()
+    // of the same program only: a Future Pinball table is never a build of a VPX table's
+    st.tables
+        .iter()
+        .filter(|t| t.on_vps.sure && t.on_vps.game.as_deref() == Some(game) && !t.stem.eq_ignore_ascii_case(stem) && library::future_pinball::is_table(&t.path) == future_pinball)
+        .map(|t| (t.id.clone(), t.stem.clone())).collect()
 }
 
 /// The library's tables as a drop's files are tied to them.
@@ -172,6 +181,8 @@ fn known(st: &State) -> Vec<(String, Known)> {
                     helpers: t.read.helpers.clone(),
                     music: t.read.music.clone(),
                     file: Some(t.path.clone()),
+                    future_pinball: library::future_pinball::is_table(&t.path),
+                    waiting: t.waiting,
                 },
             )
         })
@@ -191,9 +202,13 @@ fn views(st: &State, downloads: &[Download]) -> serde_json::Value {
             media_key: media_key(d),
             download: d,
             places: places(d, &layout).into_iter().map(|(k, label, _)| (k, label)).collect(),
-            for_table_id: d.for_table.as_deref().and_then(new_id),
-            installed_id: d.table.as_ref().and_then(|t| id_of(&t.stem)),
-            same_machine: d.table.as_ref().map(|t| releases_of(st, t.game_id.as_deref(), &t.stem)).unwrap_or_default(),
+            for_table_id: d.new_page.as_ref().map(|p| format!("{PAGE}{}", p.game)).or_else(|| d.for_table.as_deref().and_then(new_id)),
+            // the library's table of the same name, played by the same program
+            installed_id: d.table.as_ref().and_then(|t| {
+                let fp = library::future_pinball::is_table(Path::new(&t.file));
+                st.tables.iter().find(|x| x.stem.eq_ignore_ascii_case(&t.stem) && library::future_pinball::is_table(&x.path) == fp).map(|x| x.id.clone())
+            }),
+            same_machine: d.table.as_ref().map(|t| releases_of(st, t.game_id.as_deref(), &t.stem, library::future_pinball::is_table(Path::new(&t.file)))).unwrap_or_default(),
         })
         .collect();
     serde_json::to_value(out).unwrap_or_default()
@@ -213,6 +228,8 @@ pub fn inspect(app: &AppHandle, paths: Vec<PathBuf>, table_id: Option<String>, j
         let dropped = app.state::<Dropped>();
         let mut w = dropped.0.lock().unwrap();
         if !join {
+            // the drop before: its archives' passing copies taken away
+            library::drop::let_go(w.downloads.iter().map(|d| d.source.as_path()));
             *w = Window { downloads: Vec::new(), for_table: table_id.clone() };
         }
         (brought(&w.downloads), w.for_table.clone())
@@ -260,11 +277,19 @@ pub fn choose_table(app: &AppHandle, index: usize, table_id: String) -> Result<s
     let layout = st.layout.clone().unwrap_or_else(library::plan::Layout::reference);
     let dropped = app.state::<Dropped>();
     let mut w = dropped.0.lock().unwrap();
+    let d = w.downloads.get(index).ok_or("That download isn't in the drop any more.")?;
+    // a page for a game VPS lists, the table file not here yet
+    if let Some(game) = table_id.strip_prefix(PAGE) {
+        let again = library::drop::with_new_page(d, &db, &layout, game).ok_or("VPS doesn't list that game.")?;
+        w.downloads[index] = again;
+        settle(&mut w.downloads, &layout);
+        liken(&st, &mut w.downloads);
+        return Ok(views(&st, &w.downloads));
+    }
     let table = match table_id.strip_prefix(NEW) {
         Some(stem) => brought(&w.downloads).into_iter().find(|k| k.stem.eq_ignore_ascii_case(stem)).ok_or("That table isn't in the drop any more.")?,
         None => known(&st).into_iter().find(|(id, _)| *id == table_id).map(|(_, k)| k).ok_or("That table isn't in the library any more.")?,
     };
-    let d = w.downloads.get(index).ok_or("That download isn't in the drop any more.")?;
     let again = library::drop::with_table(d, &db, &layout, &table);
     w.downloads[index] = again;
     settle(&mut w.downloads, &layout);
@@ -374,6 +399,10 @@ pub struct Choice {
     /// for it carried over (else the new one is another build of the table).
     #[serde(default)]
     pub replaces: Option<String>,
+    /// The library's table the table it brings is another build of, by ID, where the new build is
+    /// the one that table shows and plays from now (its main build); none, whichever was played last.
+    #[serde(default)]
+    pub plays: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -430,8 +459,14 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
     };
     let of = downloads.len();
     let mut results = Vec::new();
+    // the files dropped whose downloads all went in, and those one of whose didn't: a download from
+    // the panel's waiting folder out of it only once every part of it is in (an archive of many
+    // tables is its parts' one file)
+    let mut went_in: Vec<PathBuf> = Vec::new();
+    let mut held: Vec<PathBuf> = Vec::new();
     for (i, (d, choice)) in downloads.iter().zip(choices).enumerate() {
         if d.error.is_some() {
+            held.push(library::drop::dropped_file(&d.source).to_path_buf());
             continue;
         }
         let spots = places(d, &layout);
@@ -445,7 +480,7 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
                 // a table's own settings file copied into its place: its window settings left out
                 // unless the user kept them, so the user's screens apply
                 for (k, row) in d.rows.iter().enumerate() {
-                    let copied = row.state == "new" || choice.already.get(&k).copied().unwrap_or(already) == Already::Replace;
+                    let copied = row.state == "new" || matches!(choice.already.get(&k).copied().unwrap_or(already), Already::Replace | Already::Version);
                     if row.windows.is_none() || !choice.include.get(k).copied().unwrap_or(false) || choice.keep_windows.get(&k).copied().unwrap_or(false) || !copied {
                         continue;
                     }
@@ -469,10 +504,44 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
                     if let Err(e) = crate::library::replace_release(&mut st, old, new) {
                         problem = Some(format!("The release it replaces is still there: {e}"));
                     }
+                } else if let (Some(of), Some(new)) = (choice.plays.as_deref(), added.tables.first()) {
+                    // another build of the library's table, the one it plays from now
+                    let shared = app.state::<Shared>();
+                    let mut st = shared.0.lock().unwrap();
+                    if let Err(e) = crate::builds::play_from_now(&mut st, of, new) {
+                        eprintln!("{}: not made the build its table plays: {e}", new.display());
+                    }
+                }
+                // a page made for its game, where the library had no table of it: its files are named
+                // for the table file it waits for
+                let page = d.new_page.as_ref().map(|p| (p, d.table_dir.clone().unwrap_or_else(|| layout.tables.clone()).join(format!("{}.vpx", p.stem))));
+                let mut page_added = None;
+                if let Some((p, path)) = &page
+                    && !added.placed.is_empty()
+                {
+                    let shared = app.state::<Shared>();
+                    let mut st = shared.0.lock().unwrap();
+                    match crate::library::add_page(&mut st, path, &p.game, d.rom.clone()) {
+                        Ok(()) => page_added = Some(TableAdded { id: crate::library::id_of(path), name: p.stem.clone(), new: true, sure: true }),
+                        Err(e) => problem = Some(format!("Its page couldn't be kept: {e}")),
+                    }
+                }
+                // the table it brings joining the page made for its game before it: the page's files
+                // take the table's name
+                if let (Some(stem), Some(new)) = (&d.joins, added.tables.first()) {
+                    let shared = app.state::<Shared>();
+                    let mut st = shared.0.lock().unwrap();
+                    let waiting = st.tables.iter().find(|t| t.waiting && t.stem.eq_ignore_ascii_case(stem)).map(|t| t.path.clone());
+                    if let Some(waiting) = waiting
+                        && let Err(e) = crate::library::join_page(&mut st, &waiting, new)
+                    {
+                        problem = Some(format!("Its page's files kept the game's name, so it's still a page of its own: {e}"));
+                    }
                 }
                 // what was put in place remembered for its table: the one the download brought, else
-                // the one its files are named for (a table already there, the library's it was for)
-                let table = added.tables.first().cloned().or_else(|| d.stem.as_ref().map(|stem| layout.tables.join(format!("{stem}.vpx"))));
+                // the one its files are named for (a table already there, the library's it was for,
+                // a page made for its game)
+                let table = added.tables.first().cloned().or_else(|| page.as_ref().map(|(_, path)| path.clone())).or_else(|| d.stem.as_ref().map(|stem| layout.tables.join(format!("{stem}.vpx"))));
                 if let Some(table) = table
                     && let Err(e) = crate::added::remember(&table, &added.placed)
                 {
@@ -493,7 +562,7 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
                         }
                     }
                 }
-                let tables = added
+                let mut tables: Vec<TableAdded> = added
                     .tables
                     .iter()
                     .map(|t| TableAdded {
@@ -503,6 +572,7 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
                         sure: d.table.as_ref().is_some_and(|f| f.sure),
                     })
                     .collect();
+                tables.extend(page_added);
                 // a PinUP pack put in place: its layout set to fit the screens, as the preferences say
                 let mut packs: Vec<PathBuf> = Vec::new();
                 for (file, kind) in &added.placed {
@@ -516,23 +586,37 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
                 }
                 let layouts = packs.iter().filter_map(|p| crate::pup_packs::fit_new(app, p)).collect();
                 results.push(Result_ { index: i, name: d.name.clone(), tables, added: Some(added), problem, tested, layouts });
-                // a download from the panel's waiting folder: out of it, now it's in place
-                crate::web_view::imported(app, &d.source);
+                went_in.push(library::drop::dropped_file(&d.source).to_path_buf());
             }
-            Err(e) => results.push(Result_ { index: i, name: d.name.clone(), tables: Vec::new(), added: None, problem: Some(e), tested: Vec::new(), layouts: Vec::new() }),
+            Err(e) => {
+                held.push(library::drop::dropped_file(&d.source).to_path_buf());
+                results.push(Result_ { index: i, name: d.name.clone(), tables: Vec::new(), added: None, problem: Some(e), tested: Vec::new(), layouts: Vec::new() });
+            }
         }
     }
+    // a download from the panel's waiting folder: out of it, now it's in place
+    went_in.sort();
+    went_in.dedup();
+    for file in went_in.iter().filter(|f| !held.contains(f)) {
+        crate::web_view::imported(app, file);
+    }
     // the tables added, and those files were put in place for: each set to play a ROM of its game it
-    // has, where the one its script asks for isn't here, once the library's read again
-    let mut tables: Vec<PathBuf> = results.iter().flat_map(|r| r.added.iter().flat_map(|a| a.tables.iter().cloned())).collect();
+    // has, where the one its script asks for isn't here, once the library's read again (VPX's
+    // alone: a Future Pinball table plays no ROM)
+    let mut tables: Vec<PathBuf> = results.iter().flat_map(|r| r.added.iter().flat_map(|a| a.tables.iter().cloned())).filter(|t| !library::future_pinball::is_table(t)).collect();
     tables.extend(downloads.iter().filter_map(|d| d.stem.as_ref().map(|stem| d.table_dir.clone().unwrap_or_else(|| layout.tables.clone()).join(format!("{stem}.vpx")))));
+    // a page waiting for its table file has no script to set a ROM in
+    tables.retain(|t| t.is_file());
     crate::library::fit_roms_after(tables);
+    // the archives inside its downloads: their passing copies taken away, now they're in place
+    library::drop::let_go(downloads.iter().map(|d| d.source.as_path()));
     // the library read again: the tables added, what they hold now
     crate::library::start(app.clone());
     Ok(results)
 }
 
-/// The drop window closed without adding.
+/// The drop window closed without adding: its archives' passing copies taken away.
 pub fn forget(app: &AppHandle) {
-    *app.state::<Dropped>().0.lock().unwrap() = Window::default();
+    let w = std::mem::take(&mut *app.state::<Dropped>().0.lock().unwrap());
+    library::drop::let_go(w.downloads.iter().map(|d| d.source.as_path()));
 }

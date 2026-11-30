@@ -216,7 +216,7 @@ fn ask_script(table: &Path) -> Result<Script, String> {
 }
 
 /// The table's settings file: `<table>.ini` beside it.
-fn file_of(table: &Path) -> PathBuf {
+pub(crate) fn file_of(table: &Path) -> PathBuf {
     table.with_extension("ini")
 }
 
@@ -230,12 +230,12 @@ fn physics_of(table: &Path) -> Option<PathBuf> {
     auto.is_file().then_some(auto)
 }
 
-fn read(path: &Path) -> String {
+pub(crate) fn read(path: &Path) -> String {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
 /// The text written in place of the file: beside it first, then moved over it.
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".new");
     let new = path.with_file_name(name);

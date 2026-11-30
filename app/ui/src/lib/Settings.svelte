@@ -4,7 +4,8 @@
   // packs themselves under Tools, with the other managers: ROMs, media, colour DMDs, AltSound),
   // Cabinet and Advanced as they are, VR's own; the ones built open, the rest say what they'll
   // hold. Where Future Pinball is found, each page says in its title which tables it sets: VPX's,
-  // Future Pinball's, or both.
+  // Future Pinball's, or both. Screens, Picture and Cabinet set every table, or one table alone, as
+  // their For chooses (`app.settingsTable`): its own settings, in its own file, over every table's.
   import Icon from './Icon.svelte';
   import Screens from './Screens.svelte';
   import Sound from './Sound.svelte';
@@ -40,6 +41,8 @@
   // an old page's name: Folders is a part of Library now, Displays a part of Picture
   const moved = { folders: 'library', displays: 'picture' };
   const current = $derived(pages.find((p) => p.id === (moved[app.settingsPage] ?? app.settingsPage)) || pages[2]);
+  // the table those pages are for: one of VPX's, still in the library; else every table
+  const chosen = $derived(app.settingsTable ? (app.tables.find((t) => t.id === app.settingsTable && t.format !== 'fp') ?? null) : null);
   // the managers that were settings pages before: under Tools now
   $effect(() => {
     if (app.settingsPage === 'media' || app.settingsPage === 'roms') {
@@ -68,7 +71,7 @@
       </div>
     {/if}
     {#if current.id === 'screens'}
-      <Screens />
+      {#key chosen?.id ?? ''}<Screens table={chosen} picker />{/key}
     {:else if current.id === 'sound'}
       <Sound />
     {:else if current.id === 'controls'}
@@ -76,7 +79,7 @@
     {:else if current.id === 'library'}
       <LibrarySettings />
     {:else if current.id === 'picture'}
-      <Picture />
+      {#key chosen?.id ?? ''}<Picture table={chosen} picker />{/key}
     {:else if current.id === 'general'}
       <General />
     {:else if current.id === 'pinup'}
@@ -86,8 +89,9 @@
     {:else if current.id === 'physics'}
       <PhysicsSets />
     {:else if current.id === 'cabinet'}
-      <CabinetModeSettings />
-      <Cabinet />
+      <!-- the app's own cabinet mode is every table's -->
+      {#if !chosen}<CabinetModeSettings />{/if}
+      {#key chosen?.id ?? ''}<Cabinet table={chosen} picker />{/key}
     {:else if current.id === 'vr'}
       <VrSettings />
     {:else if current.id === 'advanced'}

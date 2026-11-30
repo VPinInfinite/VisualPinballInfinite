@@ -81,6 +81,12 @@ In the app's pause menu:
 
 On a cabinet, these are the keys Settings › Controls gives VPX's menu (**Menu: up**, **Menu: down**, **Menu: left, or less** and **Menu: right, or more**, on the magna-saves' and the flippers' keys unless you change them), **Start** and **Launch the ball**. A controller's pad or left stick moves and changes a level, **A** chooses, and **B** goes back, or plays on from the first page. The mouse works too: point and click, and the right button goes back.
 
+## Vibration
+
+**Vibration**, on Settings › Controls, turns a controller's rumble on or off: **On** (VPX's own default) rumbles as the table plays, its flippers, bumpers, slingshots and nudges, and wherever the table asks for it; **Off** keeps the controller still in every game. It's VPX's own setting, saved at once, and VPX 10.8.0's games play with it too.
+
+With it on, **How strong each kind is, in VPX 10.9** sets each kind of rumble from **Off** to three times VPX's own: **A ball hitting a flipper** (as hard as it hits), **A flipper's button** (a pulse as the flipper fires, whether or not it hits a ball), **Bumpers**, **Slingshots**, **The plunger** (its tip striking the ball, or the ball landing on it), **Nudges** (as hard as the cabinet is nudged) and **Balls hitting each other**. Each is saved as you let go of its slider, and **VPX's** puts VPX's own back. VPX 10.8.0 has none of these, and rumbles as it always has.
+
 ## Screenshots
 
 **The key that takes one while you play:** **F9** unless you choose another (F1, F2, F4 to F8), or **None**. Each of VPX's windows is saved as it shows, into the table's screenshots on its page. VPX's own keys (F3, F10, F11 and F12) aren't offered. A table's settings can also take one by itself when a game makes the high scores (**Screenshot at a high score**). Screenshots are taken by the app's add-on in VPX 10.9 (or 10.8.1), in games started from the app.

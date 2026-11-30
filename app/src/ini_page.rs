@@ -36,6 +36,12 @@ pub struct View {
     pub values: Vec<Option<String>>,
     pub file: String,
     pub exists: bool,
+    /// For one table: each key's value as its own settings file has it, which VPX reads over the
+    /// main settings; None where it says nothing, every table's counting there.
+    pub own: Option<Vec<Option<String>>>,
+    /// That table's own settings file, and whether it's there yet.
+    pub table_file: Option<String>,
+    pub table_exists: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -68,7 +74,59 @@ pub fn load(keys: &[Key]) -> Result<View, String> {
             if secret(&k.section, &k.name) { v.filter(|v| !v.is_empty()).map(|_| "set".to_string()) } else { v }
         })
         .collect();
-    Ok(View { values, file: path.display().to_string(), exists: path.exists() })
+    Ok(View { values, file: path.display().to_string(), exists: path.exists(), own: None, table_file: None, table_exists: false })
+}
+
+/// A Future Pinball table: VPX's settings aren't its.
+fn vpx_table(table: &std::path::Path) -> Result<(), String> {
+    if ::library::future_pinball::is_table(table) {
+        return Err("A Future Pinball table plays in Future Pinball: VPX's settings aren't its.".into());
+    }
+    Ok(())
+}
+
+/// As `load`, with one table's own settings beside every table's: its settings file, `<table>.ini`
+/// beside it, which VPX reads over the main settings — every setting the player reads, its window,
+/// picture, cabinet and add-ons' among them — as VPX 10.8.0's own Specific table overrides set it.
+pub fn load_for_table(keys: &[Key], table: &std::path::Path) -> Result<View, String> {
+    vpx_table(table)?;
+    let mut view = load(keys)?;
+    let file = crate::table_settings::file_of(table);
+    let entries = vpi_settings::parse_ini(&crate::table_settings::read(&file));
+    view.own = Some(
+        keys.iter()
+            .map(|k| {
+                // VPinMAME's for every game and the key are never a table's own
+                if k.section.eq_ignore_ascii_case(MACHINES) || secret(&k.section, &k.name) {
+                    return None;
+                }
+                let later = k.section.eq_ignore_ascii_case(RENAMED.0).then(|| vpi_settings::get(&entries, RENAMED.1, &k.name)).flatten();
+                later.or_else(|| vpi_settings::get(&entries, &k.section, &k.name)).map(|v| vpi_settings::vpx_trim(v).to_string())
+            })
+            .collect(),
+    );
+    view.table_exists = file.exists();
+    view.table_file = Some(file.display().to_string());
+    Ok(view)
+}
+
+/// One table's own settings changed, only those, in its own settings file: each set over every
+/// table's, or taken out of it to follow them again; the sections these pages hold, never
+/// VPinMAME's for every game nor the key. A file made for the first time takes in the table's POV
+/// file's views first, as VPX keeps them.
+pub fn save_for_table(sets: &[Set], table: &std::path::Path) -> Result<(), String> {
+    vpx_table(table)?;
+    if let Some(s) = sets.iter().find(|s| s.section.eq_ignore_ascii_case(MACHINES)) {
+        return Err(format!("[{}] {} is for every game, not one table's.", s.section, s.name));
+    }
+    let mut made = changes(sets, false)?;
+    if made.is_empty() {
+        return Ok(());
+    }
+    let file = crate::table_settings::file_of(table);
+    let before = crate::table_settings::read(&file);
+    made.splice(0..0, vpi_settings::first_table_settings(table));
+    crate::table_settings::write(&file, &vpi_settings::edit(&before, &made)).map_err(|e| format!("The table's settings couldn't be saved: {e}"))
 }
 
 /// Every setting the settings file holds, as written, for the Advanced page: section, name, value
@@ -167,5 +225,35 @@ mod tests {
         // the Advanced page: any section, but never the key
         assert!(changes(&[set("Input", "Mapping.LeftFlipper", Some("K1"))], true).is_ok());
         assert!(changes(&[set("Plugin.VNI", "PacKey", Some("x"))], true).is_err());
+    }
+
+    #[test]
+    fn a_tables_own_settings_kept_in_its_own_file() {
+        let dir = std::env::temp_dir().join(format!("vpi-ini-page-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let table = dir.join("Taxi.vpx");
+        std::fs::write(&table, b"").unwrap();
+        std::fs::write(table.with_extension("ini"), "[TableOption]\nBall = 1\n; mine\n[Player]\nFXAA = 3\n").unwrap();
+        // one taken out, to follow every table's again; two set over them
+        save_for_table(&[set("Player", "FXAA", None), set("Player", "BallTrail", Some("0")), set("TableOverride", "ToneMapper", Some("1"))], &table).unwrap();
+        let text = std::fs::read_to_string(table.with_extension("ini")).unwrap();
+        let e = vpi_settings::parse_ini(&text);
+        let got = (
+            vpi_settings::get(&e, "Player", "FXAA").map(str::to_string),
+            vpi_settings::get(&e, "Player", "BallTrail").map(str::to_string),
+            vpi_settings::get(&e, "TableOverride", "ToneMapper").map(str::to_string),
+            vpi_settings::get(&e, "TableOption", "Ball").map(str::to_string),
+            text.contains("; mine"),
+        );
+        // never a table's own: VPinMAME's for every game, the key; nor a Future Pinball table's
+        let refused = (
+            save_for_table(&[set("Machine.default", "sound", Some("0"))], &table).is_err(),
+            save_for_table(&[set("Plugin.VNI", "PacKey", Some("x"))], &table).is_err(),
+            save_for_table(&[set("Player", "FXAA", Some("1"))], &dir.join("Taxi.fpt")).is_err(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, (None, Some("0".to_string()), Some("1".to_string()), Some("1".to_string()), true));
+        assert_eq!(refused, (true, true, true));
     }
 }

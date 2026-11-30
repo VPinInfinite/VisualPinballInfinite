@@ -454,6 +454,8 @@ pub struct FileQuery {
     pub version_from_name: bool,
     /// The day the table file was made, in milliseconds since 1970.
     pub made: Option<i64>,
+    /// Whether the table file brings a VR room, where it tells.
+    pub vr_room: Option<bool>,
 }
 
 fn table_files_of<'a>(game: &'a Game, formats: &[&str]) -> Vec<&'a TableFile> {
@@ -572,7 +574,16 @@ pub fn table_file_scores<'a>(game: &'a Game, formats: &[&str], q: &FileQuery) ->
                 }
             }
         }
-        let d = (1.0 + d_name) * (1.0 + d_author) * (1.0 + d_version / 3.0) - 1.0;
+        // ours: a table file telling whether it brings a VR room, VPS's file made for VR alone, or
+        // for the screens alone, counted a little against it — a table's regular release and its
+        // VR edition, alike in name, authors and version, told apart
+        let tagged = |f: &str| t.features.iter().any(|x| x.eq_ignore_ascii_case(f));
+        let d_vr = match q.vr_room {
+            Some(false) if tagged("VR") && !tagged("Hybrid") => 0.15,
+            Some(true) if !tagged("VR") && !tagged("Hybrid") => 0.15,
+            _ => 0.0,
+        };
+        let d = (1.0 + d_name) * (1.0 + d_author) * (1.0 + d_version / 3.0) * (1.0 + d_vr) - 1.0;
         scores.push(FileScore { file: t, name: d_name, authors: d_author, version: d_version, total: d });
     }
     scores
@@ -583,6 +594,8 @@ pub fn table_file_scores<'a>(game: &'a Game, formats: &[&str], q: &FileQuery) ->
 /// (a PinMAME table's ROM).
 #[derive(Clone, Debug, Default)]
 pub struct Clues {
+    /// Whether the table file brings a VR room (`table::vr_facts`): none where it can't be told.
+    pub vr_room: Option<bool>,
     pub file_name: String,
     pub info_name: Option<String>,
     pub info_authors: Option<String>,
@@ -798,12 +811,24 @@ fn file_query(game: &Game, parts: &NameParts, clues: &Clues) -> FileQuery {
         }
         v
     });
-    FileQuery { name, info_authors: clues.info_authors.clone().filter(|a| !a.trim().is_empty()), name_authors: extra, version, version_from_name, made: clues.made }
+    FileQuery { name, info_authors: clues.info_authors.clone().filter(|a| !a.trim().is_empty()), name_authors: extra, version, version_from_name, made: clues.made, vr_room: clues.vr_room }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tables_regular_release_and_its_vr_edition_told_apart_by_its_vr_room() {
+        // alike in all VPS says but its VR tag
+        let file = |id: &str, vr: bool| TableFile { id: id.into(), version: Some("1.0".into()), authors: vec!["VooDoo".into()], table_format: Some("VPX".into()), features: if vr { vec!["VR".into()] } else { Vec::new() }, ..Default::default() };
+        let carnival = Game { id: "c".into(), table_files: vec![file("vr", true), file("regular", false)], ..game("Carnival Pinball", "Original", 2026) };
+        let db = Database { games: vec![carnival] };
+        let clues = |vr_room: Option<bool>| Clues { file_name: "Carnival Pinball (Original 2026) VooDoo 1.0".into(), vr_room, ..Default::default() };
+        let picked = |vr_room| match_table(&db, &clues(vr_room)).table_file.map(|t| t.id.clone());
+        assert_eq!(picked(Some(false)).as_deref(), Some("regular"));
+        assert_eq!(picked(Some(true)).as_deref(), Some("vr"));
+    }
 
     #[test]
     fn splits_names_as_vpin_studio() {

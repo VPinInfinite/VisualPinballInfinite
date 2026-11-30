@@ -126,6 +126,25 @@ pub struct Plan {
 }
 
 pub fn plan(layout: &Layout, table: &Path, to: &str) -> Result<Plan, String> {
+    let plan = listing(layout, table, to)?;
+    // a name taken: by another file, or by another of Popper's games
+    for (f, t) in &plan.files {
+        let same = f.to_string_lossy().eq_ignore_ascii_case(&t.to_string_lossy());
+        if !same && t.exists() {
+            return Err(format!("{} is there already, so {} can't take its name.", t.display(), f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        }
+    }
+    if let (Some(db), Some((before, after))) = (&plan.db, &plan.popper)
+        && popper::games(db, &layout.tables)?.iter().any(|g| g.id != before.id && g.file.eq_ignore_ascii_case(&after.file))
+    {
+        return Err(format!("PinUP Popper has another game for {} already.", after.file));
+    }
+    Ok(plan)
+}
+
+/// What renaming the table at `table` to `to` would move and change, names taken or not (`plan`
+/// refuses those; a page joined by its table keeps its files beside the table's, `waiting::join`).
+pub(crate) fn listing(layout: &Layout, table: &Path, to: &str) -> Result<Plan, String> {
     let from = table.file_stem().ok_or("That table has no name.")?.to_string_lossy().into_owned();
     let to = to.trim();
     if to.is_empty() {
@@ -240,18 +259,6 @@ pub fn plan(layout: &Layout, table: &Path, to: &str) -> Result<Plan, String> {
         let after = Game { id: g.id, name: to.to_string(), file: new_file.clone(), display };
         (g, after)
     });
-    // a name taken: by another file, or by another of Popper's games
-    for (f, t) in &files {
-        let same = f.to_string_lossy().eq_ignore_ascii_case(&t.to_string_lossy());
-        if !same && t.exists() {
-            return Err(format!("{} is there already, so {} can't take its name.", t.display(), f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-        }
-    }
-    if let (Some(db), Some((before, _))) = (&db, &popper)
-        && popper::games(db, &layout.tables)?.iter().any(|g| g.id != before.id && g.file.eq_ignore_ascii_case(&new_file))
-    {
-        return Err(format!("PinUP Popper has another game for {new_file} already."));
-    }
     Ok(Plan { files: files.into_iter().filter(|(f, t)| f != t).collect(), popper, db, fronts })
 }
 
@@ -287,6 +294,10 @@ pub fn carry_out(plan: &Plan, keep_in: &Path, stamp: &str, from: &str, to: &str)
         if let Err(e) = move_file(f, t) {
             put_back(&done);
             return Err(format!("{} couldn't be renamed ({e}); nothing was changed.", f.display()));
+        }
+        // the versions kept of a file named for it (its POV, settings, physics) follow it
+        if let Err(e) = crate::versions::rename(f, t) {
+            eprintln!("{}: its kept versions kept their name: {e}", f.display());
         }
         done.push((f.clone(), t.clone()));
     }
@@ -345,6 +356,9 @@ pub fn put_back(layout: &Layout, r: &Renamed) -> Result<(), String> {
                 let _ = move_file(f2, t2);
             }
             return Err(format!("{} couldn't be renamed back ({e}); nothing was changed.", t.display()));
+        }
+        if let Err(e) = crate::versions::rename(t, f) {
+            eprintln!("{}: its kept versions kept their name: {e}", t.display());
         }
         back.push((f.clone(), t.clone()));
     }

@@ -3,8 +3,10 @@
 //! matches them to the same machine, surely or by the user's word; one VPS doesn't know stays on
 //! its own. The user takes one out ("Not this table", `User::builds_apart`), puts one in by hand
 //! ("Add a build", `User::builds_with`), and chooses the one the tile shows and plays whichever was
-//! played last (`User::main_builds`). Two table files that look like one saved twice (a copy's
-//! name, the same ROM) are told on their pages, until the user keeps both (`User::twins_kept`).
+//! played last (`User::main_builds`), and the one it plays in VR (`User::vr_builds`, else one made
+//! for VR alone where the main build is for the screens alone). Two table files that look like one
+//! saved twice (a copy's name, the same ROM) are told on their pages, until the user keeps both
+//! (`User::twins_kept`).
 
 use tauri::{AppHandle, Emitter, State as TauriState};
 
@@ -33,6 +35,10 @@ pub fn group_in(user: &User, k: &str, game: &dyn Fn(&str) -> Option<String>) -> 
 
 /// A table's machine on VPS, where it's matched surely (a guess, confirmed by none, groups nothing).
 fn sure_game(t: &Table) -> Option<String> {
+    // a page made for its game before its table file is no build of anything: its table joins it
+    if t.waiting {
+        return None;
+    }
     // a Future Pinball table a build of its own game's Future Pinball tables alone, apart from VPX's
     let fp = if ::library::future_pinball::is_table(&t.path) { ":fp" } else { "" };
     t.on_vps.game.clone().filter(|_| t.on_vps.sure).map(|g| format!("{g}{fp}"))
@@ -42,6 +48,75 @@ fn sure_game(t: &Table) -> Option<String> {
 pub fn group_of(st: &State, t: &Table) -> String {
     let game = |k: &str| st.tables.iter().find(|x| key(&x.path) == k).and_then(sure_game);
     group_in(&st.user, &key(&t.path), &game)
+}
+
+/// What a table file is made for, as VPS tags it (its table file's features) or, where VPS doesn't
+/// say, its name: a VR edition (VR, no Hybrid; or "VR" a word of its name), a hybrid playing in VR
+/// and on the screens alike (Hybrid), or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    VrEdition,
+    Hybrid,
+    Screens,
+}
+
+impl Made {
+    /// As the screens name it: `vr`, `hybrid`, `screens`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Made::VrEdition => "vr",
+            Made::Hybrid => "hybrid",
+            Made::Screens => "screens",
+        }
+    }
+}
+
+pub fn made_for(st: &State, t: &Table) -> Made {
+    let features: Vec<String> = st
+        .db
+        .as_deref()
+        .and_then(|db| ::library::installed::of(db, &t.on_vps).1.filter(|_| t.on_vps.sure).map(|f| f.features.iter().map(|x| x.to_lowercase()).collect()))
+        .unwrap_or_default();
+    // a VR room VPX shows by itself in VR: made for both, whatever else says
+    if t.read.vr_by_itself && t.read.vr_room == Some(true) {
+        return Made::Hybrid;
+    }
+    made_by(&features, &t.stem)
+}
+
+fn made_by(features: &[String], stem: &str) -> Made {
+    let has = |f: &str| features.iter().any(|x| x == f);
+    let named_vr = stem.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "vr");
+    if has("hybrid") {
+        Made::Hybrid
+    } else if has("vr") || named_vr {
+        Made::VrEdition
+    } else {
+        Made::Screens
+    }
+}
+
+/// The table file to play in VR in the place of the table file `id`, where another plays: the one
+/// chosen for its table on its page (`User::vr_builds`), else, where `id` is made for the screens
+/// alone, the first by name of its builds made for VR alone — one made for VR, or for VR and the
+/// screens, plays itself. A table file picked on its own tab of its table's page (`own_tab`), not
+/// the one its tile plays, always plays itself.
+pub fn vr_build_for(st: &State, id: &str, own_tab: bool) -> Option<String> {
+    if own_tab {
+        return None;
+    }
+    let t = st.tables.iter().find(|t| t.id == id)?;
+    let group = group_of(st, t);
+    let builds: Vec<&Table> = st.tables.iter().filter(|o| group_of(st, o) == group).collect();
+    if let Some(chosen) = st.user.vr_builds.get(&group).and_then(|k| builds.iter().find(|o| key(&o.path) == *k)) {
+        return (chosen.id != t.id).then(|| chosen.id.clone());
+    }
+    if made_for(st, t) != Made::Screens {
+        return None;
+    }
+    let mut editions: Vec<&&Table> = builds.iter().filter(|o| o.id != t.id && made_for(st, o) == Made::VrEdition).collect();
+    editions.sort_by_key(|o| o.stem.to_lowercase());
+    editions.first().map(|o| o.id.clone())
 }
 
 /// A table file's name without a copy's mark: ` (1)`, ` - Copy`, ` - Copy (2)`, ` copy`, `Copy of `,
@@ -91,6 +166,16 @@ fn table_key(st: &State, id: &str) -> Result<String, String> {
     st.tables.iter().find(|t| t.id == id).map(|t| key(&t.path)).ok_or_else(|| "That table isn't in the library any more.".to_string())
 }
 
+/// A table file just put in place (`new`, not read into the library yet), another build of the
+/// library's table `of` (by ID): the build that table's tile shows and plays from now, as `build_main`
+/// makes one, kept for when the library is read again.
+pub fn play_from_now(st: &mut State, of: &str, new: &std::path::Path) -> Result<(), String> {
+    let t = st.tables.iter().find(|t| t.id == of).ok_or("That table isn't in the library any more.")?;
+    let group = group_of(st, t);
+    st.user.main_builds.insert(group, key(new));
+    st.user.save()
+}
+
 /// The table file `id` chosen as its table's main build (`on`), or not any more: the table's tile
 /// shows and plays it, whichever was played last.
 #[tauri::command]
@@ -103,6 +188,25 @@ pub fn build_main(app: AppHandle, shared: TauriState<'_, Shared>, id: String, on
             st.user.main_builds.insert(group, k);
         } else if st.user.main_builds.get(&group) == Some(&k) {
             st.user.main_builds.remove(&group);
+        }
+        st.user.save()?;
+    }
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// The table file `id` chosen as the one its table plays in VR (`on`), or none chosen any more:
+/// in VR its table plays as `vr_build_for` decides by itself.
+#[tauri::command]
+pub fn build_vr(app: AppHandle, shared: TauriState<'_, Shared>, id: String, on: bool) -> Result<(), String> {
+    {
+        let mut st = shared.0.lock().unwrap();
+        let t = st.tables.iter().find(|t| t.id == id).ok_or("That table isn't in the library any more.")?;
+        let (k, group) = (key(&t.path), group_of(&st, t));
+        if on {
+            st.user.vr_builds.insert(group, k);
+        } else {
+            st.user.vr_builds.remove(&group);
         }
         st.user.save()?;
     }
@@ -123,6 +227,9 @@ pub fn build_apart(app: AppHandle, shared: TauriState<'_, Shared>, id: String, a
             st.user.builds_with.remove(&k);
             if st.user.main_builds.get(&group) == Some(&k) {
                 st.user.main_builds.remove(&group);
+            }
+            if st.user.vr_builds.get(&group) == Some(&k) {
+                st.user.vr_builds.remove(&group);
             }
             // those put with it by hand stay with its table's other builds: they're put with
             // one of those instead, else left on their own with it
@@ -198,6 +305,57 @@ fn groups(user: &User, games: &std::collections::BTreeMap<String, Option<String>
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn what_a_table_file_is_made_for() {
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
+        // VPS's tags first: a hybrid plays in VR itself, whatever its name
+        assert_eq!(made_by(&tags(&["Hybrid", "VR"]), "Apollo 13 (Sega 1995) w VR Room v2.1.4"), Made::Hybrid);
+        assert_eq!(made_by(&tags(&["VR"]), "Star Trek LE (Stern 2013) v1.09"), Made::VrEdition);
+        // where VPS doesn't say, the word VR in its name
+        assert_eq!(made_by(&[], "Aerosmith (Original 2021) 1.02 with VR"), Made::VrEdition);
+        assert_eq!(made_by(&[], "WWF Royal Rumble (Data East 1994) 2.0.3 VR"), Made::VrEdition);
+        // VR inside another word isn't
+        assert_eq!(made_by(&[], "Vrooom (Original 2020)"), Made::Screens);
+        assert_eq!(made_by(&tags(&["nFozzy", "FlexDMD"]), "Taxi (Williams 1988)"), Made::Screens);
+    }
+
+    #[test]
+    fn the_build_a_table_plays_in_vr() {
+        use ::library::installed::{Holds, OnVps, Read};
+        let table = |file: &str| Table {
+            id: file.into(),
+            path: std::path::Path::new(r"C:\Pinball\Tables").join(file),
+            stem: std::path::Path::new(file).file_stem().unwrap().to_string_lossy().into_owned(),
+            read: Read::default(),
+            on_vps: OnVps { game: Some("star-trek".into()), table_file: None, found: None, sure: true },
+            holds: Holds::default(),
+            added: 0,
+            other: Vec::new(),
+            kept: Default::default(),
+            waiting: false,
+        };
+        let mut st = State::default();
+        st.tables = vec![table("Star Trek LE v7.vpx"), table("Star Trek LE v1.09 VR.vpx"), table("Star Trek LE v1.10 VR.vpx")];
+        let main = "Star Trek LE v7.vpx";
+        // by itself: the first made for VR alone, by name, in the screens' build's place
+        assert_eq!(vr_build_for(&st, main, false).as_deref(), Some("Star Trek LE v1.09 VR.vpx"));
+        // a VR edition plays itself, and one opened on its own tab
+        assert_eq!(vr_build_for(&st, "Star Trek LE v1.10 VR.vpx", false), None);
+        assert_eq!(vr_build_for(&st, main, true), None);
+        // the user's choice, whichever the tile plays
+        let group = group_of(&st, &st.tables[0]);
+        st.user.vr_builds.insert(group.clone(), key(&st.tables[2].path));
+        assert_eq!(vr_build_for(&st, main, false).as_deref(), Some("Star Trek LE v1.10 VR.vpx"));
+        assert_eq!(vr_build_for(&st, "Star Trek LE v1.09 VR.vpx", false).as_deref(), Some("Star Trek LE v1.10 VR.vpx"));
+        // the main build chosen for VR too: it plays itself
+        st.user.vr_builds.insert(group, key(&st.tables[0].path));
+        assert_eq!(vr_build_for(&st, main, false), None);
+        // a table with no VR edition plays itself
+        st.user.vr_builds.clear();
+        st.tables.truncate(1);
+        assert_eq!(vr_build_for(&st, main, false), None);
+    }
 
     #[test]
     fn a_copys_mark_taken_off() {

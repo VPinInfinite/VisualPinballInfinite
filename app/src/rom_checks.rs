@@ -31,6 +31,9 @@ struct Checked {
 #[serde(default)]
 struct Kept {
     version: u32,
+    /// The PinMAME the verdicts were asked of (`library::roms::asked_of`): another, and every set
+    /// is checked again.
+    pinmame: String,
     /// By set, lower case.
     sets: BTreeMap<String, Checked>,
 }
@@ -115,6 +118,12 @@ fn run(app: &AppHandle) {
     let folder_of = |set: &str| folders.get(set).cloned().unwrap_or_else(|| roms.clone());
     let mut kept = load();
     kept.version = VERSION;
+    // verdicts of another PinMAME (a newer VPX's knows other sets) forgotten
+    let asked = ::library::roms::asked_of();
+    if kept.pinmame != asked {
+        kept.sets.clear();
+        kept.pinmame = asked;
+    }
     // a parent set beside its clone, else in VPinMAME's folder, as PinMAME looks
     let zip_stamp = |set: &str| stamp(&folder_of(set).join(format!("{set}.zip"))).or_else(|| stamp(&roms.join(format!("{set}.zip")))).unwrap_or_default();
     let fresh = |kept: &Kept, set: &str| {

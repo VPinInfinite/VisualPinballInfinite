@@ -13,9 +13,9 @@ Future Pinball's games play where this page puts the playfield, and the backglas
 
 How VPX draws the playfield:
 
-- **Desktop:** the table seen from in front, for a monitor on a desk, its score display on its backdrop.
+- **Desktop:** the table seen from in front, for a monitor on a desk, its score display on its backdrop. A table with a full single screen view of its own (the whole table and its backglass on one portrait screen) shows that one.
 - **Cabinet:** for a cabinet's playfield screen, looking down on the table as a player standing at it. On an upright screen, the table runs up it. The screen's size and where you stand are in Settings › Cabinet: see [Cabinet hardware](Cabinets#the-cabinet-view).
-- **Full single screen:** the whole table and its backglass on one portrait screen, as some tables offer.
+- **Desktop only:** the desktop view always, even for a table with a full single screen view of its own.
 
 ## The achievement popup
 

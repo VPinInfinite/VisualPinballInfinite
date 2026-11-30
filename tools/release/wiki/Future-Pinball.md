@@ -31,6 +31,7 @@ For each game, the app sets Future Pinball up as your settings pages have VPX, a
 - **Sound:** Future Pinball's sound plays through the playfield's output in Settings › Sound, and a PinUP pack's through the backglass's.
 - **Keys:** the keys Settings › Controls gives the flippers and the upper flippers, the magna-saves, launching the ball, start, coins 1 to 3 and the three nudges. **Esc** ends the game.
 - **A controller:** its buttons and triggers are passed to Future Pinball as those keys, from every controller connected, while Future Pinball's window is in front. Its menu button opens the pause menu (below).
+- **Its score display:** where DMD Extensions is set up beside Future Pinball, as Future Pinball's guides set it up (`dmdext.exe` and FP Intercept's `OpenGL32.dll` in its folder), it starts with the game, and its virtual DMD shows where Settings › Screens puts the score display; a real DMD panel shows it as DMD Extensions' own settings say. **Its score display through DMD Extensions**, in Settings › Library › Future Pinball, turns it off.
 - **A screen Windows scales** (above 100% in Windows' display settings): Future Pinball is drawn at the screen's own pixels, so it fills the screen rather than run past its edges.
 - **Fullscreen optimizations:** **Turn off fullscreen optimizations**, in Settings › Library › Future Pinball, turns Windows' own setting off for Future Pinball and BAM's loader during its games. Future Pinball's guides set it against stutters in its full screen: leave it unticked unless you see them.
 
@@ -61,7 +62,8 @@ In Tools › Media, a Future Pinball table's row makes its wheel alone. See [Med
 
 Drop them onto the app, or onto the table's page, as for VPX's tables (see [Adding tables](Adding-tables)). Where Future Pinball is installed:
 
-- a table (`.fpt`) goes into Future Pinball's `Tables` folder;
+- a table (`.fpt`) goes into Future Pinball's `Tables` folder, added to your library as a new table, matched on VPS by its file's name;
+- its B2S backglass (`.directb2s`) beside it, under the name it came with, which the table's script asks B2S for;
 - a library (`.fpl`), which its tables load, into its `Libraries` folder;
 - a table's own BAM settings, a `.cfg` in the table's download (its camera, lighting and BAM's own options, as its author set them), into BAM's `cfg` folder, named for the table file, which BAM finds them by;
 - a PinUP pack into PinUP's `PUPVideos` folder.

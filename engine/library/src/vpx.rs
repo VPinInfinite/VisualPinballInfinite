@@ -521,7 +521,7 @@ pub struct Release {
 /// made it, through nightly.link, which hands out a public project's automatic builds without a
 /// GitHub sign-in, and is checked against the checksum GitHub keeps of it. GitHub keeps an automatic
 /// build for 90 days.
-pub const MADE_FOR: u16 = 7001;
+pub const MADE_FOR: u16 = 7053;
 
 /// That build's whole version.
 pub const MADE_FOR_VERSION: [u16; 4] = [10, 9, 0, MADE_FOR];
@@ -532,13 +532,13 @@ pub const MADE_FOR_LINE: &str = "10.9.0";
 /// That build, as Get VPX downloads it.
 pub fn made_for() -> Release {
     Release {
-        tag: "v10.9.0-7001-a13d7625a".into(),
-        title: "VPX 10.9.0 build 7001, an automatic build of VPX's code".into(),
+        tag: "v10.9.0-7053-edf012dc7".into(),
+        title: "VPX 10.9.0 build 7053, an automatic build of VPX's code".into(),
         prerelease: true,
-        zip: "VPinballX_BGFX-10.9.0-7001-a13d7625a-windows-x64-Release.zip".into(),
-        url: "https://nightly.link/vpinball/vpinball/actions/artifacts/14972446842.zip".into(),
-        size: 117_581_531,
-        sha256: "f4e0ab5adde88f2eaaf06915358f5439a41055796a0709772d9321b91d9b847d".into(),
+        zip: "VPinballX_BGFX-10.9.0-7053-edf012dc7-windows-x64-Release.zip".into(),
+        url: "https://nightly.link/vpinball/vpinball/actions/artifacts/15258721495.zip".into(),
+        size: 118_947_592,
+        sha256: "c5a37de581443271a898f1d8d0d47e1739fd29d4b1fb5565dd1763713baa8251".into(),
     }
 }
 

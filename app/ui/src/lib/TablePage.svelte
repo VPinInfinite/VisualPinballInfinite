@@ -18,6 +18,7 @@
   import VpsPick from './VpsPick.svelte';
   import ChangeRom from './ChangeRom.svelte';
   import BackglassPick from './BackglassPick.svelte';
+  import Versions from './Versions.svelte';
   import DmdPlace from './DmdPlace.svelte';
   import MakeAltSound from './MakeAltSound.svelte';
   import ColourIt from './ColourIt.svelte';
@@ -30,6 +31,8 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import MediaStack from './MediaStack.svelte';
   import ScreensPage from './Screens.svelte';
+  import PicturePage from './Picture.svelte';
+  import CabinetPage from './Cabinet.svelte';
   import { app, savePrefs, tableById, goLibrary, openTable, play, setFavourite, setRating, showFile, openLink, notice, problems, chooseVps, testTable, renamePacks, togglePlaylist, newPlaylist, inspect, combined, isFavourite, ratingOf, inPlaylist, openWeb, closeWeb, vps as browser } from './store.svelte.js';
   import Builds from './Builds.svelte';
   import WebPanel from './WebPanel.svelte';
@@ -76,6 +79,8 @@
   // table — its settings file, its script, a test, the pictures our player draws, its high scores,
   // achievements — isn't offered on its page
   const fp = $derived(t?.format === 'fp');
+  // a page made for its game before its table file: its files here, the table file not yet
+  const waiting = $derived(!!t?.waiting);
   // the front ends a picture can be from, in words
   const FRONT_END = { Popper: 'PinUP Popper', PinballX: 'PinballX', PinballY: 'PinballY' };
   const order = $derived(app.order.filter((id) => tableById(id)));
@@ -97,6 +102,8 @@
   });
   let openKinds = $state({});
   let settingsOpen = $state(false);
+  // Settings › Picture or Cabinet for this table alone, in a panel beside the page: 'picture', 'cabinet'
+  let pageOpen = $state(null);
   // its script edited: its options and its whole script
   let scriptOpen = $state(false);
   // the make-media window (offered on every table)
@@ -106,6 +113,14 @@
   // its ROM changed
   let romOpen = $state(false);
   let backglassOpen = $state(false);
+  // its versions of one kind of file, the one that plays chosen: the kind's key (`pupPack`, `pov`…)
+  let versionsOpen = $state(null);
+  // how many versions of a kind are kept beside the one that plays; Change… where there are some
+  const keptOf = (k) => t?.kept?.[k] || 0;
+  const changeVersions = (k) => (keptOf(k) ? [['Change…', () => (versionsOpen = k)]] : []);
+  const withVersions = (detail, k) => (keptOf(k) ? `${detail} · ${keptOf(k) + 1} versions` : detail);
+  // none plays, versions kept: Change… brings one back
+  const nonePlays = (icon, kind, k) => ({ icon, kind, detail: `None plays; ${keptOf(k)} kept`, state: 'None plays', look: 'none', actions: changeVersions(k) });
   // its score display placed over its backglass picture by hand, where the VPX that plays keeps the
   // place in the backglass file (asked once)
   let dmdOpen = $state(false);
@@ -473,7 +488,7 @@
   }
 
   // one of its windows open: the keys are that window's
-  const windowOpen = $derived(settingsOpen || scriptOpen || mediaOpen || pickOpen || romOpen || layoutOpen || shotsOpen || detailsOpen || screensOpen || !!stackOpen);
+  const windowOpen = $derived(settingsOpen || scriptOpen || mediaOpen || pickOpen || romOpen || layoutOpen || shotsOpen || detailsOpen || screensOpen || !!pageOpen || !!stackOpen);
 
   function keys(e) {
     if (app.page !== 'table' || typing(e) || windowOpen) return;
@@ -521,10 +536,22 @@
     const h = t.holds;
     const out = [];
     const match = t.guess ? ['VPS match to confirm', 'warn'] : t.onVps.game ? ['Matched on VPS', 'good'] : ['Not on VPS', 'none'];
-    out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
-    // a Future Pinball table: of what VPX's tables hold beside them, its PinUP pack alone (a
-    // PinEvent table's backglass and display), where one's named as it
+    if (t.waiting) out.push({ icon: 'file', kind: 'Table', detail: 'Not here yet', note: 'Get one from Table files on VPS, or drop yours onto this page', state: 'Missing', look: 'warn', actions: [['Get it…', () => find('tables')]] });
+    else out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
+    // a Future Pinball table: its backglass, BAM's settings for it, its saved games and its PinUP
+    // pack (a PinEvent table's backglass and display), each where Future Pinball's own find it
     if (t.format === 'fp') {
+      const kept = h.backglasses.length;
+      if (h.backglass || kept) {
+        const detail = h.backglass ? (kept ? `${fileName(h.backglass)} · ${kept} more kept beside it` : fileName(h.backglass)) : `${kept} kept beside it`;
+        out.push({ icon: 'image', kind: 'Backglass', remove: h.backglass ? 'backglass' : 'backglasses', detail, note: 'B2S shows the one named as the table’s script asks for it, beside the table', state: 'Added', look: 'good', actions: [['Show', () => showFile(t, h.backglass ? 'backglass' : 'backglasses:0')]] });
+      }
+      if (h.bamSettings) {
+        out.push({ icon: 'sliders', kind: 'BAM settings', remove: 'bamSettings', detail: fileName(h.bamSettings), note: 'Its camera, lighting and BAM’s own options for it: BAM finds them by the table’s name', state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'bamSettings')]] });
+      }
+      if (h.saved) {
+        out.push({ icon: 'trophy', kind: 'Saved games', remove: 'scores', detail: fileName(h.saved), note: 'Its high scores and what Future Pinball keeps of its games between plays', state: 'Kept', look: 'good', actions: [['Show', () => showFile(t, 'saved')]] });
+      }
       if (h.pupPack) out.push(pupRow(h));
       return out;
     }
@@ -554,7 +581,9 @@
     }
     out.push(h.pupPack
       ? pupRow(h)
-      : h.pupMisnamed
+      : keptOf('pupPack') && !h.pupMisnamed
+        ? nonePlays('layers', 'PinUP pack', 'pupPack')
+        : h.pupMisnamed
         // there, but under a name its script doesn't hand PinUP: the player won't find it until it's renamed
         ? { icon: 'layers', kind: 'PinUP pack', remove: 'pup-misnamed', detail: `There as ${fileName(h.pupMisnamed)}; its script asks for ${t.pupName}`, title: h.pupMisnamed, note: 'The player finds a pack by the name the table’s script asks for, so this one won’t play until it’s renamed.', state: 'Named wrong', look: 'warn', fix: 'pack', actions: [['Fix', () => (fixPack = true)]] }
         : { icon: 'layers', kind: 'PinUP pack', detail: lists('pupPacks'), state: 'Not added', look: 'none', actions: vpsCount('pupPacks') ? [['Find', () => find('pupPacks')]] : [] });
@@ -563,19 +592,27 @@
       const make = altOffer?.can ? [['Make one from its ROM…', () => (altMakeOpen = true)]] : [];
       out.push(h.altsound
         ? altRow(h)
-        : { icon: 'music', kind: 'AltSound', detail: lists('altSound'), note: altOffer && !altOffer.can && h.rom ? altOffer.why : '', state: 'Not added', look: 'none', actions: [...(vpsCount('altSound') ? [['Find', () => find('altSound')]] : []), ...make] });
+        : keptOf('altSound')
+          ? nonePlays('music', 'AltSound', 'altSound')
+          : { icon: 'music', kind: 'AltSound', detail: lists('altSound'), note: altOffer && !altOffer.can && h.rom ? altOffer.why : '', state: 'Not added', look: 'none', actions: [...(vpsCount('altSound') ? [['Find', () => find('altSound')]] : []), ...make] });
       // coloured here: its display recorded as it plays, coloured in PPUC's editor, put in place
       const colourIt = ['Color it…', () => (colourOpen = true)];
       out.push(h.colour
-        ? { icon: 'palette', kind: 'Color DMD', remove: 'colour', detail: `${h.colour.kind} coloring`, state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'colour')], colourIt] }
-        : { icon: 'palette', kind: 'Color DMD', detail: lists('colour'), state: 'Not added', look: 'none', actions: [...(vpsCount('colour') ? [['Find', () => find('colour')]] : []), colourIt] });
+        ? { icon: 'palette', kind: 'Color DMD', remove: 'colour', detail: withVersions(`${h.colour.kind} coloring`, 'colour'), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'colour')], colourIt, ...changeVersions('colour')] }
+        : keptOf('colour')
+          ? nonePlays('palette', 'Color DMD', 'colour')
+          : { icon: 'palette', kind: 'Color DMD', detail: lists('colour'), state: 'Not added', look: 'none', actions: [...(vpsCount('colour') ? [['Find', () => find('colour')]] : []), colourIt] });
     }
     out.push(h.pov
-      ? { icon: 'eye', kind: 'POV', remove: 'pov', detail: fileName(h.pov), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'pov')]] }
-      : { icon: 'eye', kind: 'POV', detail: lists('pov'), state: 'Not added', look: 'none', actions: vpsCount('pov') ? [['Find', () => find('pov')]] : [] });
+      ? { icon: 'eye', kind: 'POV', remove: 'pov', detail: withVersions(fileName(h.pov), 'pov'), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'pov')], ...changeVersions('pov')] }
+      : keptOf('pov')
+        ? nonePlays('eye', 'POV', 'pov')
+        : { icon: 'eye', kind: 'POV', detail: lists('pov'), state: 'Not added', look: 'none', actions: vpsCount('pov') ? [['Find', () => find('pov')]] : [] });
     // the folder's autovpp.vpp, which every table beside it reads, isn't this one's to remove
-    if (h.physics) out.push({ icon: 'gauge', kind: 'Its physics', remove: fileName(h.physics).toLowerCase() === 'autovpp.vpp' ? null : 'physics', detail: `${fileName(h.physics)}, read before it plays, as VPX reads it`, state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'physics')]] });
-    if (h.settings) out.push({ icon: 'sliders', kind: 'Its settings', remove: 'settings', detail: fileName(h.settings), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'settings')]] });
+    if (h.physics) out.push({ icon: 'gauge', kind: 'Its physics', remove: fileName(h.physics).toLowerCase() === 'autovpp.vpp' ? null : 'physics', detail: withVersions(`${fileName(h.physics)}, read before it plays, as VPX reads it`, 'physics'), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'physics')], ...changeVersions('physics')] });
+    else if (keptOf('physics')) out.push(nonePlays('gauge', 'Its physics', 'physics'));
+    if (h.settings) out.push({ icon: 'sliders', kind: 'Its settings', remove: 'settings', detail: withVersions(fileName(h.settings), 'settings'), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'settings')], ...changeVersions('settings')] });
+    else if (keptOf('settings')) out.push(nonePlays('sliders', 'Its settings', 'settings'));
     if (h.script) out.push({ icon: 'code', kind: 'Its script', remove: 'script', detail: `${fileName(h.script)}, played in place of its own`, state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'script')]] });
     return out;
   });
@@ -588,13 +625,13 @@
     const name = fileName(h.pupPack);
     const setup = c?.layout ? ` · ${c.layout}` : c?.setup === 'own' ? ' · its own setup' : '';
     const detail = look === 'none' ? `${name}: ${c.text.charAt(0).toLowerCase()}${c.text.slice(1)}` : `${name}${setup}`;
-    const actions = [['Show', () => showFile(t, 'pupPack')], ...(c?.layouts ? [['Layout…', () => (layoutOpen = true)]] : [])];
+    const actions = [['Show', () => showFile(t, 'pupPack')], ...(c?.layouts ? [['Layout…', () => (layoutOpen = true)]] : []), ...changeVersions('pupPack')];
     const toggle = look !== 'none' && pupOn ? { on: pupOn.on, set: setPupOn } : null;
     // renamed here for this table: said, with the way back
     const renamed = t.pupRenamedFrom ? `Renamed from ${t.pupRenamedFrom} for this table; it may not fit it.` : '';
     if (t.pupRenamedFrom) actions.push(['Undo rename', () => undoPackRename(h.pupPack)]);
     const said = look === 'warn' || look === 'bad' ? c.text : '';
-    return { icon: 'layers', kind: 'PinUP pack', remove: 'pup', detail, stateTitle: c?.text, note: [said, renamed].filter(Boolean).join(' '), state: c ? c.state : 'Added', look, actions, toggle };
+    return { icon: 'layers', kind: 'PinUP pack', remove: 'pup', detail: withVersions(detail, 'pupPack'), stateTitle: c?.text, note: [said, renamed].filter(Boolean).join(' '), state: c ? c.state : 'Added', look, actions, toggle };
   }
 
   // its script's changes carried over to its new version, or its new script played as it is
@@ -611,7 +648,7 @@
     // one made from its ROM said so, with the page of its sounds rom2altsound wrote beside them
     const name = t.altMade ? `${fileName(h.altsound)}, made from its ROM` : fileName(h.altsound);
     const listen = t.altMade ? [['Listen', () => invoke('altsound_listen', { id: t.id }).catch((e) => notice(String(e), { kind: 'problem' }))]] : [];
-    return { icon: 'music', kind: 'AltSound', remove: 'altsound', detail: said && look === 'good' ? `${name}: ${said}` : name, note: look !== 'good' ? said : '', state, look, actions: [['Show', () => showFile(t, 'altSound')], ...listen] };
+    return { icon: 'music', kind: 'AltSound', remove: 'altsound', detail: withVersions(said && look === 'good' ? `${name}: ${said}` : name, 'altSound'), note: look !== 'good' ? said : '', state, look, actions: [['Show', () => showFile(t, 'altSound')], ...listen, ...changeVersions('altSound')] };
   }
 
   // a few names, then how many more
@@ -937,6 +974,10 @@
           <span class="ratingnote">{ratingOf(t) ? (FRONT_NAMES[t.ratingFrom] ? `Its rating in ${FRONT_NAMES[t.ratingFrom]}` : 'Your rating') : 'Not rated yet'}</span>
         </div>
         <div class="buttons">
+          {#if waiting}
+            <button type="button" class="playbtn get" data-pad-start onclick={() => find('tables')}><Icon name="download" size={20} />Get the table…</button>
+            <button type="button" class="btn" disabled title="Waiting for its table file">PLAY</button>
+          {:else}
           <div class="playgroup" bind:this={playBox}>
             <button
               type="button"
@@ -965,15 +1006,18 @@
               {/if}
             {/if}
           </div>
+          {/if}
           <button type="button" class="btn square" class:fav={isFavourite(t)} aria-pressed={isFavourite(t)} aria-label={isFavourite(t) ? 'A favourite: take it off' : 'Make it a favourite'} title="Favourite" onclick={() => setFavourite(t, !isFavourite(t))}><Icon name="heart" size={19} fill={isFavourite(t)} /></button>
           <button type="button" class="btn square" aria-label="Edit its details" title="Edit its details" onclick={() => (detailsOpen = true)}><Icon name="edit" size={19} /></button>
-          {#if t.format !== 'fp'}
+          {#if t.format !== 'fp' && !waiting}
           <button type="button" class="btn square" aria-label="Table settings" title="Table settings" onclick={() => (settingsOpen = true)}><Icon name="sliders" size={19} /></button>
           <button type="button" class="btn square" aria-label="Edit its script" title="Edit its script" onclick={() => (scriptOpen = true)}><Icon name="code" size={19} /></button>
           {/if}
+          {#if !waiting}
           <button type="button" class="btn square" aria-label="Show its files" title="Show its files" onclick={() => showFile(t, 'table')}><Icon name="folder" size={19} /></button>
           <button type="button" class="btn square" aria-label="Make media" title={app.makingIds.includes(t.id) ? 'Making its media…' : 'Make media'} disabled={app.makingIds.includes(t.id)} onclick={() => (mediaOpen = true)}><Icon name="film" size={19} /></button>
-          {#if t.format !== 'fp'}
+          {/if}
+          {#if t.format !== 'fp' && !waiting}
           <button type="button" class="btn square" aria-label="Its achievements" title="Its achievements" onclick={() => { app.prefs.scoreCard = 'achievements'; savePrefs(); tick().then(() => document.getElementById('achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}><Icon name="trophy" size={19} /></button>
           {/if}
           <div class="morebox" bind:this={moreBox}>
@@ -996,8 +1040,8 @@
                 <button type="button" role="menuitem" onclick={() => (plMenu = true)}>Add to a playlist…</button>
                 {#if t.vpsLink}<button type="button" role="menuitem" onclick={() => { more = false; openLink(t.vpsLink); }}>Open on VPS’s site</button>{/if}
                 <!-- in a VR headset, this game alone: VPX 10.8.1 or newer's BGFX program, or BAM's VR -->
-                {#if fp || (!app.vpxOlder && t.playWith !== '10.8.0')}<button type="button" role="menuitem" onclick={() => { more = false; play(t, null, 'vr'); }}>Play it in VR</button>{/if}
-                {#if !fp}
+                {#if !waiting && (fp || (!app.vpxOlder && t.playWith !== '10.8.0'))}<button type="button" role="menuitem" onclick={() => { more = false; play(t, null, 'vr'); }}>Play it in VR</button>{/if}
+                {#if !fp && !waiting}
                   <!-- VPX's own: a Future Pinball table is read and played by Future Pinball -->
                   <button type="button" role="menuitem" onclick={() => { more = false; inspect(t.id); }}>Open in the table inspector</button>
                   <button type="button" role="menuitem" onclick={() => { more = false; invoke('show_player_log').catch((e) => notice(String(e), { kind: 'problem' })); }}>Show VPX’s last log</button>
@@ -1005,16 +1049,20 @@
                   {#if t.playWith}<button type="button" role="menuitem" onclick={() => { more = false; playWith(null); }}>Play it with Settings › Library’s VPX</button>{/if}
                 {/if}
                 <button type="button" role="menuitem" onclick={() => { more = false; app.report = { table: t }; }}>Report a problem with it…</button>
-                <button type="button" role="menuitem" onclick={() => { more = false; navigator.clipboard.writeText(t.path).then(() => notice('Its file’s place is copied.', { kind: 'done' })); }}>Copy where its file is</button>
+                {#if !waiting}<button type="button" role="menuitem" onclick={() => { more = false; navigator.clipboard.writeText(t.path).then(() => notice('Its file’s place is copied.', { kind: 'done' })); }}>Copy where its file is</button>{/if}
                 <button type="button" role="menuitem" class="bad" onclick={() => { more = false; app.removing = t; }}>Remove from library…</button>
                 {/if}
               </div>
             {/if}
           </div>
         </div>
+        {#if waiting}
+          <!-- a page made for its game before its table file: its files here, waiting for it -->
+          <div class="match warn"><Icon name="alert" size={18} /><span><b>No table file yet.</b> Its files are here, waiting for it. Get one of VPS’s table files below, or drop yours onto this page: it joins this page, and these files take its name.</span></div>
+        {/if}
         {#if fp}
           <!-- what plays it, where its own options are, and what of the app's is VPX's alone -->
-          <div class="match none"><Icon name="help" size={18} /><span>A Future Pinball table, played in Future Pinball through BAM. Its own options (physics, lights, the camera) are in BAM’s menu during a game: press Q or ~. What the app does for VPX’s tables alone isn’t here: table settings, its script, tests, high scores and achievements. Its media are recorded from the game itself.</span></div>
+          <div class="match none"><Icon name="help" size={18} /><span>A Future Pinball table, played in Future Pinball through BAM. Its own options (physics, lights, the camera) are in BAM’s menu during a game: press Q or ~. What the app does for VPX’s tables alone isn’t here: table settings, its script, tests and achievements. Its media are recorded from the game itself.</span></div>
         {/if}
         {#if t.scriptUpdate}
           <!-- updated since its script was changed here: its changes carried over to its new script, or not -->
@@ -1123,11 +1171,11 @@
             </div>
           </section>
         {/if}
-        {#if matchLine}
+        {#if matchLine && !waiting}
           <div class="match {matchLine[2]}"><Icon name={matchLine[0]} size={18} width={2.4} /><span>{matchLine[1]} <button type="button" class="link change" onclick={() => (pickOpen = true)}>{t.onVps.game ? 'Not the right one?' : 'Find it on VPS'}</button></span></div>
         {/if}
         <div class="tested">
-          {#if t.format === 'fp'}
+          {#if t.format === 'fp' || waiting}
             <!-- a Future Pinball table: tested in VPX it isn't -->
           {:else if app.testingIds.includes(t.id)}
             <div class="match none"><Icon name="clock" size={18} /><span>Testing: running it in VPX for about 10 seconds, unseen and unheard…</span></div>
@@ -1183,7 +1231,7 @@
       </div>
 
       <div class="scores-cell">
-        {#if t.format !== 'fp'}<HighScores {t} />{/if}
+        {#if !waiting}<HighScores {t} />{/if}
       </div>
     </div>
 
@@ -1216,8 +1264,10 @@
             {/if}
           </div>
         {/each}
-        <!-- its achievement packs, each on a line of its own with a bin: games in VPX alone -->
+        <!-- its achievement packs, each on a line of its own with a bin: games in VPX alone, none
+             before its table file -->
         {#if !fp}
+        {#if !waiting}
         {#each achPacks as p, i (p.id)}
           {@const earned = p.achievements.filter((a) => a.earned).length}
           <div class="part">
@@ -1243,6 +1293,7 @@
             <span class="pactions"><button type="button" class="btn small" onclick={addPack}>Add a pack…</button></span>
           </div>
         {/each}
+        {/if}
         <h3 class="other">Other</h3>
         {#each others as p, i (i)}
           <div class="part">
@@ -1266,7 +1317,7 @@
         {/if}
         </div>
         {#if fp}
-          <p class="drop">To add files for {t.short} — its PinUP pack, a library (.fpl) — drop them anywhere on this page. Each goes where Future Pinball and PinUP read it, and you see where before anything is copied.</p>
+          <p class="drop">To add files for {t.short} — a backglass, BAM’s settings for it, its PinUP pack, a library (.fpl), its front-end media — drop them anywhere on this page. Each goes where Future Pinball, BAM, PinUP and your front end read it, and you see where before anything is copied.</p>
         {:else}
           <p class="drop">To add files for {t.short} — a backglass, a ROM, a pack, a POV, music — drop them anywhere on this page. Each goes where it belongs, and you see where before anything is copied.</p>
         {/if}
@@ -1302,7 +1353,7 @@
 
 
 {#if t && settingsOpen}
-  <TableSettings {t} onclose={() => (settingsOpen = false)} onfindvps={() => { settingsOpen = false; pickOpen = true; }} onscreens={() => { settingsOpen = false; screensOpen = true; }} />
+  <TableSettings {t} onclose={() => (settingsOpen = false)} onfindvps={() => { settingsOpen = false; pickOpen = true; }} onscreens={() => { settingsOpen = false; screensOpen = true; }} onpage={t.format === 'fp' ? null : (k) => { settingsOpen = false; pageOpen = k; }} />
 {/if}
 {#if t && mediaOpen}
   <MakeMedia {t} onclose={() => (mediaOpen = false)} />
@@ -1315,6 +1366,9 @@
 {/if}
 {#if t && backglassOpen}
   <BackglassPick {t} onclose={() => (backglassOpen = false)} />
+{/if}
+{#if t && versionsOpen}
+  <Versions {t} kind={versionsOpen} onclose={() => (versionsOpen = null)} />
 {/if}
 {#if t && dmdOpen}
   <DmdPlace {t} onclose={() => (dmdOpen = false)} />
@@ -1359,6 +1413,17 @@
   <div class="panel-scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (screensOpen = false)}>
     <aside class="side-panel" aria-label="Screens for {t.short}">
       <ScreensPage table={t} onclose={() => (screensOpen = false)} />
+    </aside>
+  </div>
+{/if}
+{#if t && pageOpen}
+  <div class="panel-scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (pageOpen = null)}>
+    <aside class="side-panel" aria-label="{pageOpen === 'picture' ? 'Picture' : 'Cabinet'} for {t.short}">
+      {#if pageOpen === 'picture'}
+        <PicturePage table={t} onclose={() => (pageOpen = null)} />
+      {:else}
+        <CabinetPage table={t} onclose={() => (pageOpen = null)} />
+      {/if}
     </aside>
   </div>
 {/if}
@@ -1491,6 +1556,9 @@
     background: var(--play); color: var(--play-fg); font-size: 18px; font-weight: 800; letter-spacing: 0.04em;
   }
   .playbtn:hover { background: var(--play-hover); }
+  /* a page waiting for its table file: getting it in PLAY's place */
+  .playbtn.get { background: var(--accent); color: #062033; }
+  .playbtn.get:hover { background: var(--accent-soft); }
   .playgroup { position: relative; display: inline-flex; }
   .playbtn.split { border-radius: 14px 0 0 14px; }
   .playmore { height: 54px; width: 40px; display: grid; place-items: center; border: 0; border-left: 1px solid rgba(0, 0, 0, 0.25); border-radius: 0 14px 14px 0; background: var(--play); color: var(--play-fg); }

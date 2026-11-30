@@ -11,7 +11,8 @@
   import Physics from './Physics.svelte';
   import { notice, showFile, follow } from './store.svelte.js';
 
-  let { t, onclose, onfindvps, onscreens } = $props();
+  // `onpage`: a settings page opened for this table alone beside this window (Picture, Cabinet)
+  let { t, onclose, onfindvps, onscreens, onpage = null } = $props();
 
   // a rename to VPS's name put back: the files, PinUP Popper's game, and what's ours
   let putting = $state(false);
@@ -69,7 +70,8 @@
   // a table option's value as its unit has it: a percentage (1), degrees (2, VPX 10.9's), else as it is
   const shown = (o, v) => (o.names ? o.names[Math.round(v - o.min)] ?? v : o.unit === 1 ? `${Math.round(v * 100)}%` : o.unit === 2 ? `${Number.isInteger(o.step) ? Math.round(v) : v.toFixed(1)}°` : Number.isInteger(o.step) ? String(Math.round(v)) : v.toFixed(2));
 
-  const VIEWS = ['Desktop', 'Cabinet', 'Full single screen'];
+  // VPX's [Player] BGSet: 0 the desktop view (a table's full single screen view where it has one), 1 the cabinet's, 2 the desktop view always
+  const VIEWS = ['Desktop', 'Cabinet', 'Desktop only'];
   const MAPPERS = ['Reinhard', 'AgX', 'Filmic', 'Neutral'];
   const LIGHTING = ['The table’s own', 'A level of your own', 'By the time of day'];
   const onOff = (b) => (b ? 'on' : 'off');
@@ -224,6 +226,15 @@
             </select>
             <span class="def">{presets.length ? 'Presets are saved from the Screens page.' : 'Save a preset from the Screens page to choose it here.'}</span>
           </div>
+          {#if onpage}
+            <!-- Settings › Picture and Cabinet for this table alone, beside this window -->
+            <div class="row">
+              <span class="name">Picture and cabinet</span>
+              <button type="button" class="btn small" onclick={() => onpage('picture')}>Picture…</button>
+              <button type="button" class="btn small" onclick={() => onpage('cabinet')}>Cabinet…</button>
+              <span class="def">VPX’s picture and cabinet settings, for this table alone</span>
+            </div>
+          {/if}
           {#each [['playfieldVolume', 'Playfield volume'], ['backglassVolume', 'Backglass volume']] as [k, label] (k)}
             <div class="row">
               <span class="name">{label}</span>

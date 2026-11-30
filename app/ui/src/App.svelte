@@ -190,6 +190,11 @@
       app.page = 'settings';
       // and a tab of it: settings/library/playlists
       [app.settingsPage, app.settingsTab] = shot.page.slice('settings/'.length).split('/');
+      // for one table alone, on the pages that take one: its own settings
+      if (shot.table) {
+        const want = shot.table.toLowerCase();
+        app.settingsTable = app.tables.find((x) => x.format !== 'fp' && (x.name.toLowerCase().includes(want) || x.file.toLowerCase().includes(want)))?.id ?? null;
+      }
     } else {
       app.page = shot.page;
     }

@@ -1,8 +1,9 @@
 //! A ROM set checked file by file before it's installed: the files PinMAME expects for the set —
-//! asked of our PinMAME build (`vpi-pinmame --rom-files`, its `PinmameGetGameRoms`, patch 3) —
-//! against the files the drop holds, each found by its CRC whatever its name, as PinMAME finds a
-//! ROM in a zip, else by its name. A clone's files its parent set holds may come from the parent's
-//! zip, as PinMAME looks there next. Ours.
+//! asked of the PinMAME VPX plays with, its own add-on's beside the VPX that plays, else our build
+//! (`vpi-pinmame --rom-files`, `PinmameGetGameRoms`; `ask_pinmame_of`) — against the files the
+//! drop holds, each found by its CRC whatever its name, as PinMAME finds a ROM in a zip, else by
+//! its name. A clone's files its parent set holds may come from the parent's zip, as PinMAME looks
+//! there next. Ours.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
@@ -141,6 +142,70 @@ fn host() -> Option<PathBuf> {
     dir.ancestors().take(4).map(|up| up.join(r"target\release\vpi-pinmame.exe")).find(|p| p.exists())
 }
 
+/// The PinMAME the checks ask, and what it was told apart by (`asked_of`).
+static LIBRARY: Mutex<(Option<PathBuf>, String)> = Mutex::new((None, String::new()));
+
+/// The PinMAME the checks ask from now on: the one VPX plays a machine with — its own PinMAME
+/// add-on's library beside the VPX in `vpx_folder` (`plugins\pinmame\pinmame64.dll`, VPX 10.8.1's
+/// builds and newer) — else ours beside `vpi-pinmame` (VPX 10.8.0's folder, which has none).
+/// Their games differ — VPX 10.9's knows Stern's SPIKE 1 machines, ours (VPX 5436's PinMAME)
+/// doesn't — so what was asked of another is forgotten, a newer build of the same one's too.
+pub fn ask_pinmame_of(vpx_folder: Option<&Path>) {
+    let library = vpx_folder.map(|f| f.join("plugins").join("pinmame").join("pinmame64.dll")).filter(|p| p.is_file());
+    let stamp = stamp_of(library.clone().or_else(host).as_deref());
+    {
+        let mut now = LIBRARY.lock().unwrap();
+        if now.0 == library && now.1 == stamp {
+            return;
+        }
+        *now = (library, stamp);
+    }
+    *SETS.lock().unwrap() = None;
+    *ALL_FILES.lock().unwrap() = None;
+    *FILE_NAMES.lock().unwrap() = None;
+    *ALL_SETS.lock().unwrap() = None;
+}
+
+/// The folder `ask_pinmame_of` takes for a library: the VPX that plays's (`vpx::to_play`), else any
+/// VPX found for it, the first whose folder holds its PinMAME add-on's library. VPX's folder is the
+/// one above the tables unless the settings name another, so `Layout::vpx_folder` alone is often
+/// none.
+pub fn vpx_with_pinmame(layout: &crate::plan::Layout) -> Option<PathBuf> {
+    let programs = crate::vpx::to_play(layout).into_iter().chain(crate::vpx::all_for(layout)).map(|v| v.program);
+    programs.filter_map(|p| p.parent().map(Path::to_path_buf)).find(|f| f.join("plugins").join("pinmame").join("pinmame64.dll").is_file())
+}
+
+/// The PinMAME the checks ask, as a verdict kept is told apart by: its library's place, size and
+/// date — VPX's add-on's, or our host's where it's ours.
+pub fn asked_of() -> String {
+    let now = LIBRARY.lock().unwrap();
+    if now.1.is_empty() { stamp_of(now.0.clone().or_else(host).as_deref()) } else { now.1.clone() }
+}
+
+fn stamp_of(file: Option<&Path>) -> String {
+    let Some(file) = file else { return String::new() };
+    let meta = std::fs::metadata(file).ok();
+    let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    format!("{} {} {modified}", file.display(), meta.map_or(0, |m| m.len()))
+}
+
+/// `vpi-pinmame` asked `args` of the PinMAME the checks ask, with no console window, below the
+/// user's own programs (the library checks every table's set in the background).
+fn host_command(args: &[&str], why: &str) -> Result<std::process::Command, String> {
+    let host = host().ok_or(format!("vpi-pinmame isn't beside the program, so {why}"))?;
+    let mut cmd = std::process::Command::new(&host);
+    cmd.args(args);
+    if let Some(library) = LIBRARY.lock().unwrap().0.clone() {
+        cmd.arg("--library").arg(library);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
+    }
+    Ok(cmd)
+}
+
 static SETS: Mutex<Option<HashMap<String, Set>>> = Mutex::new(None);
 
 /// The set as PinMAME knows it, asked of `vpi-pinmame` once per set.
@@ -149,17 +214,8 @@ pub fn set(name: &str) -> Result<Set, String> {
     if let Some(s) = SETS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
         return Ok(s.clone());
     }
-    let host = host().ok_or("vpi-pinmame isn't beside the program, so ROMs can't be checked")?;
-    let mut cmd = std::process::Command::new(&host);
-    cmd.args(["--rom-files", name]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // no console window, and below the user's own programs (the library checks every table's
-        // set in the background)
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
-    }
-    let out = cmd.output().map_err(|e| format!("{}: {e}", host.display()))?;
+    let mut cmd = host_command(&["--rom-files", name], "ROMs can't be checked")?;
+    let out = cmd.output().map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -176,16 +232,8 @@ pub fn all_rom_files() -> Result<Vec<Set>, String> {
     if let Some(all) = ALL_FILES.lock().unwrap().as_ref() {
         return Ok(all.clone());
     }
-    let host = host().ok_or("vpi-pinmame isn't beside the program, so ROMs can't be checked")?;
-    let mut cmd = std::process::Command::new(&host);
-    cmd.arg("--all-rom-files");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // no console window, and below the user's own programs
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
-    }
-    let out = cmd.output().map_err(|e| format!("{}: {e}", host.display()))?;
+    let mut cmd = host_command(&["--all-rom-files"], "ROMs can't be checked")?;
+    let out = cmd.output().map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -226,16 +274,8 @@ pub fn all_sets() -> Result<Vec<KnownSet>, String> {
     if let Some(all) = ALL_SETS.lock().unwrap().as_ref() {
         return Ok(all.clone());
     }
-    let host = host().ok_or("vpi-pinmame isn't beside the program, so PinMAME's games can't be listed")?;
-    let mut cmd = std::process::Command::new(&host);
-    cmd.arg("--sets");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // no console window, and below the user's own programs
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
-    }
-    let out = cmd.output().map_err(|e| format!("{}: {e}", host.display()))?;
+    let mut cmd = host_command(&["--sets"], "PinMAME's games can't be listed")?;
+    let out = cmd.output().map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -354,6 +394,26 @@ pub fn verdict(c: &Check, parent_there: bool, of: Of) -> (&'static str, String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `VPI_VPX_FOLDER=<VPX 10.9's folder> cargo test -p library --lib sets_known_to_vpxs_pinmame
+    /// -- --ignored --nocapture`: a SPIKE 1 set as VPX's own PinMAME knows it, and as ours doesn't
+    /// (asks `target\release\vpi-pinmame.exe`).
+    #[test]
+    #[ignore]
+    fn sets_known_to_vpxs_pinmame() {
+        let folder = std::env::var_os("VPI_VPX_FOLDER").map(PathBuf::from).expect("VPI_VPX_FOLDER, VPX's folder");
+        ask_pinmame_of(Some(&folder));
+        let s = set("gbust_117h").unwrap();
+        println!("asked of {}: {} files, {} of all", asked_of(), s.files.len(), all_sets().unwrap().len());
+        assert!(s.known && s.files.iter().any(|f| f.name == "image.bin" && f.size > 1 << 30));
+        let clone = set("gbust_104").unwrap();
+        assert_eq!(clone.parent(), Some("gbust_117h"));
+        // the reference install's library finds that VPX's, its folder above the tables
+        println!("for the reference install: {:?}", vpx_with_pinmame(&crate::plan::Layout::reference()));
+        ask_pinmame_of(None);
+        assert!(!set("gbust_117h").unwrap().known, "ours, at VPX 5436's PinMAME, knows no SPIKE 1 set");
+        println!("then of {}: {} of all", asked_of(), all_sets().unwrap().len());
+    }
 
     fn afm() -> Set {
         let e = |name: &str, crc: &str, in_parent| Expected { name: name.into(), size: 1 << 20, crc: crc.into(), in_parent, ..Default::default() };

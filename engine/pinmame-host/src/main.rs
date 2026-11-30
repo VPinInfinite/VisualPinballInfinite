@@ -146,6 +146,20 @@ fn find_library() -> Option<PathBuf> {
     ours.or_else(|| dir.ancestors().take(4).map(|up| up.join(r"vpx-build\downloads\5436-third-party-windows-x64-Release\runtime-libs\windows-x64\pinmame64.dll")).find(|p| p.exists()))
 }
 
+/// The library asked about PinMAME's games (`--rom-files`, `--sets`, `--all-rom-files`): the one
+/// named, where it can list a set's files, else ours (`find_library`) for all of them alike — an
+/// older PinMAME, such as VPX 10.8.1's first builds' add-on's, lists none.
+fn query_library(named: Option<PathBuf>) -> Result<Library, String> {
+    let ours = || find_library().ok_or_else(|| "pinmame64.dll not found (pass --library)".to_string()).and_then(|p| Library::load(&p));
+    match named {
+        Some(p) => {
+            let lib = Library::load(&p)?;
+            if lib.GetGameRoms.is_some() { Ok(lib) } else { ours() }
+        }
+        None => ours(),
+    }
+}
+
 /// The link, for PinMAME's callbacks. Never dropped: PinMAME's thread may
 /// still call back while the program ends.
 static LINK: OnceLock<Link> = OnceLock::new();
@@ -437,7 +451,7 @@ fn rom_files(args: &[String]) -> ExitCode {
         eprintln!("vpi-pinmame: --rom-files needs a set's name");
         return ExitCode::FAILURE;
     };
-    let lib = match library.or_else(find_library).ok_or_else(|| "pinmame64.dll not found (pass --library)".to_string()).and_then(|p| Library::load(&p)) {
+    let lib = match query_library(library) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("vpi-pinmame: {e}");
@@ -456,20 +470,18 @@ fn rom_files(args: &[String]) -> ExitCode {
         let text = |p: *const c_char| if p.is_null() { None } else { Some(unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()) };
         *out = vec![text(game.name), text(game.clone_of), text(game.description)];
     }
-    unsafe extern "system" fn on_rom(rom: *mut libpinmame::Rom, user: *mut c_void) {
-        // SAFETY: PinMAME's ROM entry for the length of the call; `user` the list below
-        let (rom, out) = unsafe { (&*rom, &mut *(user as *mut Vec<(String, u32, u32, u32)>)) };
-        let name = if rom.name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(rom.name) }.to_string_lossy().into_owned() };
-        out.push((name, rom.length, rom.crc, rom.flags));
-    }
     let mut facts: Vec<Option<String>> = Vec::new();
-    let mut files: Vec<(String, u32, u32, u32)> = Vec::new();
-    // SAFETY: the configuration lives on; each call hands its results to the callbacks above
-    let (game_status, roms_status) = unsafe {
+    // SAFETY: the configuration lives on; the game handed to the callback above for the length of
+    // the call
+    let game_status = unsafe {
         (lib.SetConfig)(config);
-        let g = (lib.GetGame)(name.as_ptr(), Some(on_game), &mut facts as *mut _ as *mut c_void);
-        let r = get_roms(name.as_ptr(), Some(on_rom), &mut files as *mut _ as *mut c_void);
-        (g, r)
+        (lib.GetGame)(name.as_ptr(), Some(on_game), &mut facts as *mut _ as *mut c_void)
+    };
+    // a clone's files its parent holds told from the parent's, where the library doesn't mark them
+    let parent = facts.get(1).cloned().flatten().filter(|p| lib.roms_expected && !p.is_empty()).and_then(|p| game_roms(&lib, get_roms, &p, None).ok());
+    let (files, roms_status) = match game_roms(&lib, get_roms, &set, parent.as_deref()) {
+        Ok(files) => (files, 0),
+        Err(status) => (Vec::new(), status),
     };
     if game_status == libpinmame::STATUS_GAME_NOT_FOUND || roms_status == libpinmame::STATUS_GAME_NOT_FOUND {
         println!("{{\"set\":{},\"known\":false}}", json_string(&set));
@@ -502,6 +514,61 @@ fn rom_files(args: &[String]) -> ExitCode {
         list.join(",")
     );
     ExitCode::SUCCESS
+}
+
+/// One of a set's ROM files: its name, size, CRC and marks (`libpinmame::ROM_*`).
+type RomFile = (String, u32, u32, u32);
+
+/// `PinmameGetGameRoms`, as `Library` has it.
+type GetRoms = unsafe extern "C" fn(*const c_char, Option<libpinmame::RomCallback>, *mut c_void) -> i32;
+
+/// A set's ROM files as PinMAME expects them, through the library's `PinmameGetGameRoms`: ours
+/// (patch 3) gives the marks; PinMAME's own (`roms_expected`) the expected size and CRC alone, so a
+/// file with no CRC is one never dumped, a disk image is no file of the zip, and a clone's file is
+/// its parent's where the parent expects the same CRC (`parent`, the parent's own files, as
+/// PinMAME's audit looks there). The library's status where it can't list the set.
+fn game_roms(lib: &Library, get_roms: GetRoms, set: &str, parent: Option<&[RomFile]>) -> Result<Vec<RomFile>, i32> {
+    unsafe extern "system" fn on_rom(rom: *mut libpinmame::Rom, user: *mut c_void) {
+        // SAFETY: our build's ROM entry for the length of the call; `user` the list below
+        let (rom, out) = unsafe { (&*rom, &mut *(user as *mut Vec<RomFile>)) };
+        let name = if rom.name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(rom.name) }.to_string_lossy().into_owned() };
+        out.push((name, rom.length, rom.crc, rom.flags));
+    }
+    unsafe extern "system" fn on_rom_expected(rom: *mut libpinmame::Rom, user: *mut c_void) {
+        // SAFETY: PinMAME's own ROM entry, a `RomExpected` (which the callback's type can't say),
+        // for the length of the call; `user` the list below
+        let (rom, out) = unsafe { (&*(rom as *const libpinmame::RomExpected), &mut *(user as *mut Vec<RomFile>)) };
+        if rom.region_flags & libpinmame::REGION_DISK != 0 {
+            return;
+        }
+        let name = if rom.name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(rom.name) }.to_string_lossy().into_owned() };
+        let marks = if rom.exp_checksum == 0 { libpinmame::ROM_NO_DUMP } else { 0 };
+        out.push((name, rom.exp_length, rom.exp_checksum, marks));
+    }
+    let name: Vec<c_char> = set.bytes().map(|b| b as c_char).chain(std::iter::once(0)).collect();
+    let mut files: Vec<RomFile> = Vec::new();
+    let callback: libpinmame::RomCallback = if lib.roms_expected { on_rom_expected } else { on_rom };
+    // SAFETY: the set's files handed to the callback for the length of the call
+    let status = unsafe { get_roms(name.as_ptr(), Some(callback), &mut files as *mut _ as *mut c_void) };
+    if status != 0 {
+        return Err(status);
+    }
+    if lib.roms_expected
+        && let Some(parent) = parent
+    {
+        mark_in_parent(&mut files, parent);
+    }
+    Ok(files)
+}
+
+/// A clone's files marked as its parent's where the parent expects the same CRC, as our build's
+/// `PinmameGetGameRoms` marks them (PinMAME's `RomInSet`).
+fn mark_in_parent(files: &mut [RomFile], parent: &[RomFile]) {
+    for f in files.iter_mut().filter(|f| f.2 != 0) {
+        if parent.iter().any(|p| p.2 == f.2) {
+            f.3 |= libpinmame::ROM_IN_PARENT;
+        }
+    }
 }
 
 /// A configuration with nothing to call back and no folders, for asking PinMAME about its games:
@@ -542,7 +609,7 @@ fn sets(args: &[String]) -> ExitCode {
             }
         }
     }
-    let lib = match library.or_else(find_library).ok_or_else(|| "pinmame64.dll not found (pass --library)".to_string()).and_then(|p| Library::load(&p)) {
+    let lib = match query_library(library) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("vpi-pinmame: {e}");
@@ -593,7 +660,7 @@ fn all_rom_files(args: &[String]) -> ExitCode {
             }
         }
     }
-    let lib = match library.or_else(find_library).ok_or_else(|| "pinmame64.dll not found (pass --library)".to_string()).and_then(|p| Library::load(&p)) {
+    let lib = match query_library(library) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("vpi-pinmame: {e}");
@@ -610,12 +677,6 @@ fn all_rom_files(args: &[String]) -> ExitCode {
         let text = |p: *const c_char| if p.is_null() { None } else { Some(unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()) };
         out.push([text(game.name), text(game.clone_of), text(game.description)]);
     }
-    unsafe extern "system" fn on_rom(rom: *mut libpinmame::Rom, user: *mut c_void) {
-        // SAFETY: PinMAME's ROM entry for the length of the call; `user` the list below
-        let (rom, out) = unsafe { (&*rom, &mut *(user as *mut Vec<(String, u32, u32, u32)>)) };
-        let name = if rom.name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(rom.name) }.to_string_lossy().into_owned() };
-        out.push((name, rom.length, rom.crc, rom.flags));
-    }
     let mut games: Vec<[Option<String>; 3]> = Vec::new();
     let config = bare_config();
     // SAFETY: the configuration lives on; each game handed to the callback above for the length of
@@ -628,17 +689,24 @@ fn all_rom_files(args: &[String]) -> ExitCode {
         eprintln!("vpi-pinmame: PinMAME couldn't list its games ({status})");
         return ExitCode::FAILURE;
     }
+    let games: Vec<&[Option<String>; 3]> = games.iter().filter(|[n, _, _]| n.as_deref().is_some_and(|n| !n.is_empty())).collect();
+    // every set's files, then a clone's its parent holds told from the parent's where the library
+    // doesn't mark them
+    let mut all: std::collections::HashMap<String, Vec<RomFile>> = games.iter().filter_map(|[name, _, _]| Some((name.clone()?, game_roms(&lib, get_roms, name.as_deref()?, None).ok()?))).collect();
+    if lib.roms_expected {
+        for [name, clone_of, _] in &games {
+            let (Some(name), Some(parent)) = (name, clone_of) else { continue };
+            let Some(parent) = all.get(parent).cloned() else { continue };
+            if let Some(files) = all.get_mut(name) {
+                mark_in_parent(files, &parent);
+            }
+        }
+    }
     let opt = |v: &Option<String>| v.as_deref().filter(|s| !s.is_empty()).map_or("null".to_string(), json_string);
     let mut out: Vec<String> = Vec::with_capacity(games.len());
-    for [name, clone_of, description] in games.iter().filter(|[n, _, _]| n.as_deref().is_some_and(|n| !n.is_empty())) {
+    for [name, clone_of, description] in games {
         let set = name.clone().unwrap_or_default();
-        let c_name: Vec<c_char> = set.bytes().map(|b| b as c_char).chain(std::iter::once(0)).collect();
-        let mut files: Vec<(String, u32, u32, u32)> = Vec::new();
-        // SAFETY: the set's files handed to the callback above for the length of the call
-        let status = unsafe { get_roms(c_name.as_ptr(), Some(on_rom), &mut files as *mut _ as *mut c_void) };
-        if status != 0 {
-            continue;
-        }
+        let Some(files) = all.get(&set) else { continue };
         let list: Vec<String> = files
             .iter()
             .map(|(n, size, crc, flags)| {

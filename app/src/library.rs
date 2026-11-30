@@ -91,6 +91,11 @@ pub struct Table {
     pub added: i64,
     /// What the drop window added for it that none of its page's other rows shows, still there.
     pub other: Vec<added::File>,
+    /// How many versions of each of its packs and files are kept beside the one that plays, by kind
+    /// (`versions::kept_of`).
+    pub kept: BTreeMap<&'static str, usize>,
+    /// A page made for its game before its table file (`User::waiting`): `path` the file it waits for.
+    pub waiting: bool,
 }
 
 /// The user's own: kept in `Library\library.json` in the player's data folder.
@@ -185,9 +190,30 @@ pub struct User {
     /// The table file a table's tile shows and plays whichever was played last, its main build, by
     /// the table's group (`builds::group_of`): its key.
     pub main_builds: BTreeMap<String, String>,
+    /// The table file a table plays in VR in its main build's place, chosen on its page, by the
+    /// table's group: its key (`builds::vr_build_for`).
+    pub vr_builds: BTreeMap<String, String>,
     /// Table files kept as builds of their own though they look like one table file saved twice
     /// ("Keep both as builds"), by table key.
     pub twins_kept: BTreeSet<String>,
+    /// The pages made for games VPS knows before their table files came, files dropped for them
+    /// named for the game (`library::waiting`), by the table file each waits for (its key).
+    pub waiting: BTreeMap<String, Waiting>,
+}
+
+/// A page made for a game before its table file: what its files are named for and found by.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Waiting {
+    /// The table file it waits for: where its files are, named as it.
+    pub path: PathBuf,
+    /// Its VPS game.
+    pub game: String,
+    /// The ROM its files name, its machine's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rom: Option<String>,
+    /// When it was made, in ms since 1970.
+    pub added: i64,
 }
 
 /// The library's layout as a game of the table at `path` takes it: the VPX line chosen for the
@@ -299,6 +325,8 @@ pub fn test_path(layout: Option<&Layout>, path: &Path) -> Result<Tested, String>
         eprintln!("VPX's add-ons' folders couldn't be set: {e}");
     }
     let by = vpx.version.iter().map(u16::to_string).collect::<Vec<_>>().join(".");
+    // VPinMAME's folders where its script reads them, as for a game
+    let _vpinmame_folders = crate::vpm_folders::for_game(path, layout);
     Ok(Tested { at: now_ms(), report: ::library::vpx_test::test(&vpx, path, &vpi_settings::vpx_settings_text()), by: Some(by) })
 }
 
@@ -522,6 +550,8 @@ fn load(app: &AppHandle) -> Result<(), String> {
         layout.media_front = media_front(&st.user.prefs);
         // VPX's settings kept for the VPX that plays, a newer minor version's in its own folder
         ::library::vpx::follow(&layout);
+        // ROM sets checked against the PinMAME VPX plays them with
+        ::library::roms::ask_pinmame_of(::library::roms::vpx_with_pinmame(&layout).as_deref());
         crate::screens::note_vpx(&layout);
         st.layout = Some(layout);
         st.status.phase = "starting";
@@ -684,7 +714,7 @@ fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Ad
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(read.modified, |d| d.as_millis() as i64);
             let other = record.tables.get(&key(&path)).map(|files| not_shown(&holds, &path, files)).unwrap_or_default();
-            Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other }
+            Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other, kept: BTreeMap::new(), waiting: false }
         })
         .collect();
     // a pack there for a table but named so the player won't find it, that no other table finds
@@ -693,9 +723,10 @@ fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Ad
         t.holds.pup_misnamed = installed::misnamed_pack(layout, &t.path, &t.read, &t.holds, &claimed);
     }
     // Future Pinball's tables, where it's installed, in line with VPX's: each matched among VPS's
-    // Future Pinball table files (the user's own word on a match first); of what VPX's tables hold
-    // beside them, only a PinUP pack named as the table (a PinEvent table's backglass and display)
+    // Future Pinball table files (the user's own word on a match first), holding what Future
+    // Pinball, BAM, B2S and the front ends read for it (`installed::holds_future_pinball`)
     if let Some(install) = layout.future_pinball.as_deref().and_then(::library::future_pinball::Install::at) {
+        let around = installed::AroundFuturePinball::read(layout, &install);
         for path in ::library::future_pinball::tables(&install) {
             let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let meta = std::fs::metadata(&path).ok();
@@ -708,10 +739,28 @@ fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Ad
                     .unwrap_or_default(),
             };
             let added = std::fs::metadata(&path).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(read.modified, |d| d.as_millis() as i64);
-            let pack = layout.pup_videos.join(&stem);
-            let holds = Holds { pup_pack: pack.join("screens.pup").is_file().then_some(pack), ..Holds::default() };
-            tables.push(Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other: Vec::new() });
+            let holds = installed::holds_future_pinball(layout, &install, &around, &path);
+            let other = record.tables.get(&key(&path)).map(|files| not_shown(&holds, &path, files)).unwrap_or_default();
+            tables.push(Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other, kept: BTreeMap::new(), waiting: false });
         }
+    }
+    // the pages made for games before their table files (`User::waiting`): each as a table of its
+    // game on VPS, holding what's named for it — its backglass, its media — and its ROM's packs;
+    // gone where its table file is there now, which is a table of its own
+    for w in user.waiting.values() {
+        if w.path.exists() || tables.iter().any(|t| key(&t.path) == key(&w.path)) {
+            continue;
+        }
+        let stem = w.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let read = Read { game_name: w.rom.clone(), pinmame: w.rom.is_some(), modified: w.added, ..Default::default() };
+        let on_vps = OnVps { game: Some(w.game.clone()), table_file: None, found: Some("its page, made for the game before its table"), sure: true };
+        let holds = installed::holds(layout, &aliases, &media, &around, &w.path, &read);
+        let other = record.tables.get(&key(&w.path)).map(|files| not_shown(&holds, &w.path, files)).unwrap_or_default();
+        tables.push(Table { id: id_of(&w.path), path: w.path.clone(), stem, read, on_vps, holds, added: w.added, other, kept: BTreeMap::new(), waiting: true });
+    }
+    // the versions kept of each one's packs and files
+    for t in &mut tables {
+        t.kept = crate::versions::kept_of(t, layout);
     }
     tables
 }
@@ -952,6 +1001,8 @@ pub struct TableView<'a> {
     pub holds: &'a Holds,
     /// What the drop window added for it that its other rows don't show.
     pub other: &'a [added::File],
+    /// How many versions of each of its packs and files are kept beside the one that plays, by kind.
+    pub kept: &'a BTreeMap<&'static str, usize>,
     pub vps_has: BTreeMap<&'static str, usize>,
     pub picture: Pictures,
     pub media: Vec<MediaView>,
@@ -992,9 +1043,16 @@ pub struct TableView<'a> {
     pub group: String,
     /// Chosen as its table's main build: the table's tile shows and plays it.
     pub main_build: bool,
+    /// What its table file is made for (`builds::made_for`): `vr` (VR alone), `hybrid` (VR and the
+    /// screens), `screens`.
+    pub made_for: &'static str,
+    /// Chosen as its table's VR build: its table plays it in VR.
+    pub vr_build: bool,
     /// Another table file that looks like this one saved twice, by ID (`builds::twin_of`): its page
     /// asks which to keep.
     pub twin: Option<&'a str>,
+    /// A page made for its game before its table file: its files are here, the table file not yet.
+    pub waiting: bool,
     /// Its table file's own version, as the file says (VPS's version can be another release's).
     pub own_version: Option<&'a str>,
     /// Its copy with the player's own pictures, beside it, by ID (`alt_pictures`).
@@ -1345,6 +1403,7 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
         rom: t.holds.rom_set.as_deref(),
         holds: &t.holds,
         other: &t.other,
+        kept: &t.kept,
         vps_has: game.map(vps_has).unwrap_or_default(),
         picture: Pictures { playfield, backglass, wheel, video },
         media,
@@ -1367,8 +1426,11 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
         play_with: st.user.play_with.get(&key).map(String::as_str),
         newer_plays: st.user.newer_plays.get(&key).copied(),
         main_build: st.user.main_builds.get(&group).is_some_and(|k| *k == key),
+        made_for: crate::builds::made_for(st, t).key(),
+        vr_build: st.user.vr_builds.get(&group).is_some_and(|k| *k == key),
         group,
         twin: crate::builds::twin_of(st, t),
+        waiting: t.waiting,
         own_version: t.read.info_version.as_deref(),
         alt_copy: crate::alt_pictures::copy_of(st, t),
         docs: docs_of(t),
@@ -1746,6 +1808,27 @@ pub fn vps_names(st: &State, id: &str, game: &str) -> Result<Renames, String> {
     })
 }
 
+/// A page made for VPS's `game` before its table file (`User::waiting`), its files named as the
+/// table file at `path` will be: the library shows it once it's read again.
+pub fn add_page(st: &mut State, path: &Path, game: &str, rom: Option<String>) -> Result<(), String> {
+    let added = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    st.user.waiting.insert(key(path), Waiting { path: path.to_path_buf(), game: game.to_string(), rom, added });
+    st.user.save()
+}
+
+/// The page at `page`, made for its game before its table file, joined by the table file `table`
+/// just put in place: the page's files given the table's name (`library::waiting::join`), the
+/// user's own for it moved to the table, the page gone.
+pub fn join_page(st: &mut State, page: &Path, table: &Path) -> Result<(), String> {
+    let layout = st.layout.clone().ok_or("The library isn't read yet.")?;
+    ::library::waiting::join(&layout, page, table)?;
+    let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    move_own(&mut st.user, page, table, &stem(page), &stem(table));
+    move_folders(page, table);
+    st.user.waiting.remove(&key(page));
+    st.user.save()
+}
+
 /// The user's own moved from a table's old path to its new one, as a rename moves the table: its
 /// favourite, plays, VPS match, test, hidden pictures, ROM change, playlists and chosen media (a
 /// chosen Popper picture renamed with it), and what the drop window added for it.
@@ -1803,7 +1886,7 @@ fn move_own(user: &mut User, from: &Path, to: &Path, from_stem: &str, to_stem: &
         user.twins_kept.insert(b.clone());
     }
     moved(&mut user.builds_with, &a, &b);
-    for k in user.builds_with.values_mut().chain(user.main_builds.values_mut()) {
+    for k in user.builds_with.values_mut().chain(user.main_builds.values_mut()).chain(user.vr_builds.values_mut()) {
         if *k == a {
             k.clone_from(&b);
         }
@@ -1811,6 +1894,7 @@ fn move_own(user: &mut User, from: &Path, to: &Path, from_stem: &str, to_stem: &
     // a group named for it alone
     let (old_group, new_group) = (format!("file:{a}"), format!("file:{b}"));
     moved(&mut user.main_builds, &old_group, &new_group);
+    moved(&mut user.vr_builds, &old_group, &new_group);
     crate::added::moved(from, to);
 }
 
@@ -2030,6 +2114,10 @@ pub fn remove(st: &mut State, id: &str, keys: &BTreeSet<String>) -> Result<::lib
     let kept = data_folder().ok_or("no APPDATA folder")?.join("Library").join("Kept");
     let done = ::library::remove::carry_out(&items, keys, &kept, &stamp())?;
     if keys.contains("play-log") && st.user.played.remove(&key(&path)).is_some() {
+        st.user.save()?;
+    }
+    // a page made for its game before its table file: the page gone with its files
+    if st.user.waiting.remove(&key(&path)).is_some() {
         st.user.save()?;
     }
     Ok(done)
@@ -2563,6 +2651,131 @@ mod tests {
         println!("the screens' copy, {} KB: {:?}", text.len() / 1024, step.elapsed());
     }
 
+    /// The library against all of VPS's list, kind by kind, as JSON: `cargo test -p app --release
+    /// vps_coverage_on_this_pc -- --ignored --nocapture`. Tables count by the VPS release each
+    /// matched (sure, or the user's word; guesses apart), games by those, ROMs by their sets' names
+    /// in the ROM folders; the other kinds by the files of that kind the library's tables of each
+    /// game hold — front-end media in the front ends' folders, the app's own copies there left out —
+    /// at most as many as VPS lists for the game, as VPS doesn't name its files as they're saved; a
+    /// media pack by a game's front-end videos. Other programs' tables apart. Nothing written.
+    #[test]
+    #[ignore]
+    fn vps_coverage_on_this_pc() {
+        use std::collections::HashSet;
+        let layout = Layout::from_folders(&vpi_settings::library_folders_now().expect("the library's folders"));
+        let user = User::load();
+        let db = Database::load(&vps::default_path().expect("APPDATA")).expect("VPS's database");
+        let mut remembered = Remembered::load(&Remembered::default_path().expect("APPDATA"));
+        let found = installed::scan(&layout.tables, &mut remembered, |_, _, _| {}).expect("the tables");
+        let tables = build(&layout, Some(&db), &user, &added::load(), found);
+        let games: HashMap<&str, &Game> = db.games.iter().map(|g| (g.id.as_str(), g)).collect();
+        let format = |f: &TableFile| f.table_format.clone().unwrap_or_else(|| "VPX".into());
+        let program = |t: &Table| if ::library::future_pinball::is_table(&t.path) { "FP" } else { "VPX" };
+        // tables: the VPS release each matched, sure and guessed apart; games by the sure ones
+        let mut sure: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut guessed: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut sure_games: BTreeSet<String> = BTreeSet::new();
+        let mut guessed_games: BTreeSet<String> = BTreeSet::new();
+        let mut unmatched: BTreeMap<&str, usize> = BTreeMap::new();
+        for t in &tables {
+            let Some(game) = t.on_vps.game.as_deref().filter(|g| games.contains_key(g)) else {
+                *unmatched.entry(program(t)).or_default() += 1;
+                continue;
+            };
+            let file = t.on_vps.table_file.as_deref().and_then(|id| games[game].table_files.iter().find(|f| f.id == id));
+            if t.on_vps.sure {
+                sure_games.insert(game.to_string());
+                sure.extend(file.map(|f| (format(f), f.id.clone())));
+            } else {
+                guessed_games.insert(game.to_string());
+                guessed.extend(file.map(|f| (format(f), f.id.clone())));
+            }
+        }
+        guessed.retain(|f| !sure.contains(f));
+        guessed_games.retain(|g| !sure_games.contains(g));
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        let library: BTreeMap<&str, usize> = tables.iter().fold(BTreeMap::new(), |mut m, t| {
+            *m.entry(program(t)).or_default() += 1;
+            m
+        });
+        let playable = |g: &&Game| g.table_files.iter().any(|f| matches!(format(f).as_str(), "VPX" | "FP"));
+        out.push(serde_json::json!({ "kind": "games", "have": sure_games.len(), "guessed": guessed_games.len(), "of": db.games.iter().filter(playable).count(), "allGames": db.games.len() }));
+        for f in ["VPX", "FP"] {
+            let of = db.games.iter().flat_map(|g| &g.table_files).filter(|t| format(t) == f).count();
+            out.push(serde_json::json!({ "kind": f, "have": sure.iter().filter(|(x, _)| x == f).count(), "guessed": guessed.iter().filter(|(x, _)| x == f).count(), "of": of }));
+        }
+        // ROMs: the sets VPS names, by those in the ROM folders (VPinMAME's, and the tables' own)
+        let mut folders: BTreeSet<PathBuf> = BTreeSet::from([layout.vpinmame.join("roms")]);
+        folders.extend(tables.iter().filter_map(|t| t.holds.rom.as_deref().and_then(Path::parent).map(Path::to_path_buf)));
+        let zips: HashSet<String> = folders
+            .iter()
+            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")))
+            .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
+            .collect();
+        let sets: BTreeSet<String> = db.games.iter().flat_map(|g| &g.rom_files).filter_map(|r| r.version.as_deref()).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).collect();
+        out.push(serde_json::json!({ "kind": "roms", "have": sets.iter().filter(|s| zips.contains(*s)).count(), "of": sets.len(), "entries": db.games.iter().map(|g| g.rom_files.len()).sum::<usize>(), "zips": zips.len() }));
+        // the rest: a game's files of each kind, at most as many as VPS lists for it
+        let copies: HashSet<String> = user.put_in.values().flat_map(|m| m.keys().cloned()).chain(user.in_popper.values().flat_map(|m| m.values().cloned())).collect();
+        let mut by_game: HashMap<&str, Vec<&Table>> = HashMap::new();
+        for t in tables.iter().filter(|t| t.on_vps.sure) {
+            if let Some(g) = t.on_vps.game.as_deref().filter(|g| games.contains_key(g)) {
+                by_game.entry(g).or_default().push(t);
+            }
+        }
+        let distinct = |paths: Vec<&Path>| paths.into_iter().map(key).collect::<HashSet<_>>().len();
+        let media = |ts: &[&Table], kinds: &[&str], videos: bool| {
+            distinct(ts.iter().flat_map(|t| &t.holds.media).filter(|m| kinds.iter().any(|k| m.kind.eq_ignore_ascii_case(k)) && (!videos || m.video) && !copies.contains(&key(&m.path))).map(|m| m.path.as_path()).collect())
+        };
+        type Count<'a> = (&'a str, fn(&Game) -> usize, Box<dyn Fn(&[&Table]) -> usize + 'a>);
+        let kinds: Vec<Count> = vec![
+            ("backglasses", |g| g.b2s_files.len(), Box::new(|ts: &[&Table]| distinct(ts.iter().flat_map(|t| t.holds.backglass.iter().chain(&t.holds.backglass_pro).chain(&t.holds.backglasses)).map(PathBuf::as_path).collect()))),
+            ("pupPacks", |g| g.pup_pack_files.len(), Box::new(|ts: &[&Table]| distinct(ts.iter().filter_map(|t| t.holds.pup_pack.as_deref()).collect()))),
+            ("altSound", |g| g.alt_sound_files.len(), Box::new(|ts: &[&Table]| distinct(ts.iter().filter_map(|t| t.holds.altsound.as_deref()).collect()))),
+            ("colour", |g| g.alt_color_files.len(), Box::new(|ts: &[&Table]| distinct(ts.iter().filter_map(|t| t.holds.colour.as_ref().map(|c| c.folder.as_path())).collect()))),
+            ("pov", |g| g.pov_files.len(), Box::new(|ts: &[&Table]| distinct(ts.iter().filter_map(|t| t.holds.pov.as_deref()).collect()))),
+            ("wheels", |g| g.wheel_art_files.len(), Box::new(|ts: &[&Table]| media(ts, &["Wheel"], false))),
+            ("toppers", |g| g.topper_files.len(), Box::new(|ts: &[&Table]| media(ts, &["Topper"], false))),
+            ("ruleCards", |g| g.rule_files.len(), Box::new(|ts: &[&Table]| media(ts, &["GameHelp"], false))),
+            ("sounds", |g| g.sound_files.len(), Box::new(|ts: &[&Table]| media(ts, &["Audio", "AudioLaunch"], false))),
+            ("mediaPacks", |g| g.media_pack_files.len(), Box::new(|ts: &[&Table]| media(ts, &["PlayField", "BackGlass", "DMD", "Topper", "Loading", "Menu"], true).min(1))),
+        ];
+        for (kind, listed, held) in &kinds {
+            let of: usize = db.games.iter().map(listed).sum();
+            let have: usize = by_game.iter().map(|(g, ts)| held(ts.as_slice()).min(listed(games[g]))).sum();
+            let files: usize = by_game.values().map(|ts| held(ts.as_slice())).sum();
+            out.push(serde_json::json!({ "kind": kind, "have": have, "of": of, "filesHeld": files }));
+        }
+        let other: BTreeMap<String, usize> = db.games.iter().flat_map(|g| &g.table_files).map(format).filter(|f| !matches!(f.as_str(), "VPX" | "FP")).fold(BTreeMap::new(), |mut m, f| {
+            *m.entry(f).or_default() += 1;
+            m
+        });
+        let tutorials: usize = db.games.iter().map(|g| g.tutorial_files.len()).sum();
+        println!("{}", serde_json::json!({ "library": library, "unmatched": unmatched, "kinds": out, "otherPrograms": other, "tutorials": tutorials }));
+        // `VPI_COVERAGE_DUMP=<file>`: each table's facts as counted, and the ROM sets in the ROM
+        // folders, for counting a game at a time
+        if let Some(file) = std::env::var_os("VPI_COVERAGE_DUMP") {
+            let held = |t: &Table, kinds: &[&str], videos: bool| media(&[t], kinds, videos);
+            let rows: Vec<serde_json::Value> = tables
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "stem": t.stem, "program": program(t), "game": t.on_vps.game, "tableFile": t.on_vps.table_file, "sure": t.on_vps.sure,
+                        "romSet": t.holds.rom_set, "rom": t.holds.rom.is_some(),
+                        "backglasses": distinct(t.holds.backglass.iter().chain(&t.holds.backglass_pro).chain(&t.holds.backglasses).map(PathBuf::as_path).collect()),
+                        "pup": t.holds.pup_pack.is_some(), "altsound": t.holds.altsound.is_some(), "colour": t.holds.colour.is_some(), "pov": t.holds.pov.is_some(),
+                        "wheels": held(t, &["Wheel"], false), "toppers": held(t, &["Topper"], false), "rules": held(t, &["GameHelp"], false),
+                        "sounds": held(t, &["Audio", "AudioLaunch"], false), "videos": held(t, &["PlayField", "BackGlass", "DMD", "Topper", "Loading", "Menu"], true),
+                    })
+                })
+                .collect();
+            let text = serde_json::json!({ "tables": rows, "zips": zips.iter().collect::<BTreeSet<_>>() });
+            std::fs::write(&file, text.to_string()).expect("the dump");
+            println!("each table's facts in {}", Path::new(&file).display());
+        }
+    }
+
     /// The library's tables made for VR on this PC — VPS's VR, Hybrid or MR tags on their table
     /// file, or VR in their file's name — and what each holds: `cargo test -p app --release
     /// vr_tables_on_this_pc -- --ignored --nocapture`. Nothing written, no window.
@@ -2650,6 +2863,8 @@ mod tests {
             },
             added: 0,
             other: Vec::new(),
+            kept: Default::default(),
+            waiting: false,
         };
         // a second table playing the same set keeps its PinUP pack; the coloring is the first's alone
         let st = State { layout: Some(layout), tables: vec![table("a", "Medieval Madness", true), table("b", "Medieval Madness (mod)", false)], ..State::default() };
@@ -2719,6 +2934,8 @@ mod tests {
             holds: Holds::default(),
             added: 0,
             other: Vec::new(),
+            kept: Default::default(),
+            waiting: false,
         };
         let mut st = State { layout: Some(layout.clone()), ..Default::default() };
         st.tables = vec![table("A.vpx", Some("g1"), Some("f1"), true), table("B.vpx", Some("g9"), None, false), table(r"C\C.vpx", Some("g2"), None, true)];

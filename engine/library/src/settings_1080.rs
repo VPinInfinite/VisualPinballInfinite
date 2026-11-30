@@ -1,7 +1,8 @@
 //! A game in VPX 10.8.0 played with what the app's settings pages set in VPX 10.8.1's settings,
-//! where 10.8.0 has the same setting: the sound outputs, the volumes, the ball trail and the
-//! supersampling. A 10.8.0 game is handed a copy of 10.8.0's own settings, which the pages never
-//! change, so each value 10.8.1's settings give is put in that copy over 10.8.0's own.
+//! where 10.8.0 has the same setting: the sound outputs, the volumes, the ball trail, the
+//! supersampling and the controller's vibration. A 10.8.0 game is handed a copy of 10.8.0's own
+//! settings, which the pages never change, so each value 10.8.1's settings give is put in that copy
+//! over 10.8.0's own.
 //!
 //! The outputs are the one setting told differently: 10.8.1 names each (`[Player]` `SoundDevice`,
 //! the table's sounds, and `SoundDeviceBG`, the backglass's: the music and the machine's sound),
@@ -14,9 +15,11 @@
 use vpi_settings::Change;
 
 /// The `[Player]` settings 10.8.0 reads under the same names and with the same meaning as 10.8.1:
-/// the volumes (0 to 100), the ball trail (on or off) and its strength, and the supersampling (the
-/// picture drawn at that much of the window's size before it's scaled to it).
-const SAME: [&str; 5] = ["SoundVolume", "MusicVolume", "BallTrail", "BallTrailStrength", "AAFactor"];
+/// the volumes (0 to 100), the ball trail (on or off) and its strength, the supersampling (the
+/// picture drawn at that much of the window's size before it's scaled to it), and the controller's
+/// vibration (`RumbleMode`: 0 off, 3 the table's with VPX's own as the fallback, its default, as
+/// 10.8.0's `PinInput` reads it wherever it reads a controller itself).
+const SAME: [&str; 6] = ["SoundVolume", "MusicVolume", "BallTrail", "BallTrailStrength", "AAFactor", "RumbleMode"];
 
 /// What VPX 10.8.0's settings (`own`) are changed by for a game so that it plays as VPX 10.8.1's
 /// (`newer`) say: `outputs`, DirectSound's outputs by name, in the order it lists them;
@@ -102,6 +105,15 @@ mod tests {
             ]
         );
         assert!(changes.iter().all(|c| c.section == "Player"));
+    }
+
+    #[test]
+    fn the_controllers_vibration_as_10_8_1_has_it() {
+        // switched off for every VPX: 10.8.0's own on (3, its default) given the newer's off
+        let off = changes(&ini("[Player]\nRumbleMode = 0\n"), &ini("[Player]\nRumbleMode = 3\n"), &outputs(), None);
+        assert_eq!(said(&off), [("RumbleMode".into(), "0".into())]);
+        // the same in both: nothing to change
+        assert!(changes(&ini("[Player]\nRumbleMode = 3\n"), &ini("[Player]\nRumbleMode = 3\n"), &outputs(), None).is_empty());
     }
 
     #[test]

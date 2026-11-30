@@ -53,6 +53,7 @@ Every file it plays with, each checked: its table file, backglass, ROM, PinUP pa
 - **The backglass row:** its file, how many more are kept beside it with **Change…**, and **Score display…**: see [Its backglass](#its-backglass).
 - **The B2S Pro backglass row:** a B2S Pro backglass (`.B2SPro`) named as the table, beside its `.directb2s`. It plays only where B2S Pro is installed, before the `.directb2s`; VPX's own backglass add-on and B2S Server play the `.directb2s`.
 - **The ROM row:** its check, file by file, and **Change** to choose another ROM. See [ROM machines](ROM-machines).
+- **More than one version:** the PinUP pack, AltSound, Color DMD, POV, physics and settings rows say how many versions there are, and **Change…** picks the one that plays: see [Several versions of a pack or file](#several-versions-of-a-pack-or-file).
 - **The PinUP pack row:** its layout, **Layout…** and an **Enable** switch that turns the pack off for this table alone. A pack there under a name its script doesn't ask for says **Named wrong**, and **Fix** renames it (**Rename it**). A pack renamed for this table has **Undo rename**. See [PinUP packs](PinUP-packs).
 - **The AltSound row:** its pack's check, and **Listen** for a pack made from its ROM. For a machine without one, **Make one from its ROM…** See [AltSound](AltSound).
 - **The Color DMD row:** its coloring, and **Color it…** to color the machine's display yourself. See [Score displays](Score-displays#color-dmds).
@@ -82,8 +83,9 @@ A read-me or manual kept beside the table and named for it, such as a PDF manual
 
 - **Its own options:** the options its author built into its script, each in its own unit (a percentage, or degrees).
 - **On VPS:** its VPS match, with **Change…**. A table renamed to VPS's name has **Put the names back**.
-- **View:** your usual, **Desktop**, **Cabinet** or **Full single screen**. **Custom…** opens the Screens page for this table alone (see [Screens](Screens#a-tables-own-screens)).
+- **View:** your usual, **Desktop**, **Cabinet** or **Desktop only**. **Custom…** opens the Screens page for this table alone (see [Screens](Screens#a-tables-own-screens)).
 - **Its screens:** your usual screens, or one of your screen presets.
+- **Picture and cabinet:** **Picture…** and **Cabinet…** open Settings › Picture and Cabinet for this table alone, beside the page: what you set there is this table's own (see [Settings](Settings#a-tables-own-settings)).
 - **Playfield volume** and **Backglass volume.**
 - **Tone mapper**, **Exposure**, **Scene lighting** (the table's own, a level of your own, or by the time of day) and **Difficulty:** VPX's own settings for each table. The difficulty is how steep the table is, how big the flippers and how much the ball scatters.
 - **AltSound pack**, **Color DMD** and **PinUP pack:** each as you usually have it, on or off.
@@ -107,6 +109,12 @@ The drop window asks the same when a table comes with a settings file that sets 
 When a table has more than one backglass, its **Backglass** row says how many more are kept, and **Change…** shows a picture of each. **Play this one** makes it the one that plays; **Play none** keeps them all beside the table and plays none (a table with a PinUP pack shows that instead). A B2S Pro backglass (`.B2SPro`) is among them, marked **B2S Pro**: it plays only where B2S Pro is installed, before the `.directb2s`, while VPX's own backglass add-on and B2S Server play the `.directb2s`. Both kinds are numbered together, so either program sees the same.
 
 **The score display on the backglass.** VPX 10.9 keeps the score display's place in each backglass file, as VPX 10.8.1 does from build 6267 (see [Which build of VPX](Installing-and-first-setup#which-build-of-vpx)). With those, while Settings › Screens › **The score display in it** is **Found in its picture**, the app places it by itself in every backglass made for a DMD that has a window for it, keeping each file as it came first. **Score display…** on the Backglass row places it by hand: drag the box onto the window in the backglass picture and its corner to size it (or type its **Left**, **Top**, **Width** and **Height**), with **Find it in the picture** and **Undo changes** to help. **Save** writes it into the backglass file, as VPX's own menu does: VPX shows it there from the table's next game, and the app leaves a place you set as it is. See [Score displays](Score-displays#over-the-backglass).
+
+## Several versions of a pack or file
+
+A table can keep several versions of its PinUP pack, AltSound pack, color DMD, POV, settings and physics: one dropped where another is there already is added as another version (see [Adding tables](Adding-tables#when-a-file-is-there-already)). The one that plays is where VPX and PinUP look for it, under the name the table's script asks for or its ROM's; the others wait in a **Kept versions** folder beside the folder it's in (for a PinUP pack, beside `PUPVideos`), where PinUP Popper doesn't list them as packs of their own.
+
+**Change…** on the row lists them, each with the download it came from, when it was added and its size. **Play with…** makes the one picked the one that plays, and the other is kept in its place; switching is instant. **Remove…** sends a kept version to the Recycle Bin. Removing the table takes its kept versions with it.
 
 ## Your pictures in a copy of the table
 
@@ -144,3 +152,7 @@ The window says when the table plays `autovpp.vpp`, the physics file for every t
 ## A Future Pinball table's page
 
 A Future Pinball table's page shows what works for it, and says where BAM's own options are: in BAM's menu during a game (**Q** or **~**). Its PinUP pack has a row of its own in **What it holds**, with **Layout…**. **Make media** records its media from the game itself. What the app does for VPX's tables alone isn't there: **Table settings**, **Edit its script**, Test it, high scores and achievements. See [Future Pinball](Future-Pinball#its-page).
+
+## A page waiting for its table
+
+Files you add for a game you don't have yet get a page of their own (see [Adding tables](Adding-tables#how-the-app-sorts-it-out)). It shows **No table file yet**, with **Get the table…** in PLAY's place: VPS's table files for the game, each with **Get**, which opens its page in the app's browser, and what you download there goes onto this page. You can also drop a table file you have onto it. Either way the table joins the page, and the files there take its name. Until then, what needs the table file isn't there: **Table settings**, **Edit its script**, Test it, high scores, achievements and **Make media**. **Remove from library…** takes the page and its files, as for any table.

@@ -128,6 +128,15 @@ impl Layouts {
     }
 }
 
+/// The layout a pack offers for a game in VR, told by the word VR in its name or its file's ("VR",
+/// "Option 5 - VR Room"), where the app can apply it and it isn't in place already: its file.
+pub fn vr_layout(pack: &Path) -> Option<String> {
+    let says_vr = |s: &str| s.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w.eq_ignore_ascii_case("vr"));
+    let all = layouts(pack);
+    let vr = all.layouts.iter().find(|l| l.refused.is_none() && (says_vr(&l.name) || says_vr(&l.file)))?;
+    (all.current.as_deref() != Some(vr.file.as_str())).then(|| vr.file.clone())
+}
+
 /// The pack at `pack`'s layouts, read from its option files, and the one in place.
 pub fn layouts(pack: &Path) -> Layouts {
     layouts_with(pack, None)
@@ -1455,6 +1464,28 @@ mod tests {
         // screens of a pack's own numbers placed on the windows' screens, which its table's script makes
         let own = format!("{HEAD}13,Topper,,,0,ForceOn,,\"0,0,0,100,100\"\r\n15,\"Backglass Videos\",,,0,ForceBack,,\"2,3,6,93.6,83.4\"\r\n16,FULLDMD,,,0,ForceBack,,\"5,0,0,100,100\"\r\n");
         assert_eq!(shows_of(&own), Shows { backglass: true, score: true, topper: true, score_on_backglass: false });
+    }
+
+    #[test]
+    fn a_packs_vr_layout_told_by_its_name() {
+        let pack = scratch("vr");
+        let options = pack.join("PuP-Pack_Options");
+        for name in ["1 - Desktop", "2 - Cabinet", "3 - VR Room"] {
+            put(&options.join(name).join("screens.pup"), &format!("{HEAD}2,Backglass,,,0,Show,0,{name}\r\n"));
+            put(&pack.join(format!("Option {name}.bat")), &format!("xcopy /y \"PuP-Pack_Options\\{name}\\*\"\r\n"));
+        }
+        put(&pack.join("screens.pup"), &format!("{HEAD}2,Backglass,,,0,Show,0,1 - Desktop\r\n"));
+        assert_eq!(vr_layout(&pack).as_deref(), Some("Option 3 - VR Room.bat"));
+        // in place already: nothing to do
+        put(&pack.join("screens.pup"), &format!("{HEAD}2,Backglass,,,0,Show,0,3 - VR Room\r\n"));
+        assert_eq!(vr_layout(&pack), None);
+        // "Vroom" isn't VR
+        let other = scratch("vroom");
+        put(&other.join("PuP-Pack_Options").join("Vroom").join("screens.pup"), "x");
+        put(&other.join("Option Vroom.bat"), "xcopy /y \"PuP-Pack_Options\\Vroom\\*\"\r\n");
+        assert_eq!(vr_layout(&other), None);
+        let _ = std::fs::remove_dir_all(&pack);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]

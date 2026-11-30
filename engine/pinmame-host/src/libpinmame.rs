@@ -178,6 +178,25 @@ pub const ROM_NO_DUMP: u32 = 2;
 pub const ROM_BAD_DUMP: u32 = 4;
 pub const ROM_IN_PARENT: u32 = 8;
 
+/// One of a game's ROM files as PinMAME's own `PinmameGetGameRoms` hands it out (`PinmameRom` in
+/// its sources from late 2026, the library VPX 10.9's PinMAME add-on loads): what the driver
+/// expects, and what an audit found (nothing, as the host asks for none).
+#[repr(C)]
+pub struct RomExpected {
+    pub name: *const c_char,
+    /// Its memory region's flags (`REGION_DISK`: a disk image, no file of the set's zip).
+    pub region_flags: u32,
+    pub exp_length: u32,
+    /// Its CRC-32, 0 where the driver records none.
+    pub exp_checksum: u32,
+    pub length: u32,
+    pub checksum: u32,
+    pub state: i32,
+}
+
+/// `ROMREGION_DATATYPEDISK`.
+pub const REGION_DISK: u32 = 0x0001_0000;
+
 pub type GameCallback = unsafe extern "system" fn(game: *mut Game, user: *mut c_void);
 pub type RomCallback = unsafe extern "system" fn(rom: *mut Rom, user: *mut c_void);
 
@@ -187,9 +206,13 @@ pub struct Library {
     pub GetGame: unsafe extern "C" fn(*const c_char, Option<GameCallback>, *mut c_void) -> i32,
     /// Every game PinMAME knows, each handed to the callback.
     pub GetGames: unsafe extern "C" fn(Option<GameCallback>, *mut c_void) -> i32,
-    /// Our build's (`tools/pinmame`, patch 3): a game's ROM files as PinMAME's own
-    /// audit expects them. None in PinMAME's own builds.
+    /// A game's ROM files as PinMAME's own audit expects them: our build's (`tools/pinmame`, patch
+    /// 3), each a `Rom`, or PinMAME's own from its late-2026 sources, each a `RomExpected`
+    /// (`roms_expected`). None in PinMAME's builds before.
     pub GetGameRoms: Option<unsafe extern "C" fn(*const c_char, Option<RomCallback>, *mut c_void) -> i32>,
+    /// `GetGameRoms` is PinMAME's own, handing out `RomExpected`s: the library has PinMAME's
+    /// `PinmameAuditGameRom` beside it, which came with it.
+    pub roms_expected: bool,
     pub SetConfig: unsafe extern "C" fn(*const Config),
     pub SetPath: unsafe extern "C" fn(i32, *const c_char),
     pub SetHandleKeyboard: unsafe extern "C" fn(i32),
@@ -278,6 +301,8 @@ impl Library {
             GetGame: function!("PinmameGetGame"),
             GetGames: function!("PinmameGetGames"),
             GetGameRoms: optional!("PinmameGetGameRoms"),
+            // SAFETY: only whether the export is there
+            roms_expected: !unsafe { GetProcAddress(module, c"PinmameAuditGameRom".as_ptr()) }.is_null(),
             SetConfig: function!("PinmameSetConfig"),
             SetPath: function!("PinmameSetPath"),
             SetHandleKeyboard: function!("PinmameSetHandleKeyboard"),

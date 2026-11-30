@@ -224,8 +224,25 @@ pub fn usual_places(tables: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The program a front end's system plays the tables of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    Vpx,
+    FuturePinball,
+}
+
 /// The front ends found among `layout.front_ends`, each once, that play the library's tables.
 pub fn find(layout: &Layout) -> Vec<FrontEnd> {
+    find_for(layout, &layout.tables, Program::Vpx)
+}
+
+/// The front ends found among `layout.front_ends`, each once, with a Future Pinball system playing
+/// the tables in `tables` (Future Pinball's own `Tables` folder).
+pub fn find_future_pinball(layout: &Layout, tables: &Path) -> Vec<FrontEnd> {
+    find_for(layout, tables, Program::FuturePinball)
+}
+
+fn find_for(layout: &Layout, tables: &Path, program: Program) -> Vec<FrontEnd> {
     let mut found: Vec<FrontEnd> = Vec::new();
     let pinballx_folder = layout.front_ends.iter().find(|f| f.join("Config").join("PinballX.ini").is_file()).cloned();
     for folder in &layout.front_ends {
@@ -233,9 +250,9 @@ pub fn find(layout: &Layout) -> Vec<FrontEnd> {
             continue;
         }
         let fe = if folder.join("Config").join("PinballX.ini").is_file() {
-            pinballx(folder, &layout.tables)
+            pinballx(folder, tables, program)
         } else if folder.join("Settings.txt").is_file() {
-            pinbally(folder, &layout.tables, pinballx_folder.as_deref())
+            pinbally(folder, tables, pinballx_folder.as_deref(), program)
         } else {
             None
         };
@@ -262,15 +279,20 @@ fn playing(systems: Vec<System>, tables: &Path) -> Option<System> {
     playing.into_iter().next()
 }
 
-/// PinballX at `folder`: its settings' Visual Pinball systems (`[VisualPinball]`, and
-/// `[System_<n>]` of type 1), the one playing `tables`.
-fn pinballx(folder: &Path, tables: &Path) -> Option<FrontEnd> {
+/// PinballX at `folder`: its settings' systems of `program` — Visual Pinball's (`[VisualPinball]`,
+/// and `[System_<n>]` of type 1) or Future Pinball's (`[FuturePinball]`, and those of type 2) — the
+/// one playing `tables`.
+fn pinballx(folder: &Path, tables: &Path, program: Program) -> Option<FrontEnd> {
     let ini = vpi_settings::parse_ini(&read_text(&folder.join("Config").join("PinballX.ini"))?);
     let get = |section: &str, name: &str| vpi_settings::get(&ini, section, name).map(str::to_string);
-    let mut sections: Vec<(String, String)> = vec![("VisualPinball".into(), "Visual Pinball".into())];
+    let (own, own_name, kind) = match program {
+        Program::Vpx => ("VisualPinball", "Visual Pinball", "1"),
+        Program::FuturePinball => ("FuturePinball", "Future Pinball", "2"),
+    };
+    let mut sections: Vec<(String, String)> = vec![(own.into(), own_name.into())];
     for n in 1..20 {
         let section = format!("System_{n}");
-        if get(&section, "SystemType").is_some_and(|t| t.trim() == "1") {
+        if get(&section, "SystemType").is_some_and(|t| t.trim() == kind) {
             sections.push((section.clone(), get(&section, "Name").unwrap_or(section)));
         }
     }
@@ -318,10 +340,15 @@ fn pinbally_path(value: Option<&String>, folder: &Path, pinballx: Option<&Path>)
     Some(if path.is_absolute() { path } else { folder.join(path) })
 }
 
-/// PinballY at `folder`: its settings' Visual Pinball X systems (`System<n>` of class VPX, or
-/// playing `.vpx` files), the one playing `tables` — a relative table folder being one of the
-/// system's program's, VPX's own beside the tables where it names no program by its path.
-fn pinbally(folder: &Path, tables: &Path, pinballx: Option<&Path>) -> Option<FrontEnd> {
+/// PinballY at `folder`: its settings' systems of `program` — Visual Pinball X's (`System<n>` of
+/// class VPX, or playing `.vpx` files) or Future Pinball's (class FP, or `.fpt` files) — the one
+/// playing `tables`, a relative table folder being one of the system's program's, the program's own
+/// above the tables where it names no program by its path.
+fn pinbally(folder: &Path, tables: &Path, pinballx: Option<&Path>, program: Program) -> Option<FrontEnd> {
+    let (class, ext) = match program {
+        Program::Vpx => ("VPX", ".vpx"),
+        Program::FuturePinball => ("FP", ".fpt"),
+    };
     let s = pinbally_settings(&read_text(&folder.join("Settings.txt"))?);
     let media_root = pinbally_path(s.get("mediapath"), folder, pinballx)?;
     let databases_root = pinbally_path(s.get("tabledatabasepath"), folder, pinballx);
@@ -332,8 +359,8 @@ fn pinbally(folder: &Path, tables: &Path, pinballx: Option<&Path>) -> Option<Fro
         .filter_map(|n| {
             let get = |what: &str| s.get(&format!("system{n}.{what}")).map(|v| v.trim()).filter(|v| !v.is_empty());
             let name = s.get(&format!("system{n}"))?.trim().to_string();
-            let vpx = get("class").is_some_and(|c| c.eq_ignore_ascii_case("VPX")) || get("defext").is_some_and(|e| e.eq_ignore_ascii_case(".vpx"));
-            if name.is_empty() || !vpx {
+            let plays = get("class").is_some_and(|c| c.eq_ignore_ascii_case(class)) || get("defext").is_some_and(|e| e.eq_ignore_ascii_case(ext));
+            if name.is_empty() || !plays {
                 return None;
             }
             let table_path = get("tablepath").map(PathBuf::from).map(|p| {
@@ -723,6 +750,11 @@ pub fn read_all(layout: &Layout) -> Vec<Found> {
     find(layout).iter().map(FrontEnd::read).collect()
 }
 
+/// Every front end with a Future Pinball system playing `tables`, read.
+pub fn read_all_future_pinball(layout: &Layout, tables: &Path) -> Vec<Found> {
+    find_future_pinball(layout, tables).iter().map(FrontEnd::read).collect()
+}
+
 /// The front end a drop's media go in: the one the user chose, while it's there; else PinUP
 /// Popper's folders where they're there, else PinballX's, else PinballY's. None: none is there.
 pub fn media_target(layout: &Layout) -> Option<Target> {
@@ -1057,6 +1089,33 @@ mod tests {
         let mut elsewhere = layout.clone();
         elsewhere.tables = d.join("Other").join("Tables");
         assert!(find(&elsewhere).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn future_pinball_systems_found_for_future_pinballs_tables() {
+        let d = scratch("fp");
+        let (vpx_tables, fp_tables) = (d.join("Visual Pinball").join("Tables"), d.join("Future Pinball").join("Tables"));
+        let px = d.join("PinballX");
+        // PinballX's own Future Pinball system playing Future Pinball's tables, beside its VPX one
+        let ini = format!(
+            "[VisualPinball]\r\nEnabled=True\r\nTablePath={}\\\r\n[FuturePinball]\r\nEnabled=True\r\nTablePath={}\r\n",
+            vpx_tables.display(),
+            fp_tables.display()
+        );
+        put(&px.join("Config").join("PinballX.ini"), &utf16(&ini));
+        let py = d.join("PinballY");
+        // PinballY's Future Pinball system by its class, another by the files it plays
+        put(&py.join("Settings.txt"), format!("MediaPath = {}\nSystem1 = Future Pinball\nSystem1.Class = FP\nSystem1.TablePath = {}\n", py.join("Media").display(), fp_tables.display()).as_bytes());
+        let mut layout = Layout::under(&d.join("Visual Pinball"));
+        layout.tables = vpx_tables.clone();
+        layout.front_ends = vec![px.clone(), py.clone()];
+        let fp = find_future_pinball(&layout, &fp_tables);
+        let got: Vec<(Front, String, PathBuf)> = fp.iter().map(|f| (f.front, f.system.clone(), f.media.clone())).collect();
+        assert_eq!(got, [(Front::PinballX, "Future Pinball".to_string(), px.join("Media").join("Future Pinball")), (Front::PinballY, "Future Pinball".into(), py.join("Media").join("Future Pinball"))]);
+        // the VPX systems are VPX's alone: PinballY plays no VPX table here
+        let vpx = find(&layout);
+        assert_eq!(vpx.iter().map(|f| (f.front, f.system.as_str())).collect::<Vec<_>>(), [(Front::PinballX, "Visual Pinball")]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

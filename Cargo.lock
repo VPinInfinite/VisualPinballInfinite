@@ -79,7 +79,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "flate2",
  "getrandom 0.3.4",
@@ -528,6 +528,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cfb"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef29b910ef2b9dbecc60168d1568d643c633b0518af970c17e83bd5f6e2c94f"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "cfg-expr"
 version = "0.15.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -600,7 +611,7 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "colour-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "colour-link",
  "flate2",
@@ -608,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "colour-link"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "combine"
@@ -841,7 +852,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1068,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "dmd-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cc",
  "dmd-link",
@@ -1077,18 +1088,18 @@ dependencies = [
 
 [[package]]
 name = "dmd-link"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "dmddevice-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dmd-link",
 ]
 
 [[package]]
 name = "dof-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cc",
  "dof-link",
@@ -1096,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "dof-link"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "dom_query"
@@ -1820,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "headless"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "image",
  "physics-compat",
@@ -2120,7 +2131,7 @@ checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
 name = "idl-gen"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "idna"
@@ -2479,7 +2490,7 @@ dependencies = [
 
 [[package]]
 name = "kicker-pictures"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "image",
  "player",
@@ -2564,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "library"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes",
  "cfb 0.15.0",
@@ -3400,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "physics-compat"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "pin-project-lite"
@@ -3410,7 +3421,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pinmame-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cc",
  "pinmame-link",
@@ -3418,7 +3429,7 @@ dependencies = [
 
 [[package]]
 name = "pinmame-link"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "pinmame-nvram"
@@ -3440,7 +3451,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "player"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -4916,7 +4927,7 @@ dependencies = [
 
 [[package]]
 name = "table-physics"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "physics-compat",
  "roxmltree",
@@ -5266,7 +5277,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -5742,7 +5753,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vpi-achievements"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5750,19 +5761,19 @@ dependencies = [
 
 [[package]]
 name = "vpi-settings"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "roxmltree",
 ]
 
 [[package]]
 name = "vpin"
-version = "0.40.2"
+version = "0.41.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7b45ca0672cadb80cd94971936a219bca25aee7dc293f5e5ce8625abb207ed0"
+checksum = "9449f558e3a6527669835d28d8be2181ac44ecca0a4ef27f00aaeae9af686b8e"
 dependencies = [
  "bytes",
- "cfb 0.15.0",
+ "cfb 0.16.0",
  "claxon",
  "encoding_rs",
  "exr",
@@ -5786,7 +5797,7 @@ dependencies = [
 
 [[package]]
 name = "vpx-addon"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "png",
  "serde_json",

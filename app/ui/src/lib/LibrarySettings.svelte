@@ -170,6 +170,17 @@
   onDestroy(() => {
     if (browser.web?.from === 'fp') closeWeb();
   });
+  // DMD Extensions' mirror of its tables' score display, where it's set up beside Future Pinball
+  async function setDmd(on) {
+    try {
+      await invoke('fp_set_dmd', { on });
+      fp = { ...fp, dmd: on };
+      notice(on ? 'Future Pinball’s score display shows through DMD Extensions from its next game.' : 'DMD Extensions isn’t started for Future Pinball’s games any more.', { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+
   async function setOptimizations(off) {
     try {
       await invoke('fp_set_no_optimizations', { on: off });
@@ -295,6 +306,12 @@
           <input type="checkbox" checked={!!fp.noOptimizations} onchange={(e) => setOptimizations(e.currentTarget.checked)} />
           <span><b>Turn off fullscreen optimizations</b><span class="what">Windows’ own compatibility setting, for Future Pinball and BAM’s loader, during its games. Future Pinball’s guides set it against stutters in its full screen; leave it off unless you see them.</span></span>
         </label>
+        {#if fp.dmd !== null && fp.dmd !== undefined}
+          <label class="fpcheck">
+            <input type="checkbox" checked={!!fp.dmd} onchange={(e) => setDmd(e.currentTarget.checked)} />
+            <span><b>Its score display through DMD Extensions</b><span class="what">DMD Extensions, beside Future Pinball, started with each game: its virtual DMD shows where Settings › Screens puts the score display, and a real DMD panel shows it as DMD Extensions’ own settings say.</span></span>
+          </label>
+        {/if}
       </div>
     {/if}
   </section>

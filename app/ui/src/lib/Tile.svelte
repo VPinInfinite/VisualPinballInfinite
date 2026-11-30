@@ -24,7 +24,8 @@
   const builds = $derived(buildsOf(t).length);
   const fav = $derived(isFavourite(t));
   const rating = $derived(ratingOf(t));
-  const sub = $derived([t.maker, t.year, ...(twin ? [t.version, t.authors[0]] : [])].filter(Boolean).join(' · ') || 'Not on VPS');
+  // a page made for its game before its table file says so in its maker and year's place
+  const sub = $derived(t.waiting ? 'No table file yet' : [t.maker, t.year, ...(twin ? [t.version, t.authors[0]] : [])].filter(Boolean).join(' · ') || 'Not on VPS');
   const issues = $derived(problems(t));
   const worst = $derived(issues.some((p) => p.look === 'bad') ? 'bad' : 'warn');
 </script>
@@ -46,7 +47,7 @@
     </div>
     <div class="text">
       <div class="name">{t.name}</div>
-      <div class="sub">{sub}</div>
+      <div class="sub" class:waiting={t.waiting}>{sub}</div>
       {#if rating}
         <div class="stars" role="img" aria-label="Rated {rating} of 5" title="Rated {rating} of 5">{#each [1, 2, 3, 4, 5] as n (n)}<span class:on={n <= rating}>★</span>{/each}</div>
       {/if}
@@ -58,11 +59,13 @@
       {/if}
     </div>
   </button>
-  <div class="over {picture}">
-    <button type="button" class="play" data-pad="skip" aria-label="Play {t.name}" title="Play" onclick={() => play(t)}>
-      <Icon name="play" size={22} fill />
-    </button>
-  </div>
+  {#if !t.waiting}
+    <div class="over {picture}">
+      <button type="button" class="play" data-pad="skip" aria-label="Play {t.name}" title="Play" onclick={() => play(t)}>
+        <Icon name="play" size={22} fill />
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -106,6 +109,7 @@
   .builds.shifted { right: 42px; }
   .issue { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; padding: 4px; border-radius: 6px; background: rgba(8, 10, 15, 0.82); }
   .issue.warn { color: var(--warn); }
+  .sub.waiting { color: var(--warn); }
   .issue.bad { color: var(--bad); }
   .text { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 5px; }
   .name { font-weight: 600; font-size: 15px; line-height: 1.3; }

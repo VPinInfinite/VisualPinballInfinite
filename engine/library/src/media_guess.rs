@@ -39,7 +39,10 @@ pub fn media_type(path: &str) -> Option<MediaType> {
 /// The kinds a guess names, as the drop's places do for the front ends' screens — `wheel`,
 /// `playfield`, `backglass`, `topper`, `dmd`, `fulldmd`, `loading`, `flyer`, `card`, `audio`,
 /// `launch` — and the table's `screenshot`s.
-const WORDS: [(&str, &[&str]); 12] = [
+// in order: a file named for more than one kind is the first's (`DMD attract` a DMD video)
+const WORDS: [(&str, &[&str]); 14] = [
+    // a PinUP pack's attract videos, played at random in its table's attract mode
+    ("randomizer", &["randomizer", "randomiser"]),
     ("wheel", &["wheel", "logo", "wheels"]),
     ("playfield", &["playfield", "playfields", "pf", "table"]),
     ("backglass", &["backglass", "backglas", "bg", "b2s", "translite", "overlay"]),
@@ -52,6 +55,9 @@ const WORDS: [(&str, &[&str]); 12] = [
     ("launch", &["launch"]),
     ("audio", &["audio", "theme", "music"]),
     ("screenshot", &["screenshot", "screenshots", "capture", "screen", "bildschirmfoto", "schermata", "captura", "snap"]),
+    // an attract video named for no screen: PinUP Popper's playfield video, which its attract
+    // mode and menu play for the game
+    ("playfield", &["attract"]),
 ];
 
 /// The edits between two short words (Levenshtein's distance), for a screen's word a letter or two
@@ -171,6 +177,7 @@ pub fn place_for(kind: &str, media: MediaType, places: &[&'static str]) -> Optio
         "audio" => "Audio",
         "launch" => "AudioLaunch",
         "screenshot" => "",
+        "randomizer" => return places.iter().copied().find(|k| *k == "pupAttract"),
         _ => return None,
     };
     let want = |name: &str| places.iter().copied().find(|k| *k == name);
@@ -318,5 +325,19 @@ mod tests {
         assert_eq!(place_for("topper", MediaType::Picture, &pinballx), None);
         assert_eq!(media_type("a/b.MP4"), Some(MediaType::Video));
         assert_eq!(media_type("a/b.txt"), None);
+    }
+
+    #[test]
+    fn attract_videos_where_they_play() {
+        // a Popper attract video: the game's playfield video, which Popper's attract mode plays;
+        // one named for a screen that screen's
+        assert_eq!(by_name("Zelda media/Popper Attract 1.mp4"), Some("playfield"));
+        assert_eq!(by_name("Big Lebowski Popper Attract.mp4"), Some("playfield"));
+        assert_eq!(by_name("DMD attract.mp4"), Some("dmd"));
+        // one for a pack's own attract mode: its randomizer folder, where the pack has one
+        let named = "Attract6 Picard Voiceover (Add to Attract Randomizer Folder).mp4";
+        assert_eq!(by_name(named), Some("randomizer"));
+        assert_eq!(place_for("randomizer", MediaType::Video, &["media:PlayField", "pupAttract"]), Some("pupAttract"));
+        assert_eq!(place_for("randomizer", MediaType::Video, &["media:PlayField"]), None);
     }
 }

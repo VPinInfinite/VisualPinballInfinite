@@ -248,6 +248,59 @@
       notice(String(e), { kind: 'problem' });
     }
   }
+
+  // the controller's vibration, VPX's own setting (`[Player]` `RumbleMode`: 0 off, 3 the table's
+  // with VPX's own as the fallback, its default), read by every VPX, VPX 10.8.0's games handed it
+  // too; saved at once
+  const VIBRATION = [
+    ['on', 'On', 'The controller rumbles as the table plays: its flippers, bumpers, slingshots and nudges, and wherever the table asks for it.'],
+    ['off', 'Off', 'No vibration in any game.'],
+  ];
+  let vibration = $state('on');
+  // how strong each kind of rumble is, VPX 10.9's own settings (`[Player]` `Rumble…`, 0 to 3, 0
+  // none of that kind), each beside VPX's own default; saved as its slider is let go, VPX's own
+  // value taken out of the file rather than written
+  const STRENGTHS = [
+    ['RumbleFlipperContact', 'A ball hitting a flipper', 'As hard as it hits', 1],
+    ['RumbleFlipperButton', 'A flipper’s button', 'A pulse as the flipper fires, whether or not it hits a ball', 0.5],
+    ['RumbleBumper', 'Bumpers', 'As a bumper fires', 1],
+    ['RumbleSlingshot', 'Slingshots', 'As a slingshot fires', 1],
+    ['RumblePlunger', 'The plunger', 'Its tip striking the ball, or the ball landing on it', 1],
+    ['RumbleNudge', 'Nudges', 'As hard as the cabinet is nudged', 1],
+    ['RumbleBallBall', 'Balls hitting each other', 'As hard as they hit', 1],
+  ];
+  let strength = $state(Object.fromEntries(STRENGTHS.map(([name, , , def]) => [name, def])));
+  const times = (v) => (v <= 0 ? 'Off' : `×${Math.round(v * 100) / 100}`);
+  onMount(() => {
+    invoke('ini_values', { keys: [{ section: 'Player', name: 'RumbleMode' }, ...STRENGTHS.map(([name]) => ({ section: 'Player', name }))] })
+      .then((v) => {
+        vibration = (v.values[0] || '').trim() === '0' ? 'off' : 'on';
+        strength = Object.fromEntries(
+          STRENGTHS.map(([name, , , def], i) => {
+            const n = parseFloat(v.values[i + 1] ?? '');
+            return [name, Number.isFinite(n) ? Math.min(3, Math.max(0, n)) : def];
+          }),
+        );
+      })
+      .catch(() => {});
+  });
+  async function setStrength(name, value, def) {
+    const v = Math.min(3, Math.max(0, Number(value)));
+    strength[name] = v;
+    try {
+      await invoke('save_ini_values', { sets: [{ section: 'Player', name, value: Math.abs(v - def) < 0.001 ? null : String(v) }] });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+  async function setVibration(v) {
+    vibration = v;
+    try {
+      await invoke('save_ini_values', { sets: [{ section: 'Player', name: 'RumbleMode', value: v === 'off' ? '0' : '3' }] });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
 </script>
 
 <svelte:window onkeydown={(e) => key(e, true)} onkeyup={(e) => key(e, false)} />
@@ -361,6 +414,33 @@
     </section>
 
     <section class="block">
+      <h2 class="section-title">Vibration<ForTag which="vpx" /></h2>
+      <div class="choices" role="radiogroup" aria-label="Vibration">
+        {#each VIBRATION as [v, l, what] (v)}
+          <label class="choice" class:on={vibration === v}>
+            <input type="radio" name="vibration" value={v} checked={vibration === v} onchange={() => setVibration(v)} />
+            <span><b>{l}</b><span class="soft">{what}</span></span>
+          </label>
+        {/each}
+      </div>
+      <p class="soft">VPX’s own setting, for every VPX: VPX 10.8.0’s games play with it too.</p>
+      {#if vibration === 'on'}
+        <h3 class="sub">How strong each kind is, in VPX 10.9</h3>
+        <div class="strengths">
+          {#each STRENGTHS as [name, label, what, def] (name)}
+            <div class="strength">
+              <span class="what"><span>{label}</span><span class="soft">{what}</span></span>
+              <input type="range" min="0" max="3" step="0.05" value={strength[name]} aria-label={label} oninput={(e) => (strength[name] = Number(e.currentTarget.value))} onchange={(e) => setStrength(name, e.currentTarget.value, def)} />
+              <span class="val">{times(strength[name])}</span>
+              <span class="tools">{#if Math.abs(strength[name] - def) >= 0.001}<button type="button" class="btn small ghost" title="VPX’s own: {times(def)}" onclick={() => setStrength(name, def, def)}>VPX’s</button>{/if}</span>
+            </div>
+          {/each}
+        </div>
+        <p class="soft">Off takes that kind away; up to three times VPX’s own. VPX 10.8.0 has none of these: it rumbles as it always has.</p>
+      {/if}
+    </section>
+
+    <section class="block">
       <h2 class="section-title">Screenshots<ForTag which="vpx" /></h2>
       <div class="shotrow">
         <label for="shot-key">The key that takes one while you play</label>
@@ -430,4 +510,12 @@
   .choice.on { border-color: var(--accent); background: var(--accent-bg, #24314a); }
   .choice input { margin-top: 3px; accent-color: var(--accent); }
   .choice span { display: flex; flex-direction: column; gap: 3px; }
+  .sub { margin: 10px 0 2px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .strengths { display: flex; flex-direction: column; gap: 4px; max-width: 760px; }
+  .strength { display: grid; grid-template-columns: minmax(0, 1fr) 220px 52px 64px; gap: 12px; align-items: center; padding: 6px 10px; border-radius: 10px; }
+  .strength:hover { background: var(--hover); }
+  .strength .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; }
+  .strength .what .soft { font-size: 12px; }
+  .strength input[type='range'] { width: 100%; accent-color: var(--accent); }
+  .strength .val { font-size: 13px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 </style>

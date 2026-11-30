@@ -68,6 +68,16 @@
       return vps.web?.url || '';
     }
   });
+  // the page in the user's own browser; where Windows can't open it, its address copied to paste there
+  async function outside() {
+    try {
+      await invoke('web_outside');
+    } catch (e) {
+      const url = vps.web?.url || '';
+      const copied = !!url && (await navigator.clipboard.writeText(url).then(() => true, () => false));
+      notice(copied ? `${e} Its address is copied: paste it into your browser.` : String(e), { kind: 'problem' });
+    }
+  }
   function signOut() {
     invoke('web_sign_out').then(() => notice('Signed out of the sites shown in the app.', { kind: 'done' })).catch((e) => notice(String(e), { kind: 'problem' }));
   }
@@ -78,7 +88,7 @@
     <button type="button" class="btn small ghost" onclick={onback} title="Back to what showed before"><Icon name="left" size={15} />{back}</button>
     <span class="grow"></span>
     <button type="button" class="btn small ghost" onclick={signOut} title="Signs you out of every site shown here">Sign out</button>
-    <button type="button" class="btn small ghost" onclick={() => invoke('web_outside').catch((e) => notice(String(e), { kind: 'problem' }))} title="Opens this page in your own browser"><Icon name="ext" size={14} />In my browser</button>
+    <button type="button" class="btn small ghost" onclick={outside} title="Opens this page in your own browser"><Icon name="ext" size={14} />In my browser</button>
   </div>
   <div class="webbar address">
     <button type="button" class="btn icon ghost small" aria-label="Back" title="Back" onclick={() => go('back')}><Icon name="chevL" size={16} /></button>

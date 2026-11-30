@@ -3,11 +3,13 @@
   // one table file once (Settings › Library), a tab for each of its table files — picking one opens
   // its page, which follows it: its files, what PLAY plays, its plays and its achievements — the
   // one picked chosen as the table's main build (its tile shows and plays it, whichever was played
-  // last), or taken out ("Not this table"), and a table file put in by hand ("Add a build…").
+  // last), or taken out ("Not this table"), and a table file put in by hand ("Add a build…"); and
+  // the one it plays in VR in its tile's build's place (In VR, play), each tab tagged VR where its
+  // file is made for VR alone, VR + screens where for both.
   // Above them, in either view, a table file that looks like this one saved twice: which to keep.
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
-  import { app, buildsOf, buildLabel, combined, notice, openTable, tableById, versionOrder } from './store.svelte.js';
+  import { app, buildsOf, buildLabel, combined, notice, openTable, shownBuild, tableById, versionOrder } from './store.svelte.js';
 
   let { t } = $props();
 
@@ -17,6 +19,17 @@
   );
   const many = $derived(combined() && builds.length > 1);
   const lastPlayed = $derived(builds.reduce((best, b) => ((b.played?.last || 0) > (best?.played?.last || 0) ? b : best), null));
+
+  // the build it plays in VR: the one chosen, else, where the build its tile plays is made for the
+  // screens alone, the first by name made for VR alone, else the tile's own
+  const MADE = { vr: 'VR', hybrid: 'VR + screens' };
+  const shown = $derived(shownBuild(builds));
+  const vrChosen = $derived(builds.find((b) => b.vrBuild) ?? null);
+  const vrAuto = $derived(shown?.madeFor === 'screens' ? ([...builds].filter((b) => b.madeFor === 'vr').sort((a, b) => a.file.toLowerCase().localeCompare(b.file.toLowerCase()))[0] ?? null) : null);
+  const inVr = $derived(vrChosen ?? vrAuto ?? shown);
+  function setVr(id) {
+    call('build_vr', id ? { id, on: true } : { id: t.id, on: false });
+  }
 
   // a table file put in by hand: the library's others, by name
   let adding = $state(false);
@@ -97,8 +110,8 @@
   <div class="tabs" role="tablist" aria-label="Its builds">
     {#each builds as b (b.id)}
       <button type="button" role="tab" class="tab" aria-selected={b.id === t.id} onclick={() => b.id !== t.id && openTable(b.id)}>
-        <b>{#if b.mainBuild}<Icon name="star" size={13} fill />{/if}{buildLabel(b)}</b>
-        <small>{[b.rom, lastPlayed?.id === b.id ? 'played last' : '', b.mainBuild ? 'main build' : ''].filter(Boolean).join(' · ') || b.file}</small>
+        <b>{#if b.mainBuild}<Icon name="star" size={13} fill />{/if}{buildLabel(b)}{#if MADE[b.madeFor]}<span class="made">{MADE[b.madeFor]}</span>{/if}</b>
+        <small>{[b.rom, lastPlayed?.id === b.id ? 'played last' : '', b.mainBuild ? 'main build' : '', inVr && inVr.id === b.id && inVr.id !== shown?.id ? 'plays in VR' : ''].filter(Boolean).join(' · ') || b.file}</small>
       </button>
     {/each}
     <button type="button" class="tab add" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a build…</button>
@@ -110,6 +123,16 @@
       <button type="button" class="btn small ghost" title="Show this table file as a table of its own" onclick={apart}>Not this table</button>
     {/if}
   </div>
+  {#if many}
+    <div class="vr">
+      <label for="builds-in-vr">In VR, play</label>
+      <select id="builds-in-vr" class="select" value={vrChosen?.id ?? ''} onchange={(e) => setVr(e.currentTarget.value)}>
+        <option value="">Automatic: {buildLabel(vrAuto ?? shown)}{vrAuto ? ', its VR edition' : ''}</option>
+        {#each builds as b (b.id)}<option value={b.id}>{buildLabel(b)}{MADE[b.madeFor] ? ` (${MADE[b.madeFor]})` : ''}</option>{/each}
+      </select>
+      <span class="soft">{inVr && inVr.id !== shown?.id ? `In VR, it plays in place of ${buildLabel(shown)}, the build its tile plays. A build you open on its own tab plays itself.` : 'In VR, it plays the build its tile plays, as on the screens.'}</span>
+    </div>
+  {/if}
 {:else if combined()}
   <div class="this solo">
     <button type="button" class="btn small ghost" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a build…</button>
@@ -149,6 +172,11 @@
   .tab small { font-size: 12px; color: var(--muted); }
   .tab[aria-selected='true'] { color: var(--fg); border-bottom-color: var(--accent); }
   .tab:hover { color: var(--fg); }
+  .tab .made { margin-left: 2px; padding: 1px 7px; border-radius: 999px; background: #242a4e; color: #cdd1fb; font-size: 11px; font-weight: 600; }
+  .vr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -4px 0 12px; }
+  .vr label { font-size: 13px; color: var(--muted); }
+  .vr select { max-width: 420px; min-width: 0; }
+  .vr .soft { flex: 1 1 260px; min-width: 0; }
   .tab.add { flex-direction: row; align-items: center; gap: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
   .this { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; }
   .this .soft { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

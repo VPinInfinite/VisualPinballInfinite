@@ -61,6 +61,8 @@ mod table_settings;
 mod tasks;
 mod tunes;
 mod updates;
+mod versions;
+mod vpm_folders;
 mod vpx_setup;
 mod vr;
 mod web_view;
@@ -599,17 +601,18 @@ async fn front_ends(shared: State<'_, Shared>) -> Result<(Vec<FrontEnd>, Option<
 /// PLAY; `mode`, `hardcore` (Play Hardcore), `softcore` (Play Softcore) or `vr` (Play in VR), else as
 /// it stands.
 #[tauri::command]
-fn play(app: AppHandle, id: String, preset: Option<String>, stay: Option<bool>, mode: Option<String>) -> Result<(), String> {
+fn play(app: AppHandle, id: String, preset: Option<String>, stay: Option<bool>, mode: Option<String>, own_tab: Option<bool>) -> Result<(), String> {
+    let own_tab = own_tab.unwrap_or(false);
     // in a VR headset, this game alone
     if mode.as_deref() == Some("vr") {
-        return play::play_vr(&app, &id, stay.unwrap_or(false));
+        return play::play_vr(&app, &id, stay.unwrap_or(false), own_tab);
     }
     let asked = match mode.as_deref() {
         Some("hardcore") => achievements::Asked::Hardcore,
         Some("softcore") => achievements::Asked::Softcore,
         _ => achievements::Asked::AsItStands,
     };
-    play::play(&app, &id, preset.as_deref(), stay.unwrap_or(false), asked)
+    play::play(&app, &id, preset.as_deref(), stay.unwrap_or(false), asked, own_tab)
 }
 
 #[tauri::command]
@@ -642,6 +645,9 @@ fn show_file(shared: State<'_, Shared>, id: String, what: String) -> Result<(), 
             "physics" => h.physics.clone(),
             "settings" => h.settings.clone(),
             "script" => h.script.clone(),
+            // a Future Pinball table's BAM settings and saved games
+            "bamSettings" => h.bam_settings.clone(),
+            "saved" => h.saved.clone(),
             // a picture our player made of it: `own:playfield`, `own:video` …
             m if m.starts_with("own:") => own_pictures::made(&t.id, &m[4..]).map(|(p, _)| p),
             m => {
@@ -724,16 +730,23 @@ fn show_folder(shared: State<'_, Shared>, key: String) -> Result<(), String> {
     shell::show(&path)
 }
 
-/// A settings page made of plain settings (Picture, General): its settings as the file has them.
+/// A settings page made of plain settings (Picture, General): its settings as the file has them;
+/// `table`, a table's ID: its own settings file's beside them.
 #[tauri::command]
-async fn ini_values(keys: Vec<ini_page::Key>) -> Result<ini_page::View, String> {
-    ini_page::load(&keys)
+async fn ini_values(app: AppHandle, keys: Vec<ini_page::Key>, table: Option<String>) -> Result<ini_page::View, String> {
+    match table {
+        Some(id) => ini_page::load_for_table(&keys, &table_path(&app, &id)?),
+        None => ini_page::load(&keys),
+    }
 }
 
-/// A settings page's changes saved, only those.
+/// A settings page's changes saved, only those: `table`, a table's ID, into its own settings file.
 #[tauri::command]
-async fn save_ini_values(sets: Vec<ini_page::Set>) -> Result<(), String> {
-    ini_page::save(&sets)
+async fn save_ini_values(app: AppHandle, sets: Vec<ini_page::Set>, table: Option<String>) -> Result<(), String> {
+    match table {
+        Some(id) => ini_page::save_for_table(&sets, &table_path(&app, &id)?),
+        None => ini_page::save(&sets),
+    }
 }
 
 /// The Advanced page: every setting the settings file holds.
@@ -1602,6 +1615,7 @@ fn main() {
             page_moment,
             future_pinball::fp_state,
             future_pinball::fp_set_no_optimizations,
+            future_pinball::fp_set_dmd,
             record_media,
             vr::vr_state,
             vr::vr_set_program,
@@ -1695,6 +1709,10 @@ fn main() {
             set_play_with,
             newer_vpx::newer_vpx_answer,
             builds::build_main,
+            builds::build_vr,
+            versions::versions_list,
+            versions::version_play,
+            versions::version_remove,
             builds::build_apart,
             builds::build_add,
             builds::builds_keep_both,
@@ -1880,11 +1898,15 @@ fn main() {
                 eprintln!("{e}");
             }
             // and VPX 10.8.0's shared scripts, where they were lent for a game, a machine's volume
-            // lowered for one, and Future Pinball's screens set for one
+            // lowered for one, VPinMAME's folders written for one, and Future Pinball's screens set
+            // for one
             scripts_1080::take_back();
             machines::put_volume_back();
+            vpm_folders::put_back();
             future_pinball::put_screens_back();
             future_pinball::put_scaling_back();
+            // the passing copies of archives inside downloads a drop window showed when the app ended
+            ::library::drop::clear_passing();
             // the passwords that opened locked downloads, tried on the next ones
             archive_passwords::load();
             library::start(app.handle().clone());

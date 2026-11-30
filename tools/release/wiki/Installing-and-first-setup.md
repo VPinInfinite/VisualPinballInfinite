@@ -14,9 +14,9 @@
 
 VPX's newest code isn't released yet: VPX's team builds it automatically, many times a week. It was numbered 10.8.1, and is numbered 10.9 now. The 10.8.1 builds on VPX's GitHub releases page, the newest of them 5436 from August 2026, are older test builds that VPX's team names "DO NOT USE".
 
-The app is made for **VPX 10.9.0 build 7001**, one of those automatic builds, and **Get VPX 10.9.0** downloads that build. It comes through nightly.link, a free service that hands out a GitHub project's automatic builds without a GitHub sign-in, and the app checks it against the checksum GitHub keeps of it before it's kept. GitHub keeps an automatic build for 90 days, and a newer version of the app brings a newer build. Where GitHub no longer keeps build 7001, Get VPX brings VPX's newest automatic build of 10.9.0 instead. Where VPX's newest builds are a newer VPX than the app is made for, Get VPX says so and asks you to update the app, whose newer version brings the VPX it's made for.
+The app is made for **VPX 10.9.0 build 7053**, one of those automatic builds, and **Get VPX 10.9.0** downloads that build. It comes through nightly.link, a free service that hands out a GitHub project's automatic builds without a GitHub sign-in, and the app checks it against the checksum GitHub keeps of it before it's kept. GitHub keeps an automatic build for 90 days, and a newer version of the app brings a newer build. Where GitHub no longer keeps build 7053, Get VPX brings VPX's newest automatic build of 10.9.0 instead. Where VPX's newest builds are a newer VPX than the app is made for, Get VPX says so and asks you to update the app, whose newer version brings the VPX it's made for.
 
-Where your library's VPX is an older build, of 10.8.1 or 10.9, Settings › Library says so and offers **Get VPX 10.9.0 (build 7001)** in its place, keeping each file it replaces so yours can be put back. Settings › Library shows the build your tables play in.
+Where your library's VPX is an older build, of 10.8.1 or 10.9, Settings › Library says so and offers **Get VPX 10.9.0 (build 7053)** in its place, keeping each file it replaces so yours can be put back. Settings › Library shows the build your tables play in.
 
 VPX 10.8.1's builds are the same VPX as 10.9's, numbered before it: they bring VPX's own add-ons too, and a recent one does what this wiki says of VPX 10.9. VPX 10.9 keeps its settings in a folder of its own, `%APPDATA%\VPinballX\10.9`, apart from 10.8.1's `10.8`. The first time, that folder is made from the one before, as VPX's own first start makes it, and the app's settings pages follow whichever VPX plays.
 
@@ -49,8 +49,8 @@ The first time the app opens, it takes a minute or two to set up.
 
 - **VPX 10.9:** it plays your tables. The app starts it when you press PLAY, and comes back when the game ends.
 - **VPX 10.8.0 alone:** it plays your tables, and the app offers **Get VPX 10.9.0** to put beside it. VPX 10.8.0 stays, and Settings › Library chooses which one plays. **How they differ** compares them.
-- **An older build of VPX 10.8.1 or 10.9:** it plays your tables, and the app offers **Get VPX 10.9.0 (build 7001)**, the build it's made for, in its place.
-- **No VPX, or one older than 10.8.0:** **Get VPX 10.9.0** downloads build 7001, the VPX build the app is made for (see [Which build of VPX](#which-build-of-vpx)), checks it against the checksum GitHub keeps of it, and puts it in VPX's folder, keeping each file it replaces. Where there's no VPX yet, that's the folder your tables folder is in. If VPX is on the PC somewhere the app didn't look, **It's in another folder…** points to it.
+- **An older build of VPX 10.8.1 or 10.9:** it plays your tables, and the app offers **Get VPX 10.9.0 (build 7053)**, the build it's made for, in its place.
+- **No VPX, or one older than 10.8.0:** **Get VPX 10.9.0** downloads build 7053, the VPX build the app is made for (see [Which build of VPX](#which-build-of-vpx)), checks it against the checksum GitHub keeps of it, and puts it in VPX's folder, keeping each file it replaces. Where there's no VPX yet, that's the folder your tables folder is in. If VPX is on the PC somewhere the app didn't look, **It's in another folder…** points to it.
 
 The download shows in the bar at the top, and you can carry on meanwhile. **Later** goes on without VPX: Settings › Library › VPX has the same **Get VPX 10.9.0**, and **Undo Get VPX** there takes out what it brought, to the Recycle Bin, and puts back the files it replaced.
 

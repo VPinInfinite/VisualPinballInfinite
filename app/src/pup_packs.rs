@@ -479,6 +479,37 @@ pub fn put_in_place(trying: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A pack's VR layout put in its place for a game in VR, as a layout tried is (`put_in_place`), its
+/// own files put back after the game (`put_back`): the layout's file, where it has one.
+pub fn vr_layout_for_game(pack: &Path) -> Option<String> {
+    let file = ::library::pup_pack::vr_layout(pack)?;
+    let files = match ::library::pup_pack::overlay(pack, &file) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{}: its VR layout couldn't be read: {e}", pack.display());
+            return None;
+        }
+    };
+    let mut text = format!("{}\n", pack.display());
+    for (name, from) in files {
+        text.push_str(&format!("{name}\t{}\n", from.display()));
+    }
+    let dir = library::data_folder()?.join("PinUP");
+    std::fs::create_dir_all(&dir).ok()?;
+    let list = dir.join("VR layout.txt");
+    std::fs::write(&list, text).ok()?;
+    match put_in_place(&list) {
+        Ok(()) => Some(file),
+        Err(e) => {
+            eprintln!("{}: its VR layout wasn't put in place: {e}", pack.display());
+            if let Err(e) = put_back() {
+                eprintln!("{e}");
+            }
+            None
+        }
+    }
+}
+
 /// The pack's own files put back after a layout tried in VPX, where one was (`put_in_place`): those
 /// kept aside copied back, those the layout added taken out again.
 pub fn put_back() -> Result<(), String> {

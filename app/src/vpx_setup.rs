@@ -49,7 +49,7 @@ pub struct Status {
     pub get_into: Option<String>,
     /// The VPX that putting back brings back, where one was replaced: its version, or "none".
     pub put_back: Option<String>,
-    /// The VPX build the app is made for, as Get VPX brings it: `10.9.0 (build 7001)`.
+    /// The VPX build the app is made for, as Get VPX brings it: `10.9.0 (build 7053)`.
     pub made_for: String,
     /// That build's line: `10.9.0`.
     pub made_for_line: String,

@@ -1,8 +1,11 @@
 <script>
   // Settings › Picture: how tables look, for every table —
   // a table's own settings always win — the score displays, and the display timing. VPX's own settings,
-  // under VPX 5436's names; each row's VPX name beside what it does.
+  // under VPX 5436's names; each row's VPX name beside what it does. For one table (`table`), its
+  // own, over every table's (`IniPage`); `picker`, the page's For.
   import IniPage from './IniPage.svelte';
+
+  let { table = null, picker = false, onclose = null } = $props();
 
   // VPX keeps a colour as Windows does, red in the lowest byte
   const hex = (v) => '#' + [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff].map((c) => c.toString(16).padStart(2, '0')).join('');
@@ -41,6 +44,8 @@
   const parts = [
     {
       name: 'The look, for every table',
+      oneName: 'The look',
+      oneNote: 'The table’s own look unless you choose here.',
       note: 'Each table’s own unless you choose here; a table’s own settings, on its page, win over these.',
       rows: [
         {
@@ -85,6 +90,7 @@
     {
       name: 'On an HDR screen',
       note: 'For a screen with Windows’ HDR on.',
+      oneNote: 'For a screen with Windows’ HDR on.',
       rows: [
         {
           label: 'Bright light',
@@ -119,15 +125,16 @@
           kind: 'choice',
           select: true,
           options: [
-            { label: 'Off', set: { 'Player/FXAA': [null, '0'] } },
+            { label: 'Off', set: { 'Player/FXAA': '0' } },
             { label: 'FXAA, fast', set: { 'Player/FXAA': '1' } },
             { label: 'FXAA', set: { 'Player/FXAA': '2' } },
             { label: 'FXAA, quality', set: { 'Player/FXAA': '3' } },
             { label: 'NFAA', set: { 'Player/FXAA': '4' } },
             { label: 'DLAA', set: { 'Player/FXAA': '5' } },
-            { label: 'SMAA', set: { 'Player/FXAA': '6' } },
+            { label: 'SMAA', set: { 'Player/FXAA': ['6', null] } },
             { label: 'FAAA', set: { 'Player/FXAA': '7' } },
           ],
+          what: 'SMAA is VPX’s own.',
           vpx: '[Player] FXAA',
         },
         {
@@ -166,6 +173,7 @@
           what: 'What the playfield and the tables’ mirrors reflect.',
           vpx: '[Player] PFReflection',
         },
+        { label: 'Screen-space reflections', kind: 'toggle', key: 'Player/SSRefl', def: true, what: 'Reflections added across the whole scene, for the tables that ask for them. On is VPX’s own; off is quicker.', vpx: '[Player] SSRefl' },
         { label: 'Bloom', kind: 'toggle', key: 'Player/ForceBloomOff', invert: true, def: true, what: 'The glow around bright lights, as strong as each table says.', vpx: '[Player] ForceBloomOff' },
         { label: 'The balls’ motion blur', kind: 'toggle', key: 'Player/ForceMotionBlurOff', invert: true, def: true, vpx: '[Player] ForceMotionBlurOff' },
         { label: 'Sharper pictures at an angle', kind: 'toggle', key: 'Player/ForceAnisotropicFiltering', def: true, what: 'Anisotropic filtering.', vpx: '[Player] ForceAnisotropicFiltering' },
@@ -187,6 +195,7 @@
     {
       name: 'The score displays',
       note: 'The DMD, color files, older machines’ segment displays and a real DMD panel. With the classic VPinMAME and a display device, a game’s own color on the real DMD is in its table’s settings.',
+      oneNote: 'The DMD, color files, older machines’ segment displays and a real DMD panel.',
       rows: [
         {
           label: 'The DMD made smoother',
@@ -210,7 +219,7 @@
         { label: 'Score view layouts', kind: 'toggle', key: 'Plugin.ScoreView/Enable', def: true, what: 'VPX’s layouts for the score window.', vpx: '[Plugin.ScoreView] Enable' },
         { label: 'Serum colorings', kind: 'toggle', key: 'Plugin.Serum/Enable', def: true, vpx: '[Plugin.Serum] Enable' },
         { label: 'PIN2DMD colorings', kind: 'toggle', key: 'Plugin.VNI/Enable', def: true, vpx: '[Plugin.VNI] Enable' },
-        { label: 'Your PIN2DMD key', kind: 'custom', name: 'key', keys: ['Plugin.VNI/PacKey'], what: 'Some colorings made for PIN2DMD panels come locked (a .pac file) and only play with the key of the PIN2DMD panel they were bought for. If you own a PIN2DMD panel, its key opens them here too; without one, those few colorings stay off and everything else plays. Kept in the settings file, never shown again.', vpx: '[Plugin.VNI] PacKey' },
+        { label: 'Your PIN2DMD key', kind: 'custom', name: 'key', allTables: true, keys: ['Plugin.VNI/PacKey'], what: 'Some colorings made for PIN2DMD panels come locked (a .pac file) and only play with the key of the PIN2DMD panel they were bought for. If you own a PIN2DMD panel, its key opens them here too; without one, those few colorings stay off and everything else plays. Kept in the settings file, never shown again.', vpx: '[Plugin.VNI] PacKey' },
         { label: 'Segment displays', kind: 'custom', name: 'profiles', keys: profileKeys, what: 'Each of VPX’s eight looks for older machines’ digits: its lit and unlit colors, brightness and the glow behind; a table chooses the look its displays use.', vpx: '[Alpha] Profile1…8 Color, Unlit, Brightness, DiffuseGlow' },
         { label: 'A real DMD panel, built in', kind: 'toggle', key: 'Plugin.DMDUtil/Enable', def: false, onLabel: 'On: shown on the panel', offLabel: 'Off', what: 'For a cabinet with a real LED DMD panel plugged in by USB (or on the network): ZeDMD, PIN2DMD or Pixelcade. On, the score display shows on the panel as well as on screen, driven by libdmdutil, the same part VPX uses; it finds the panel by itself. Nothing to install. Leave it off without a panel.', vpx: '[Plugin.DMDUtil] Enable' },
       ],
@@ -282,7 +291,7 @@
   </div>
 {/snippet}
 
-<IniPage title="Picture" tag="vpx" lead="How tables look, for every table, their score displays, and how frames reach the screen: VPX’s own settings." {parts} custom={{ key, profiles }} />
+<IniPage title="Picture" tag="vpx" lead="How tables look, for every table, their score displays, and how frames reach the screen: VPX’s own settings." {parts} custom={{ key, profiles }} {table} {picker} {onclose} />
 
 <style>
   .keyset { font-size: 13px; color: var(--fg-soft); }

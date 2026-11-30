@@ -66,6 +66,15 @@ impl Item {
         Item { key: key.into(), what: what.into(), name, bytes: 0, files: 0, shared: Vec::new(), ticked, act: Act::Own }
     }
 
+    /// A pack's folder or a file with the versions kept of it (`versions`), to the Recycle Bin.
+    pub fn recycle_with_versions(key: impl Into<String>, what: &str, path: PathBuf, shared: Vec<String>) -> Option<Item> {
+        let kept = crate::versions::kept_count(&path);
+        let mut paths = vec![path.clone()];
+        paths.extend(crate::versions::kept_folder(&path).filter(|k| k.is_dir() && kept > 0));
+        let item = Item::recycle(key, what, paths, shared)?;
+        Some(if kept > 0 { Item { name: format!("{} and {kept} kept {}", file_name(&path), if kept == 1 { "version" } else { "versions" }), ..item } } else { item })
+    }
+
     /// Files and folders, to the Recycle Bin: those that are there; none, no item.
     pub fn recycle(key: impl Into<String>, what: &str, paths: Vec<PathBuf>, shared: Vec<String>) -> Option<Item> {
         let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
@@ -113,9 +122,15 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     let mut out = Vec::new();
     out.extend(Item::recycle("table", "The table", vec![table.path.to_path_buf()], Vec::new()));
     // its own files beside it, named for it
-    for (key, what, path) in [("backglass", "Its backglass", &h.backglass), ("backglassPro", "Its B2S Pro backglass", &h.backglass_pro), ("settings", "Its settings", &h.settings), ("pov", "Its POV", &h.pov), ("script", "Its script", &h.script)] {
+    for (key, what, path) in [("backglass", "Its backglass", &h.backglass), ("backglassPro", "Its B2S Pro backglass", &h.backglass_pro), ("script", "Its script", &h.script), ("bamSettings", "BAM's settings for it", &h.bam_settings)] {
         out.extend(path.clone().and_then(|p| Item::recycle(key, what, vec![p], Vec::new())));
     }
+    // its settings and POV, with the versions kept of them
+    for (key, what, path) in [("settings", "Its settings", &h.settings), ("pov", "Its POV", &h.pov)] {
+        out.extend(path.clone().and_then(|p| Item::recycle_with_versions(key, what, p, Vec::new())));
+    }
+    // a Future Pinball table's saved games, its high scores in them, kept unless the user ticks them
+    out.extend(h.saved.clone().and_then(|p| Item::recycle("scores", "Its saved games and high scores", vec![p], Vec::new())));
     // its other backglasses, kept beside it to choose from, and the pictures kept for it
     out.extend(Item::recycle("backglasses", "Its other backglasses", h.backglasses.clone(), Vec::new()));
     // VPX 10.9's cache of its pictures, beside it (`cache\<table>`), which VPX makes again
@@ -133,7 +148,7 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     }
     // its own physics, not the folder's `autovpp.vpp`, which every table beside it reads
     if let Some(p) = h.physics.clone().filter(|p| !file_name(p).eq_ignore_ascii_case("autovpp.vpp")) {
-        out.extend(Item::recycle("physics", "Its physics", vec![p], Vec::new()));
+        out.extend(Item::recycle_with_versions("physics", "Its physics", p, Vec::new()));
     }
     // its ROM, and what's kept for the ROM's set, which every table playing the same set shares
     if let Some(set) = h.rom_set.as_deref() {
@@ -147,8 +162,8 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
             let needs = users(&|o| o.holds.rom_set.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(parent) || parents.get(&s.to_lowercase()) == Some(parent)));
             out.extend(Item::recycle("parent-rom", "The ROM its ROM is based on", vec![layout.vpinmame.join("roms").join(format!("{parent}.zip"))], needs));
         }
-        out.extend(h.altsound.clone().and_then(|p| Item::recycle("altsound", "Its AltSound pack", vec![p], plays_it.clone())));
-        out.extend(h.colour.as_ref().and_then(|c| Item::recycle("colour", "Its color DMD files", vec![c.folder.clone()], plays_it.clone())));
+        out.extend(h.altsound.clone().and_then(|p| Item::recycle_with_versions("altsound", "Its AltSound pack", p, plays_it.clone())));
+        out.extend(h.colour.as_ref().and_then(|c| Item::recycle_with_versions("colour", "Its color DMD files", c.folder.clone(), plays_it.clone())));
         // the machine's memory our player keeps, its high scores in it
         let memory = layout.data.join("PinMAME");
         let scores = Item::recycle("scores", "Its high scores", vec![memory.join("nvram").join(format!("{set}.nv")), memory.join("hi").join(format!("{set}.hi"))], plays_it);
@@ -177,7 +192,7 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     for (key, path) in [("pup", &h.pup_pack), ("pup-misnamed", &h.pup_misnamed)] {
         if let Some(p) = path {
             let shared = users(&|o| [&o.holds.pup_pack, &o.holds.pup_misnamed].into_iter().flatten().any(|q| same(q, p)));
-            out.extend(Item::recycle(key, "Its PinUP pack", vec![p.clone()], shared));
+            out.extend(Item::recycle_with_versions(key, "Its PinUP pack", p.clone(), shared));
         }
     }
     if !h.music.is_empty() {
@@ -204,8 +219,13 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     // PinUP Popper's: the media it shows for it, and its game in Popper's list
     let popper_media = h.media.iter().filter(|m| m.from == crate::frontends::Front::Popper).map(|m| m.path.clone()).collect();
     out.extend(Item::recycle("popper-media", "Its media in PinUP Popper's folders", popper_media, Vec::new()));
+    // a Future Pinball table's game is its Future Pinball emulator's, listed by Future Pinball's tables folder
+    let games = match layout.future_pinball.as_ref().filter(|_| crate::future_pinball::is_table(table.path)) {
+        Some(fp) => fp.join("Tables"),
+        None => layout.tables.clone(),
+    };
     if let Some(db) = popper::database(layout)
-        && let Ok(Some(game)) = popper::game_for(&db, &layout.tables, &crate::installed::listed_name(&layout.tables, table.path))
+        && let Ok(Some(game)) = popper::game_for(&db, &games, &crate::installed::listed_name(&games, table.path))
     {
         let name = if game.display.trim().is_empty() { game.name.clone() } else { game.display.clone() };
         out.push(Item { key: "popper-game".into(), what: "Its game in PinUP Popper's list".into(), name, bytes: 0, files: 0, shared: Vec::new(), ticked: true, act: Act::PopperGame(db, game) });
@@ -214,7 +234,9 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     // the app doesn't play too), and its game in their game lists
     let file = file_name(table.path);
     let stem = table.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    for found in crate::frontends::read_all(layout) {
+    // a Future Pinball table's in their Future Pinball systems
+    let fronts = if crate::future_pinball::is_table(table.path) { crate::frontends::read_all_future_pinball(layout, &games) } else { crate::frontends::read_all(layout) };
+    for found in fronts {
         let front = found.front.front;
         let what = format!("Its media in {}'s folders", front.name());
         out.extend(Item::recycle(format!("{}-media", front.key().to_lowercase()), &what, found.files_named(&found.media_name(&file)), Vec::new()));

@@ -121,7 +121,10 @@ pub struct Contents {
     pub pup_root: Option<String>,
     /// The name of a PinUP pack that's the drop itself: the archive's, or the folder's (ours).
     pub pup_name: Option<String>,
+    /// The AltSound pack's folder: the one libaltsound plays first, where the drop holds several.
     pub altsound_folder: Option<String>,
+    /// Other AltSound packs' folders, each kept as another version of it (`versions`).
+    pub altsound_more: Vec<String>,
     pub dmd_folder: Option<String>,
     pub music_folder: Option<String>,
     /// The read-me's text, the first one found.
@@ -203,6 +206,69 @@ fn pup_marker(n: &str) -> bool {
         || n.contains("scriptonly.txt")
 }
 
+/// PinSound's folders, which an AltSound pack in its older layout keeps its sounds in — libaltsound's
+/// "Legacy (PinSound)" format, which it plays where a pack has no list of its sounds — each sound in
+/// a folder of its own (`sfx/0007255553-label/7255553__LEGACY__.wav`).
+pub(crate) const PINSOUND_FOLDERS: [&str; 5] = ["jingle", "music", "sfx", "voice", "single"];
+
+/// The AltSound packs in a drop, by their folders, as libaltsound tells them: each folder holding a
+/// list of its sounds (`altsound.csv`, `g-sound.csv`), then each in PinSound's layout outside those —
+/// holding PinSound's `config.pinsound`, or sounds in two or more of PinSound's folders, each in a
+/// folder of its own named for its number (ours: a download carrying one pack in both layouts had
+/// the second left unsorted). The first is the one that plays.
+fn altsound_folders(names: &[&str]) -> (Option<String>, Vec<String>) {
+    let mut found: Vec<String> = Vec::new();
+    let add = |found: &mut Vec<String>, f: &str| {
+        if !f.is_empty() && !found.iter().any(|x| x.eq_ignore_ascii_case(f)) {
+            found.push(f.to_string());
+        }
+    };
+    for n in names {
+        let lower = n.to_lowercase();
+        if (lower.ends_with("/altsound.csv") || lower.ends_with("/g-sound.csv")) && let Some(f) = folder(n) {
+            add(&mut found, f);
+        }
+    }
+    let lists = found.len();
+    // PinSound's layout: its folders seen below each folder
+    let mut seen: Vec<(String, Vec<String>)> = Vec::new();
+    for n in names {
+        let lower = n.to_lowercase();
+        if lower.ends_with("/config.pinsound") {
+            if let Some(f) = folder(n) {
+                seen.push((f.to_string(), PINSOUND_FOLDERS.iter().map(|s| s.to_string()).collect()));
+            }
+            continue;
+        }
+        if !MUSIC_SUFFIXES.contains(&ext(n).as_str()) {
+            continue;
+        }
+        // `<pack>/<kind>/<its sound's number>-<name>/<file>`, as libaltsound reads them
+        let parts: Vec<&str> = n.split('/').collect();
+        for i in 1..parts.len().saturating_sub(2) {
+            let name = parts[i].to_lowercase();
+            if PINSOUND_FOLDERS.contains(&name.as_str()) && parts[i + 1].starts_with(|c: char| c.is_ascii_hexdigit()) {
+                let top = parts[..i].join("/");
+                match seen.iter_mut().find(|(f, _)| f.eq_ignore_ascii_case(&top)) {
+                    Some((_, of)) if !of.contains(&name) => of.push(name),
+                    Some(_) => {}
+                    None => seen.push((top, vec![name])),
+                }
+                break;
+            }
+        }
+    }
+    for (f, of) in seen {
+        // a listed pack's own folders aren't a pack of their own
+        let in_listed = found[..lists].iter().any(|l| l.eq_ignore_ascii_case(&f) || below(l, &f));
+        if of.len() >= 2 && !in_listed {
+            add(&mut found, &f);
+        }
+    }
+    let mut packs = found.into_iter();
+    (packs.next(), packs.collect())
+}
+
 /// The folder a pack keeps its layouts in, each a folder of its `.pup` files the layout's batch
 /// file copies into the pack (`PuP-Pack_Options/<layout>/screens.pup`).
 const PUP_OPTIONS: &str = "pup-pack_options/";
@@ -239,7 +305,7 @@ pub fn analyse(listing: &Listing) -> Contents {
         (crate::archive::Source::Folder(d), Some("")) => d.file_name().map(|n| n.to_string_lossy().into_owned()),
         _ => None,
     };
-    let altsound_folder = names.iter().find(|n| n.contains("altsound.csv") || n.contains("g-sound.csv")).and_then(|n| folder(n)).map(str::to_string);
+    let (altsound_folder, altsound_more) = altsound_folders(&names);
     let dmd_folder = dmd_folder(&folders, pup_root.as_deref());
     let music_folder = if altsound_folder.is_some() { None } else { music_folder(&names, pup_root.as_deref(), dmd_folder.as_deref()) };
     // sound files loose beside a table are its music, which VPX and the player play from the
@@ -277,7 +343,7 @@ pub fn analyse(listing: &Listing) -> Contents {
         let lower = p.to_lowercase();
         let kind = if pup_root.as_deref().is_some_and(|r| in_pack(r, p)) {
             Kind::PupPack
-        } else if altsound_folder.as_deref().is_some_and(|f| below(f, p)) {
+        } else if altsound_folder.iter().chain(&altsound_more).any(|f| below(f, p)) {
             Kind::AltSound
         } else if dmd_folder.as_deref().is_some_and(|f| below(f, p)) {
             Kind::DmdFolder
@@ -336,7 +402,7 @@ pub fn analyse(listing: &Listing) -> Contents {
         crate::archive::Source::File(f) if rom_set => f.file_stem().map(|n| n.to_string_lossy().into_owned()).filter(|n| looks_like_rom_set(n)),
         _ => None,
     };
-    Contents { files, pup_root, pup_name, altsound_folder, dmd_folder, music_folder, readme, rom_set }
+    Contents { files, pup_root, pup_name, altsound_folder, altsound_more, dmd_folder, music_folder, readme, rom_set }
 }
 
 /// A PinUP pack's top folder (VPin Studio's `getPupPackRootDirectory`): the shortest folder
@@ -432,6 +498,12 @@ impl Contents {
         self.files.iter().filter(move |(_, k)| *k == kind).map(|(e, _)| e)
     }
 
+    /// The AltSound pack `path` is in: the one that plays (0), or another kept as a version (1 on),
+    /// with its folder; the deepest holding it, where one pack's folder holds another's.
+    pub fn altsound_pack_of(&self, path: &str) -> Option<(usize, &str)> {
+        self.altsound_folder.iter().chain(&self.altsound_more).enumerate().filter(|(_, f)| below(f, path)).max_by_key(|(_, f)| f.len()).map(|(i, f)| (i, f.as_str()))
+    }
+
     /// The tables in the drop.
     pub fn tables(&self) -> Vec<&Entry> {
         self.of(Kind::Table).collect()
@@ -442,8 +514,9 @@ impl Contents {
     pub fn rom_hints(&self) -> Vec<String> {
         let stem = |p: &str| file_name(p).rsplit_once('.').map_or(file_name(p), |(s, _)| s).to_string();
         let mut out: Vec<String> = Vec::new();
+        // each a machine's name for its folders: plain, none climbing out of VPinMAME's
         let mut add = |s: String| {
-            if !s.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+            if crate::installed::plain_name(&s) && !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
                 out.push(s);
             }
         };
@@ -492,6 +565,35 @@ mod tests {
 
     fn listing(paths: &[&str]) -> Listing {
         Listing { source: Source::Folder("x".into()), entries: paths.iter().map(|p| Entry { path: p.to_string(), size: 1, modified: None }).collect() }
+    }
+
+    #[test]
+    fn an_altsound_pack_in_pinsounds_layout_and_two_in_one_download() {
+        // a pack in both layouts: the listed one plays, PinSound's is kept beside it
+        let c = analyse(&listing(&[
+            "Nascar (Stern 2005) v1.17.vpx",
+            "NASCAR ALT SOUND/nascar/altsound.csv",
+            "NASCAR ALT SOUND/nascar/0xfc02-get back to racin_whoop.ogg",
+            "NASCAR PINSOUND/config.pinsound",
+            "NASCAR PINSOUND/jingle/0192616482-unlabeled_ahooz/192616482__LEGACY__.wav",
+            "NASCAR PINSOUND/music/0067080580-unlabeled_ywees/67080580__LEGACY__.wav",
+            "NASCAR PINSOUND/sfx/0007255553-unlabeled_oocit/7255553__LEGACY__.wav",
+        ]));
+        assert_eq!(c.altsound_folder.as_deref(), Some("NASCAR ALT SOUND/nascar"));
+        assert_eq!(c.altsound_more, ["NASCAR PINSOUND"]);
+        let kind = |p: &str| c.files.iter().find(|(e, _)| e.path == p).map(|(_, k)| *k);
+        assert_eq!(kind("NASCAR PINSOUND/music/0067080580-unlabeled_ywees/67080580__LEGACY__.wav"), Some(Kind::AltSound));
+        assert_eq!(c.altsound_pack_of("NASCAR PINSOUND/sfx/0007255553-unlabeled_oocit/7255553__LEGACY__.wav"), Some((1, "NASCAR PINSOUND")));
+        assert_eq!(c.altsound_pack_of("NASCAR ALT SOUND/nascar/altsound.csv"), Some((0, "NASCAR ALT SOUND/nascar")));
+        // PinSound's layout alone, told by its folders of numbered sounds, no config.pinsound
+        let c = analyse(&listing(&["tz_94h/jingle/0x0014-intro/a.wav", "tz_94h/voice/0x0101-power/b.wav"]));
+        assert_eq!((c.altsound_folder.as_deref(), c.altsound_more.len()), (Some("tz_94h"), 0));
+        // a listed pack's own folders are no pack of their own
+        let c = analyse(&listing(&["altsound/afm_113b/altsound.csv", "altsound/afm_113b/jingle/0001-a/a.ogg", "altsound/afm_113b/sfx/0002-b/b.ogg"]));
+        assert_eq!((c.altsound_folder.as_deref(), c.altsound_more.len()), (Some("altsound/afm_113b"), 0));
+        // a table's music and sound folders, not numbered: no pack
+        let c = analyse(&listing(&["Blizzard.vpx", "Blizzard/music/song.mp3", "Blizzard/sfx/hit.wav"]));
+        assert_eq!(c.altsound_folder, None);
     }
 
     #[test]

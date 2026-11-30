@@ -94,4 +94,28 @@ mod tests {
     fn the_copys_name() {
         assert_eq!(copy_stem(Path::new("C:/Tables/Leprechaun King (Orbital 2020).vpx")), "Leprechaun King (Orbital 2020) (alt pictures)");
     }
+
+    #[test]
+    fn a_copy_keeps_the_physics_the_table_was_saved_with() {
+        // VPX 10.9 keeps the physics a table plays with in its file (0 10.8's, 1 10.9's); a table
+        // saved before has none and plays 10.8's
+        let dir = std::env::temp_dir().join(format!("vpi-alt-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let table = dir.join("Profile.vpx");
+        vpin::vpx::new_minimal_vpx(&table).unwrap();
+        let mut vpx = vpin::vpx::read(&table).unwrap();
+        vpx.gamedata.physic_profile = Some(1);
+        let mut png = Vec::new();
+        image::RgbaImage::new(1, 1).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let jpeg = vpin::vpx::pinbinary::PinBinary { name: "backdrop".into(), internal_name: None, path: "backdrop.png".into(), data: png.clone() };
+        vpx.images.push(vpin::vpx::image::ImageData { name: "backdrop".into(), width: 1, height: 1, jpeg: Some(jpeg), ..Default::default() });
+        vpin::vpx::write(&table, &vpx).unwrap();
+        let picture = dir.join("backdrop.png");
+        std::fs::write(&picture, &png).unwrap();
+        let made = make_copy(&table, &[picture], "Profile (alt pictures)").unwrap();
+        assert_eq!(made.swapped, ["backdrop"]);
+        assert_eq!(vpin::vpx::read(&made.table).unwrap().gamedata.physic_profile, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
