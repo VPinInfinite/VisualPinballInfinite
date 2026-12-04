@@ -4,6 +4,8 @@
 
 <p align="center"><strong>Everything around Visual Pinball X, in one app.</strong> Free and open source, for Windows 10 and 11.</p>
 
+<p align="center"><a href="https://github.com/VPinInfinite/VisualPinballInfinite/releases/latest"><strong>Download</strong></a> · <a href="https://discord.gg/GyZTZtsJag"><strong>Discord</strong></a> · <a href="https://github.com/VPinInfinite/VisualPinballInfinite/wiki"><strong>Wiki</strong></a></p>
+
 <p align="center"><img src="docs/images/library-1600.webp" width="100%" alt="The app's library, showing VPin Workshop's tables: each table as a card with its playfield picture, its maker and year, and what it holds"></p>
 <p align="center"><sub>The library. Tables shown: AC/DC (LUCI Premium), Andromeda and Bad Cats by VPin Workshop, American Graffiti by Onevox, Scottacus, Leojreimroc, VPin Workshop and team. Pictures from the Virtual Pinball Spreadsheet.</sub></p>
 
