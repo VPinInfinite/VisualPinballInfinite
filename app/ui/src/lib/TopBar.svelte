@@ -6,7 +6,7 @@
   import Icon from './Icon.svelte';
   import Inbox from './Inbox.svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { app, vps, drop, goLibrary, openTable, toggleFullscreen, leaving, unreadReplies } from './store.svelte.js';
+  import { app, vps, drop, goLibrary, openTable, toggleFullscreen, leaving, unreadReplies, notice } from './store.svelte.js';
 
   // a page left from the achievements editor with changes not saved asks first
   const go = (page) => () => leaving(() => (app.page = page));
@@ -193,6 +193,8 @@
             {@const at = task.steps.findIndex((x) => !x.done)}
             <div class="task" class:waiting={task.waiting}>
               <span>{task.label}</span>
+              <!-- a task that can be stopped, a download: its Cancel, the task going as it ends -->
+              {#if task.stoppable}<button type="button" class="btn ghost small stop" aria-label="Cancel: {task.label}" title="Cancel it" onclick={() => invoke('task_stop', { id: task.id }).catch((e) => notice(String(e), { kind: 'problem' }))}>Cancel</button>{/if}
               {#if task.waiting}
                 <span class="n wait">Waiting its turn</span>
               {:else}
@@ -271,6 +273,7 @@
   .pop::before { content: ''; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
   .task { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-size: 13px; color: var(--fg-soft); }
   .task .tbar { grid-column: 1; }
+  .task .stop { grid-column: 2; grid-row: 1; padding: 2px 9px; font-size: 12px; }
   .task .n { grid-column: 2; grid-row: 2; font-size: 11px; color: var(--faint); }
   .task .n.wait { grid-column: 1 / -1; grid-row: auto; }
   .task.waiting > span:first-child { color: var(--muted); }

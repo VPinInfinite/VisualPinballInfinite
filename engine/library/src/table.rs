@@ -490,6 +490,8 @@ pub struct TableFacts {
     pub uses_pup: bool,
     /// Whether the backglass server is its machine's controller (`ScriptFacts::b2s_controller`).
     pub b2s_controller: bool,
+    /// Whether it plays through SPIKE 2 VPX (`ScriptFacts::spike2`).
+    pub spike2: bool,
     /// The one of VPX's eight global physics sets it plays (its Physics set property, 1 to 8),
     /// where it plays one in its own values' place.
     pub physics_set: Option<u32>,
@@ -593,7 +595,7 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
     let mut vpx = vpin::vpx::VpxFile::open(file).map_err(|e| e.to_string())?;
     let info = vpx.read_tableinfo().map_err(|e| e.to_string())?;
     let data = vpx.read_gamedata().map_err(|e| e.to_string())?;
-    let ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller } = script_facts(&data.code.string);
+    let ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller, spike2 } = script_facts(&data.code.string);
     // its parts, for its VR room; a table whose parts can't be read is read without them
     let items = vpx.read_gameitems().ok();
     let vr = vr_facts(&data.code.string, items.as_deref());
@@ -617,6 +619,7 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
         saved_under,
         uses_pup,
         b2s_controller,
+        spike2,
         physics_set: (data.override_physics > 0).then_some(data.override_physics),
         vr,
     })
@@ -668,6 +671,10 @@ pub struct ScriptFacts {
     /// Whether the backglass server (`B2S.Server`) is its machine's controller, PinMAME's machine
     /// played inside it: through VPX's `controller.vbs`, or made so by the script itself.
     pub b2s_controller: bool,
+    /// Whether it plays through SPIKE 2 VPX, Stern's own program for its game beside VPX, from the
+    /// user's card (`spike2::plays_through`): it needs no ROM, though it loads its system script as
+    /// a PinMAME table's script loads VPinMAME's.
+    pub spike2: bool,
 }
 
 /// The script that plays for the table at `path`, as it's kept: the one beside it (`<table>.vbs`),
@@ -954,7 +961,8 @@ pub fn script_facts(script: &str) -> ScriptFacts {
     // names the script gives that the library makes folders' and files' names of: each one plain, so
     // none climbs out of the folder it's for (a table's script is a download's)
     let game_name = GAME_NAME.captures(&script).map(|c| c[1].to_string()).filter(|g| crate::installed::plain_name(g));
-    let pinmame = game_name.is_some() && LOAD_VPM.is_match(&script);
+    let spike2 = crate::spike2::plays_through(&script);
+    let pinmame = game_name.is_some() && LOAD_VPM.is_match(&script) && !spike2;
     let pup_names = pup_names(&script, game_name.as_deref());
     let helpers: Vec<String> = helper_scripts(&script).into_iter().filter(|h| crate::installed::plain_name(h)).collect();
     let music: Vec<String> = music_names(&script).into_iter().filter(|m| crate::installed::plain_path(m)).collect();
@@ -964,7 +972,7 @@ pub fn script_facts(script: &str) -> ScriptFacts {
     // VPX's `controller.vbs` makes the backglass server the controller, unless the script turns it
     // off; a script may make it so itself
     let b2s_controller = (helpers.iter().any(|h| h.eq_ignore_ascii_case("controller.vbs")) && !B2S_OFF.is_match(&script)) || B2S_CONTROLLER.is_match(&script);
-    ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller }
+    ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller, spike2 }
 }
 
 /// The game name a script gives, if any.
@@ -1003,6 +1011,19 @@ pub fn strip_comments(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_table_played_through_spike_2_vpx_needs_no_rom() {
+        let script = "Const cGameName = \"godzilla_le\"\nExecuteGlobal GetTextFile(\"PADSPIKE2.vbs\")\nLoadVPM \"01000000\", \"PADSPIKE2.vbs\", 3.10\n";
+        let facts = super::script_facts(script);
+        assert!(facts.spike2);
+        assert!(!facts.pinmame);
+        assert_eq!(facts.game_name.as_deref(), Some("godzilla_le"));
+        // its system script named only in a comment isn't it
+        let other = super::script_facts("' made for PADSPIKE2.vbs one day\nConst cGameName = \"afm_113b\"\nLoadVPM \"01560000\", \"WPC.VBS\", 3.26\n");
+        assert!(!other.spike2);
+        assert!(other.pinmame);
+    }
+
     #[test]
     fn names_a_script_gives_that_would_climb_out_left_out() {
         let script = "Const cGameName = \"C:\\vPinball\\VisualPinball\\Scripts\"\nLoadVPM \"01560000\", \"S11.VBS\", 3.26\nPuPlayer.Init 1, \"..\\..\\Scripts\"\nLoadCoreFiles \"..\\core.vbs\"\nPlayMusic \"..\\..\\x.mp3\"\nPlayMusic \"BLIZZARD\\01 - Track.mp3\"\n";

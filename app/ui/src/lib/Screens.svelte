@@ -101,11 +101,12 @@
   const mainScreen = () => screens.find((s) => s.primary) || screens[0];
   const screenOf = (w) => screens.find((s) => s.name === w.screen) || mainScreen();
 
-  // two screens of one model share a name; the list tells them apart as "<name> (2)" and on, but
-  // VPX finds a screen by its name alone (the first of that name), so a window set for any after
-  // the first opens on the main screen: each such window, with its screen and the first's
+  // two screens of one model share a name; the list tells them apart as "<name> (2)" and on. VPX
+  // from build 5515 names a screen with its place too, and finds each; an earlier one finds a screen
+  // by its name alone (the first of that name), so a window set for any after the first opens on the
+  // main screen: each such window, with its screen and the first's, for that VPX alone
   const twins = $derived.by(() => {
-    if (!draft) return [];
+    if (!draft || view?.namesPlaces) return [];
     const out = [];
     for (const w of draft.windows) {
       if (w.output !== 'window' && w.id !== 'playfield') continue;

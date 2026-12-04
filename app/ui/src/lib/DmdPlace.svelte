@@ -5,13 +5,18 @@
   // nudging it — or its numbers typed, in the picture's own pixels from its top left; found in the
   // picture as the app finds it by itself; saved into the file as VPX's own menu saves it, which the
   // app's own placing then leaves as it is. Closed only by its buttons, so a drag ending outside it
-  // loses nothing.
+  // loses nothing. With `pack`, over the table's PinUP pack's backglass instead: the pack's
+  // backglass as drawn at the backglass window's size, the place in that window's pixels, found in
+  // the box the pack names for it, saved into the pack's displays file, which VPX's own PinUP
+  // add-on reads; taken off again.
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
   import { notice } from './store.svelte.js';
   import { KINDS, shapeName } from './windows.js';
 
-  let { t, onclose } = $props();
+  let { t, pack = false, onclose } = $props();
+  // the backglass file's commands, or the pack's
+  const call = (name, args = {}) => invoke(pack ? name.replace('dmd_', 'pup_') : name, { id: t.id, ...args });
 
   let view = $state(null);
   let problem = $state('');
@@ -33,7 +38,7 @@
 
   async function load() {
     try {
-      const v = await invoke('dmd_place_open', { id: t.id });
+      const v = await call('dmd_place_open');
       saved = v.place ? { x: v.place.x, y: v.place.y, w: v.place.w, h: v.place.h } : null;
       // a place of another shape than the DMD's (stretched by hand before) keeps its own
       if (saved) keepShape = Math.abs(saved.w / saved.h / v.shape - 1) < 0.03;
@@ -47,7 +52,7 @@
   // where it fits the picture, as the app finds it by itself
   async function found() {
     try {
-      const p = await invoke('dmd_place_find', { id: t.id });
+      const p = await call('dmd_place_find');
       return p ? fit(p) : null;
     } catch (e) {
       notice(String(e), { kind: 'problem' });
@@ -137,8 +142,21 @@
   async function save() {
     busy = true;
     try {
-      await invoke('dmd_place_save', { id: t.id, x: box.x, y: box.y, w: box.w, h: box.h });
+      await call('dmd_place_save', { x: box.x, y: box.y, w: box.w, h: box.h });
       notice(`${t.short}’s score display is placed: VPX shows it there from its next game.`, { kind: 'done' });
+      onclose();
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+    busy = false;
+  }
+
+  // the pack's: taken off its backglass
+  async function takeOff() {
+    busy = true;
+    try {
+      await call('dmd_place_remove');
+      notice(`${t.short}’s score display is off its PinUP pack’s backglass from its next game.`, { kind: 'done' });
       onclose();
     } catch (e) {
       notice(String(e), { kind: 'problem' });
@@ -160,7 +178,7 @@
 <div class="backdrop" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dp-title" data-loading={(view && box) || problem ? undefined : ''}>
     <header>
-      <h2 id="dp-title">{t.short}’s score display on its backglass</h2>
+      <h2 id="dp-title">{t.short}’s score display on its {pack ? 'PinUP pack’s backglass' : 'backglass'}</h2>
       <button type="button" class="btn icon ghost" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
     </header>
 
@@ -168,12 +186,16 @@
       <p class="problem">{problem}</p>
       <footer><span class="gap"></span><button type="button" class="btn ghost" onclick={onclose}>Close</button></footer>
     {:else if !view || !box}
-      <p class="soft">Looking…</p>
+      <p class="soft">{pack ? 'Drawing its backglass as its PinUP pack shows it, at your backglass window’s size: a few seconds…' : 'Looking…'}</p>
     {:else}
-      <p class="soft">Drag the box onto the window in the picture where the score display belongs, and its corner to size it; the arrow keys move it a pixel at a time. VPX shows it there from the table’s next game, and the app leaves a place you set as it is.</p>
+      {#if pack}
+        <p class="soft">Drag the box onto the place in the picture where the score display belongs — the pack’s own box for it, where it has one — and its corner to size it; the arrow keys move it a pixel at a time. VPX’s own PinUP add-on shows it there from the table’s next game, over the pack’s backglass.</p>
+      {:else}
+        <p class="soft">Drag the box onto the window in the picture where the score display belongs, and its corner to size it; the arrow keys move it a pixel at a time. VPX shows it there from the table’s next game, and the app leaves a place you set as it is.</p>
+      {/if}
       <div class="stage">
         <div class="frame" bind:this={frame} style="width: min(100%, calc(56vh * {view.width / view.height}))">
-          <img src={view.picture} alt="{t.short}’s backglass" draggable="false" />
+          <img src={view.picture} alt="{t.short}’s {pack ? 'PinUP pack’s backglass' : 'backglass'}" draggable="false" />
           {#if view.grill > 0}
             <div class="grill" style="top: {pct(view.height - view.grill, view.height)}"><span>Speaker panel</span></div>
           {/if}
@@ -200,10 +222,17 @@
         {/each}
         <label class="check"><input type="checkbox" bind:checked={keepShape} onchange={shapeTicked} />Keep its shape ({shapeName(view.shape)}, the DMD’s)</label>
       </div>
-      <p class="soft small">In the picture’s own pixels, from its top left: {view.width} × {view.height}{view.grill > 0 ? `, its speaker panel the bottom ${view.grill}` : ''}. Saved into {view.file}, as VPX’s own menu saves it; the file as it came is kept by the app the first time.</p>
+      {#if pack}
+        <p class="soft small">In your backglass window’s pixels, from its top left: {view.width} × {view.height}. Saved into {view.file} in its PinUP pack’s folder ({view.pack}), which VPX’s own PinUP add-on reads, as its own menu saves it; the file as it came is kept by the app the first time.</p>
+      {:else}
+        <p class="soft small">In the picture’s own pixels, from its top left: {view.width} × {view.height}{view.grill > 0 ? `, its speaker panel the bottom ${view.grill}` : ''}. Saved into {view.file}, as VPX’s own menu saves it; the file as it came is kept by the app the first time.</p>
+      {/if}
       <footer>
-        <button type="button" class="btn ghost" disabled={finding} onclick={findAgain}><Icon name="search" size={15} />{finding ? 'Looking…' : 'Find it in the picture'}</button>
+        <button type="button" class="btn ghost" disabled={finding} onclick={findAgain}><Icon name="search" size={15} />{finding ? 'Looking…' : pack ? 'Find its box' : 'Find it in the picture'}</button>
         <button type="button" class="btn ghost" disabled={!saved || !changed} onclick={() => (box = { ...saved })}>Undo changes</button>
+        {#if pack && saved}
+          <button type="button" class="btn ghost" disabled={busy} onclick={takeOff}>Take it off</button>
+        {/if}
         <span class="gap"></span>
         <button type="button" class="btn ghost" onclick={onclose}>Cancel</button>
         <button type="button" class="btn go" disabled={busy || !changed} onclick={save}><Icon name="check" size={15} />{busy ? 'Saving…' : 'Save'}</button>

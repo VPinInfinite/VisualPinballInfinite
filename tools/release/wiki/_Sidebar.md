@@ -16,8 +16,9 @@
 - [Sound](Sound)
 - [Controls](Controls)
 
-**Future Pinball and VR**
+**Future Pinball, SPIKE 2 and VR**
 - [Future Pinball](Future-Pinball)
+- [SPIKE 2](SPIKE-2)
 - [VR](VR)
 
 **Tables' extras**

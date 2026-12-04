@@ -84,6 +84,9 @@ export const app = $state({
   ratingFronts: [],
   /** the first rating given, the user asked whether ratings go in those lists too: { name } */
   askRatings: null,
+  /** a Stern card dropped on the app away from a table's page: `{ card, name, tables, chosen }`, the
+   *  library's tables of its game to prepare one with it in SPIKE 2 VPX (`Spike2Card.svelte`) */
+  spike2Card: null,
   /** Report a problem, open: { table, open, list } — table null when not about one table; open, a
    *  sent report's key to show first; list, the reports sent shown first */
   report: null,
@@ -401,6 +404,13 @@ export const versioned = (r) => ['pupPack', 'altSound', 'coloring', 'pov', 'tabl
 /** Files dropped: sorted out by the engine side and shown, onto the drop window when it's open
  * (joining what's there), else for the table they were dropped on, if any. */
 export async function dropFiles(paths, tableId = null) {
+  // Stern's cards handed to SPIKE 2 VPX rather than sorted
+  const cards = paths.filter((p) => sternCardOf(p));
+  if (cards.length) {
+    paths = paths.filter((p) => !sternCardOf(p));
+    for (const card of cards) await sternCard(card, tableId);
+    if (!paths.length) return;
+  }
   // achievement packs added at once, the rest to the drop window
   try {
     const [added, rest] = await invoke('achievements_drop', { paths });
@@ -419,6 +429,75 @@ export async function dropFiles(paths, tableId = null) {
     drop.error = String(e);
   }
   drop.busy = false;
+}
+
+/** A Stern card's board, by its file's name as Stern names its downloads (`library::spike2::card_of`):
+ *  `spike2`, `spike3`, or none. */
+function sternCardOf(path) {
+  const n = path.split(/[\\/]/).pop().toLowerCase();
+  if (n.includes('.sdcard-secure.raw')) return 'spike3';
+  return n.includes('.sdcard.raw') && (n.endsWith('.zip') || n.endsWith('.raw')) ? 'spike2' : null;
+}
+
+/** A Stern card dropped on the app, for SPIKE 2 VPX: one for Stern's newest board said to be no use
+ *  to it; dropped on a table's page, that table prepared with it — one SPIKE 2 VPX's own maps
+ *  prepare, or a build SPIKE 2 VPX made, whose card it changes — else the tables its maps prepare for
+ *  the card's game offered
+ *  (`app.spike2Card`). The card itself is never read here: SPIKE 2 VPX's own code takes it. */
+async function sternCard(card, tableId) {
+  const name = card.split(/[\\/]/).pop();
+  let found;
+  try {
+    found = await invoke('spike2_card_tables', { card });
+  } catch (e) {
+    notice(String(e), { kind: 'problem' });
+    return;
+  }
+  if (found.kind === 'spike3') {
+    notice(`${name} is for one of Stern’s SPIKE 3 games, which SPIKE 2 VPX doesn’t play.`, { kind: 'problem' });
+    return;
+  }
+  if (!found.installed) {
+    notice(`${name} is a Stern SPIKE 2 card, for SPIKE 2 VPX, which isn’t on this PC: Settings › Library has its download page.`, { kind: 'problem' });
+    return;
+  }
+  // the tables SPIKE 2 VPX's own maps prepare for its game
+  const takes = found.wanted.length ? ` It prepares ${found.wanted.join(', or ')} for it.` : '';
+  if (!found.wanted.length && !found.tables.length) {
+    notice(`SPIKE 2 VPX has no table for ${name}’s game (${found.game}) yet: it prepares the tables its own maps name, in its window’s Supported Tables.`, { kind: 'problem' });
+    return;
+  }
+  const t = tableId ? app.tables.find((x) => x.id === tableId) : null;
+  if (t && found.tables.some((f) => f.id === t.id)) {
+    await prepareWithCard(t, card);
+    return;
+  }
+  if (t) {
+    notice(`SPIKE 2 VPX doesn’t prepare ${t.short} for ${name}.${takes}`, { kind: 'problem' });
+    return;
+  }
+  // each build: one SPIKE 2 VPX made gets this card in place of its own, another is copied with it
+  const tables = found.tables.filter((f) => app.tables.some((x) => x.id === f.id));
+  if (!tables.length) {
+    notice(`No table in your library is one SPIKE 2 VPX prepares for ${name}.${takes}`, { kind: 'problem' });
+    return;
+  }
+  // chosen first: the build it made with this game's card (a newer card for it), else a copy made
+  // from another build, else the first
+  const own = tables.find((f) => f.paired === found.game);
+  const other = tables.find((f) => !app.tables.find((x) => x.id === f.id)?.spike2);
+  app.spike2Card = { card, name, game: found.game, tables, chosen: (own || other || tables[0]).id };
+}
+
+/** A table prepared with a Stern card by SPIKE 2 VPX — or, for a build it made, given that card —
+ *  the tasks list showing how it's going. */
+export async function prepareWithCard(t, card) {
+  try {
+    const began = await invoke('spike2_prepare', { id: t.id, card });
+    if (began) notice(t.spike2 ? `Changing ${t.short}’s Stern card in SPIKE 2 VPX: the tasks list shows how it’s going.` : `Preparing ${t.short} with your Stern card in SPIKE 2 VPX: the tasks list shows how it’s going. The copy it makes becomes a build of its own.`, { kind: 'info' });
+  } catch (e) {
+    notice(String(e), { kind: 'problem' });
+  }
 }
 
 /** A download sorted again for the library's table the user chose. */
@@ -828,11 +907,28 @@ export async function start() {
     if (vps.web) vps.web = { ...vps.web, ...e.payload };
   });
   await listen('web-download', (e) => {
-    const { name, success } = e.payload;
+    const { name, success, cancelled } = e.payload;
     if (success) toast(`Downloaded ${name}`, ['Waiting for import: Import in the VPS browser puts it in place.']);
+    else if (cancelled) notice(`Download cancelled: ${name}`, { kind: 'info' });
     else notice(`${name || 'A download'} didn’t finish.`, { kind: 'problem' });
   });
+  await listen('web-download-goes-on', (e) => notice(`${e.payload || 'The download'} couldn’t be cancelled: it goes on downloading.`, { kind: 'problem' }));
   invoke('inbox_list').then((l) => (vps.inbox = l)).catch(() => {});
+  // a Stern card imported by SPIKE 2 VPX on a table's page: the build it plays, opened from the
+  // notice once the library has it
+  await listen('spike2-prepared', (e) => {
+    const { table, problem } = e.payload;
+    if (problem) {
+      notice(`SPIKE 2 VPX: ${problem}`, { kind: 'problem' });
+      return;
+    }
+    const name = (table || '').split('\\').pop().replace(/\.vpx$/i, '');
+    const open = () => {
+      const t = app.tables.find((x) => x.path.toLowerCase() === (table || '').toLowerCase());
+      if (t) openTable(t.id);
+    };
+    notice(`${name} plays through SPIKE 2 VPX with your Stern card.`, { kind: 'done', action: { label: 'Open it', run: open } });
+  });
   // a machine's first start, unseen, before its first game in VPX
   await listen('vpx-first-start', (e) => notice(`Starting ${e.payload}’s machine for the first time, which takes a few seconds. The game follows.`, { kind: 'info' }));
   await listen('player-ended', (e) => {
@@ -1246,7 +1342,10 @@ export const VPS_TAGS = [
 export function tagsOf(t) {
   const out = [];
   // what plays it: VPX, or Future Pinball (a page waiting for its table file, neither yet)
-  if (!t.waiting) out.push(t.format === 'fp' ? { label: 'FP', kind: 'format', title: 'A Future Pinball table, played in Future Pinball' } : { label: 'VPX', kind: 'format', title: 'A Visual Pinball X table, played in VPX' });
+  // (each in its own colour, as the settings pages' tags: `fmt`)
+  if (!t.waiting) out.push(t.format === 'fp' ? { label: 'FP', kind: 'format', fmt: 'fp', title: 'A Future Pinball table, played in Future Pinball' } : { label: 'VPX', kind: 'format', fmt: 'vpx', title: 'A Visual Pinball X table, played in VPX' });
+  // a table SPIKE 2 VPX has prepared: the Stern game's own program beside VPX, from the user's card
+  if (t.spike2) out.push({ label: 'SPIKE 2', kind: 'format', fmt: 'spike2', title: 'Played through SPIKE 2 VPX, which runs Stern’s own program for the game beside VPX' });
   if (t.holds.backglass) out.push({ label: 'B2S', kind: 'has', title: 'Its backglass file' });
   if (t.holds.rom) out.push({ label: 'ROM', kind: 'has', title: 'Its ROM' });
   if (t.holds.pupPack) out.push({ label: 'PUP', kind: 'has', title: 'Its PinUP pack' });

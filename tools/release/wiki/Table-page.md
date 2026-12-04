@@ -12,7 +12,7 @@ For a table with achievements, PLAY says whether it plays **Hardcore**, as its a
 
 ## The VPX it plays with
 
-Tables play in the VPX Settings › Library chooses: VPX 10.9, or VPX 10.8.0 where both are in your library (see [Settings](Settings#library)). To play one table in VPX 10.8.0 while the rest play in 10.9, choose **Play it with VPX 10.8.0** in its **…** menu. Its achievements then count once each game is over, as VPX 10.8.0 takes no add-ons. Its page then says **Plays with VPX 10.8.0, for this table alone**, with **Play it with Settings › Library's VPX again**.
+Tables play in the VPX Settings › Library chooses: VPX 10.9, or VPX 10.8.0 where both are in your library (see [Settings](Settings#library)). To play one table in VPX 10.8.0 while the rest play in 10.9, choose **VPX 10.8.0** in **Play this table with**, at the top of **What it holds**: each build has its own choice there. Its achievements then count once each game is over, as VPX 10.8.0 takes no add-ons. Its page then says **Plays with VPX 10.8.0, for this table alone**, with **Play it with Settings › Library's VPX again**. For the tables SPIKE 2 VPX supports, **Play this table with** also offers it: see [SPIKE 2](SPIKE-2).
 
 The same choice is offered where a table stops in VPX 10.9: on its test, and in the notes after a game. Each newer VPX build your library gets tries such a table again by itself, out of sight. Once one plays there, its page says **It plays in VPX 10.9.0 now**: **Play it with VPX 10.9.0**, or **Keep VPX 10.8.0** until a newer build tries it again. See [Playing](Playing#which-vpx-plays-it).
 
@@ -48,13 +48,13 @@ Its name, maker, year, type, version and authors, from VPS, with its players, bo
 
 Every file it plays with, each checked: its table file, backglass, ROM, PinUP pack, AltSound pack, color DMD, POV, physics, settings, script and achievement packs.
 
-- **Its builds:** where the library shows a table with several table files once, a tab for each sits at the top: see [Your library](Your-library#a-table-with-several-table-files). A table file saved twice is asked about here too.
+- **Its builds:** where the library shows a table with several table files once, a tab for each sits at the top: see [Your library](Your-library#a-table-with-several-table-files). A table file saved twice is asked about here too. **Play this table with**, under the tabs, chooses what plays each build. **Duplicate** on a tab's right-click (**Duplicate it** for a table with one build) copies the build with its own files into a build of its own, to play with another VPX.
 - **Show** opens a file's folder. For something missing, **Find** looks for it among VPS's files.
 - **The backglass row:** its file, how many more are kept beside it with **Change…**, and **Score display…**: see [Its backglass](#its-backglass).
 - **The B2S Pro backglass row:** a B2S Pro backglass (`.B2SPro`) named as the table, beside its `.directb2s`. It plays only where B2S Pro is installed, before the `.directb2s`; VPX's own backglass add-on and B2S Server play the `.directb2s`.
 - **The ROM row:** its check, file by file, and **Change** to choose another ROM. See [ROM machines](ROM-machines).
 - **More than one version:** the PinUP pack, AltSound, Color DMD, POV, physics and settings rows say how many versions there are, and **Change…** picks the one that plays: see [Several versions of a pack or file](#several-versions-of-a-pack-or-file).
-- **The PinUP pack row:** its layout, **Layout…** and an **Enable** switch that turns the pack off for this table alone. A pack there under a name its script doesn't ask for says **Named wrong**, and **Fix** renames it (**Rename it**). A pack renamed for this table has **Undo rename**. See [PinUP packs](PinUP-packs).
+- **The PinUP pack row:** its layout, **Layout…**, **Score display…** (the score display in the pack's backglass box: see [Score displays](Score-displays#over-the-backglass)) and an **Enable** switch that turns the pack off for this table alone. A pack there under a name its script doesn't ask for says **Named wrong**, and **Fix** renames it (**Rename it**). A pack renamed for this table has **Undo rename**. See [PinUP packs](PinUP-packs).
 - **The AltSound row:** its pack's check, and **Listen** for a pack made from its ROM. For a machine without one, **Make one from its ROM…** See [AltSound](AltSound).
 - **The Color DMD row:** its coloring, and **Color it…** to color the machine's display yourself. See [Score displays](Score-displays#color-dmds).
 - **The Achievements rows:** each of its packs, with how many you've earned of it, or **Add a pack…** where it has none. Its bin deletes the pack for good, after asking. See [Achievements](Achievements#deleting-a-pack).

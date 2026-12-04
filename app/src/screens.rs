@@ -59,6 +59,9 @@ impl Screen {
 static NAMES_PLACES: AtomicBool = AtomicBool::new(false);
 /// Whether the VPX found places a backglass's score display only in its own menu (`OVERLAY_BY_HAND_FROM`).
 static OVERLAY_BY_HAND: AtomicBool = AtomicBool::new(false);
+/// Whether the VPX found has the PinUP add-on that draws the score display where a pack's displays
+/// file places it (`library::pup_displays::FROM_BUILD`).
+static PUP_PLACES: AtomicBool = AtomicBool::new(false);
 
 /// The first VPX build whose B2S add-on has no setting placing a backglass's score display by
 /// itself (`[Plugin.B2S]` `BackglassDMDOverlay`, `ScoreViewDMDOverlay`): each backglass's is placed
@@ -71,12 +74,19 @@ pub fn overlay_by_hand() -> bool {
     OVERLAY_BY_HAND.load(Ordering::Relaxed)
 }
 
+/// Whether the VPX found draws the score display where a PinUP pack's displays file places it
+/// (placed on a table page's PinUP pack, Score display…).
+pub fn pup_places() -> bool {
+    PUP_PLACES.load(Ordering::Relaxed)
+}
+
 /// The VPX found for the library noted, for how its settings name a screen.
 pub fn note_vpx(layout: &::library::plan::Layout) {
     let vpx = ::library::vpx::find(layout);
     let names = vpx.as_ref().is_some_and(|v| v.version >= [10, 8, 1, vpi_settings::DISPLAY_IDS_FROM]);
     NAMES_PLACES.store(names, Ordering::Relaxed);
     OVERLAY_BY_HAND.store(vpx.as_ref().is_some_and(|v| v.version >= [10, 8, 1, OVERLAY_BY_HAND_FROM]), Ordering::Relaxed);
+    PUP_PLACES.store(vpx.as_ref().is_some_and(|v| v.version >= [10, 8, 1, ::library::pup_displays::FROM_BUILD]), Ordering::Relaxed);
 }
 
 /// A screen's own name: a second of one name is told apart in our list (`<name> (2)`) and nowhere
@@ -289,6 +299,9 @@ pub struct ScreensView {
     /// The VPX found places a backglass's score display only in its own menu, backglass by
     /// backglass: the page's choices for it are ignored there.
     pub overlay_by_hand: bool,
+    /// The VPX found names a screen with its place (build 5515 on), so two screens of one name are
+    /// told apart; an earlier one finds the first of that name alone.
+    pub names_places: bool,
 }
 
 /// VPX's supersampling as the settings have it, VPX's default where they don't or can't be read.
@@ -329,7 +342,7 @@ pub fn load() -> Result<ScreensView, String> {
         })
         .collect();
     let supersampling = supersampling(&entries);
-    Ok(ScreensView { screens, settings, set, missing, file: path.display().to_string(), exists, supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed) })
+    Ok(ScreensView { screens, settings, set, missing, file: path.display().to_string(), exists, supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed), names_places: NAMES_PLACES.load(Ordering::Relaxed) })
 }
 
 /// What the settings say, by the player's own rules, its defaults for what they leave out.
@@ -527,7 +540,7 @@ pub fn load_for_table(table: &std::path::Path) -> Result<ScreensView, String> {
     entries.extend(vpi_settings::parse_ini(&read_text(&file)));
     let settings = settings_of(&entries, &screens);
     let supersampling = supersampling(&entries);
-    Ok(ScreensView { screens, settings, set: Vec::new(), missing: BTreeMap::new(), file: file.display().to_string(), exists: file.exists(), supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed) })
+    Ok(ScreensView { screens, settings, set: Vec::new(), missing: BTreeMap::new(), file: file.display().to_string(), exists: file.exists(), supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed), names_places: NAMES_PLACES.load(Ordering::Relaxed) })
 }
 
 /// The page's settings for one table written into its own file, only what differs from what it

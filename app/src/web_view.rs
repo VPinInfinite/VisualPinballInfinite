@@ -2,7 +2,8 @@
 //! shown inside the app's window over the panel, as a browser shows it. The user signs in on the
 //! site's own page and stays so, in a browser profile of the app's own, apart from its screens' — the
 //! app never sees what's typed there. Its downloads go into a folder of their own beside the user's
-//! downloads, waiting to be imported through the drop window, which sorts them by table.
+//! downloads, waiting to be imported through the drop window, which sorts them by table. A download
+//! under way can be cancelled, from its task or its row among those waiting (`handles`).
 //!
 //! The page reaches none of the app's commands — a page from another site gets none unless a
 //! capability names its site, and none does — and it can't load the app's own pages (`*.localhost`).
@@ -19,6 +20,9 @@ pub const LABEL: &str = "web";
 
 /// The downloads under way: where each goes, the address it came from, its task in the tasks bar.
 static DOWNLOADING: Mutex<Vec<(PathBuf, String, crate::tasks::Running)>> = Mutex::new(Vec::new());
+
+/// The downloads under way the user cancelled, by where each was going, until each has ended.
+static CANCELLED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The pages a Get opened, each with the VPS machine it was for: a download from one is that
 /// machine's.
@@ -161,7 +165,14 @@ pub async fn web_show(app: AppHandle, window: tauri::Window, url: String, game: 
             }
             let _ = on_load.emit("web-page", Page { url: payload.url().to_string(), loading });
         });
-    window.add_child(builder, at, size).map_err(|e| e.to_string())?;
+    let view = window.add_child(builder, at, size).map_err(|e| e.to_string())?;
+    // each download's own handle kept as it begins, which can cancel it
+    view.with_webview(|platform| {
+        if let Err(e) = handles::follow(platform) {
+            eprintln!("the panel's downloads can't be cancelled: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -242,6 +253,12 @@ fn download(app: &AppHandle, inbox: &Path, event: DownloadEvent<'_>) -> bool {
             }
             let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
             let task = crate::tasks::begin(app, format!("Downloading {name}"), 0);
+            let (on, going_to) = (app.clone(), to.clone());
+            task.stoppable(move || {
+                if let Err(e) = cancel(&on, &going_to) {
+                    eprintln!("{}: not cancelled: {e}", going_to.display());
+                }
+            });
             DOWNLOADING.lock().unwrap().push((to.clone(), url.to_string(), task));
             let _ = app.emit("inbox", list(app).unwrap_or_default());
             progress(to, name);
@@ -254,9 +271,16 @@ fn download(app: &AppHandle, inbox: &Path, event: DownloadEvent<'_>) -> bool {
                 at.map(|i| going.remove(i))
             };
             let name = done.as_ref().and_then(|(to, _, _)| to.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // the user's cancel, told as that rather than as a download that failed
+            let cancelled = done.as_ref().is_some_and(|(to, _, _)| {
+                let mut stopped = CANCELLED.lock().unwrap();
+                let was = stopped.contains(to);
+                stopped.retain(|p| p != to);
+                was
+            });
             // its task gone with it
             drop(done);
-            let _ = app.emit("web-download", Downloaded { name, success });
+            let _ = app.emit("web-download", Downloaded { name, success, cancelled });
             let _ = app.emit("inbox", list(app).unwrap_or_default());
             true
         }
@@ -334,6 +358,116 @@ fn in_words(bytes: u64) -> String {
 struct Downloaded {
     name: String,
     success: bool,
+    /// Ended by the user's cancel.
+    cancelled: bool,
+}
+
+/// A download under way cancelled, as its task or its row asks: the browser told to stop it, on the
+/// window's thread, where its handle is kept. Its task and its row go as it ends (`download`'s
+/// Finished), and the screens are told it was cancelled; where it can't be, that it goes on.
+fn cancel(app: &AppHandle, to: &Path) -> Result<(), String> {
+    if !DOWNLOADING.lock().unwrap().iter().any(|(p, _, _)| p == to) {
+        return Err("It has finished downloading already.".into());
+    }
+    CANCELLED.lock().unwrap().push(to.to_path_buf());
+    let (on, to) = (app.clone(), to.to_path_buf());
+    app.run_on_main_thread(move || {
+        if !handles::stop(&to) {
+            CANCELLED.lock().unwrap().retain(|p| *p != to);
+            let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let _ = on.emit("web-download-goes-on", name);
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// A download under way cancelled from its row among those waiting to be imported.
+#[tauri::command]
+pub fn inbox_cancel(app: AppHandle, name: String) -> Result<(), String> {
+    // a name of the folder's own: one plain name, never `..` or a drive
+    let mut parts = Path::new(&name).components();
+    if !matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None)) {
+        return Err("That isn't a download under way.".into());
+    }
+    cancel(&app, &inbox(&app)?.join(&name))
+}
+
+/// Each download's own handle, which can cancel it: WebView2's, kept as the download begins, on the
+/// window's thread, where it's used. The browser's own handler for downloads — the one that names
+/// where each goes (`download`) — keeps none of them.
+#[cfg(windows)]
+mod handles {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    use webview2_com::DownloadStartingEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, ICoreWebView2_4, ICoreWebView2DownloadOperation};
+    use windows::core::{Interface, PWSTR};
+
+    thread_local! {
+        /// The downloads begun, those ended let go as the next is looked for.
+        static GOING: RefCell<Vec<ICoreWebView2DownloadOperation>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The panel's downloads followed from now on, each one's handle kept as it begins. On the
+    /// window's thread, as Tauri hands the web view.
+    pub fn follow(view: tauri::webview::PlatformWebview) -> Result<(), String> {
+        let handler = DownloadStartingEventHandler::create(Box::new(|_, args| {
+            if let Some(args) = args {
+                // SAFETY: WebView2's own arguments, on its thread, for the length of the call
+                let operation = unsafe { args.DownloadOperation() }?;
+                GOING.with(|going| going.borrow_mut().push(operation));
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: the web view's own objects, used on its thread as Tauri hands it
+        unsafe {
+            view.controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_4>())
+                .and_then(|core| core.add_DownloadStarting(&handler, &mut token))
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    /// The download going to `to` cancelled; whether one was. On the window's thread.
+    pub fn stop(to: &Path) -> bool {
+        GOING.with(|going| {
+            let mut going = going.borrow_mut();
+            going.retain(|op| state(op) == Some(COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS));
+            let same = |p: &Path| p.as_os_str().to_string_lossy().eq_ignore_ascii_case(&to.as_os_str().to_string_lossy());
+            let Some(op) = going.iter().find(|op| going_to(op).is_some_and(|p| same(&p))) else { return false };
+            // SAFETY: the download's own handle, on its web view's thread
+            unsafe { op.Cancel() }.is_ok()
+        })
+    }
+
+    fn state(op: &ICoreWebView2DownloadOperation) -> Option<COREWEBVIEW2_DOWNLOAD_STATE> {
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        // SAFETY: the download's own handle, on its web view's thread
+        unsafe { op.State(&mut state) }.ok().map(|()| state)
+    }
+
+    /// Where it goes, as the browser was told when it began.
+    fn going_to(op: &ICoreWebView2DownloadOperation) -> Option<PathBuf> {
+        let mut path = PWSTR::null();
+        // SAFETY: the download's own handle, on its web view's thread; the text WebView2 hands over
+        // taken and freed by `take_pwstr`
+        unsafe { op.ResultFilePath(&mut path) }.ok()?;
+        Some(PathBuf::from(webview2_com::take_pwstr(path)))
+    }
+}
+
+#[cfg(not(windows))]
+mod handles {
+    pub fn follow(_: tauri::webview::PlatformWebview) -> Result<(), String> {
+        Err("downloads are cancelled on Windows only".into())
+    }
+
+    pub fn stop(_: &std::path::Path) -> bool {
+        false
+    }
 }
 
 /// `name` in `folder`, numbered as Windows numbers a copy where one of that name is there already.

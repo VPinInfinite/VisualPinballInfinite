@@ -44,6 +44,7 @@ mod pinup_screens;
 mod placement;
 mod play;
 mod popper_media;
+mod pup_displays;
 mod pup_packs;
 mod replies;
 mod report;
@@ -57,6 +58,7 @@ mod setup;
 mod shell;
 mod shot;
 mod sound;
+mod spike2;
 mod table_settings;
 mod tasks;
 mod tunes;
@@ -1259,6 +1261,40 @@ async fn dmd_place_find(app: AppHandle, id: String) -> Result<Option<::library::
     tauri::async_runtime::spawn_blocking(move || backglass_dmd::find_for(&path, rom.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// Whether the VPX that plays has the PinUP add-on that draws the score display where a pack's
+/// displays file places it, so a table page's PinUP pack offers Score display….
+#[tauri::command]
+fn pup_placeable() -> bool {
+    screens::pup_places()
+}
+
+/// A table's PinUP pack's backglass, drawn at the backglass window's size, for placing the score
+/// display over it by hand: its picture, its size, the place in it now, the DMD's shape.
+#[tauri::command]
+async fn pup_place_open(app: AppHandle, id: String) -> Result<pup_displays::ByHand, String> {
+    tauri::async_runtime::spawn_blocking(move || pup_displays::by_hand(&app, &id)).await.map_err(|e| e.to_string())?
+}
+
+/// Where the score display fits a table's PinUP pack's backglass: the box the pack names for it,
+/// else as VPX's "Detect position" finds a place; None where neither does.
+#[tauri::command]
+async fn pup_place_find(app: AppHandle, id: String) -> Result<Option<::library::backglass_dmd::Place>, String> {
+    tauri::async_runtime::spawn_blocking(move || pup_displays::find_for(&app, &id)).await.map_err(|e| e.to_string())?
+}
+
+/// A place for the score display set by hand, written into the table's PinUP pack's displays file
+/// (left, top, width and height in the backglass window's pixels).
+#[tauri::command]
+async fn pup_place_save(app: AppHandle, id: String, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || pup_displays::save(&app, &id, x, y, w, h)).await.map_err(|e| e.to_string())?
+}
+
+/// The score display taken off a table's PinUP pack's backglass.
+#[tauri::command]
+async fn pup_place_remove(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || pup_displays::remove(&app, &id)).await.map_err(|e| e.to_string())?
+}
+
 /// A place for the score display set by hand, written into the table's backglass file as VPX's menu
 /// writes one (left, top, width and height in the picture's own pixels).
 #[tauri::command]
@@ -1616,6 +1652,11 @@ fn main() {
             future_pinball::fp_state,
             future_pinball::fp_set_no_optimizations,
             future_pinball::fp_set_dmd,
+            spike2::spike2_state,
+            spike2::spike2_open,
+            spike2::spike2_prepare,
+            spike2::spike2_card_tables,
+            spike2::spike2_set_screen,
             record_media,
             vr::vr_state,
             vr::vr_set_program,
@@ -1692,6 +1733,11 @@ fn main() {
             dmd_place_open,
             dmd_place_find,
             dmd_place_save,
+            pup_placeable,
+            pup_place_open,
+            pup_place_find,
+            pup_place_save,
+            pup_place_remove,
             physics::physics_view,
             roms_page::rom_list,
             roms_page::rom_names,
@@ -1715,6 +1761,7 @@ fn main() {
             versions::version_remove,
             builds::build_apart,
             builds::build_add,
+            builds::build_duplicate,
             builds::builds_keep_both,
             alt_pictures::alt_pictures_copy,
             pause_menu::pause_menu_state,
@@ -1729,6 +1776,7 @@ fn main() {
             web_view::web_sign_out,
             web_view::inbox_list,
             web_view::inbox_remove,
+            web_view::inbox_cancel,
             web_view::inbox_show,
             pause_menu::pause_menu_guide_scroll,
             pause_menu::pause_menu_guide_hide,
@@ -1802,6 +1850,7 @@ fn main() {
             rom_effects,
             change_rom,
             tasks_now,
+            tasks::task_stop,
             rename_packs,
             save_wheel,
             prefs,

@@ -25,6 +25,7 @@ VPX's team hasn't released 10.9 yet: build 7053 is one of its automatic builds o
 
 - **Plays your tables in VPX itself.** PLAY starts VPX with the table: VPX 10.9, or VPX 10.8.0 beside it, chosen for all your tables or one at a time. A table that stops at start in 10.9 is offered 10.8.0, and is tried again by itself in each newer VPX build. Your `.vpx` files play as they are and are never changed.
 - **Future Pinball's tables too:** in your library beside VPX's, played in Future Pinball through BAM on your screens, with your sound outputs, keys and controller, the pause menu over them, their media recorded from the game, and their files put where Future Pinball reads them.
+- **Stern's SPIKE 2 games** through [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), Adam Bergh's open-source program, installed on its own: the tables it supports prepared with your own Stern card, by a choice on the table's page or a card dropped on the app, and played from your library with the pause menu.
 - **VR:** VPX's tables in a VR headset, through Meta Horizon Link, SteamVR, Virtual Desktop or another VR program, chosen in Settings › VR; the headset checked before a game, its resolution kept for each VR program, and the room you fitted kept from game to game. Every game, or one at a time with Play it in VR; Future Pinball's tables through BAM's VR.
 - **Achievements, live as you play:** goals to earn from achievement packs made by a table's author or anyone else, followed as the game plays in VPX 10.9 and announced on the backglass or the score display, with a sound through VPX's own speakers. Hardcore while the table plays as its author made it, Softcore otherwise; multiball goals, and goals from a table's own lights. An achievements editor makes them by clicking the table's own parts.
 - **A pause menu over every game:** started from the app, F12 or a controller's menu button pauses the game and shows the volume and a level for each part of the sound, the table's rules and instruction cards, its guide from Pinball Primer where the Spreadsheet links one, its controls and its achievements. In VPX 10.8.0 and Future Pinball too, without the volume and the levels.
@@ -84,6 +85,6 @@ GPL-3.0-or-later: see [LICENSE](LICENSE). Free for life: no price, no ads, no su
 
 ## About
 
-Made by VPinInfinite and Claude (Anthropic's AI). An independent project: not made by or affiliated with the Visual Pinball X team, Future Pinball's or BAM's makers, the Virtual Pinball Spreadsheet, Pinball Primer or any pinball maker. It's possible because they share their work. Machine names and artwork belong to their owners.
+Made by VPinInfinite and Claude (Anthropic's AI). An independent project: not made by or affiliated with the Visual Pinball X team, Future Pinball's, BAM's or SPIKE 2 VPX's makers, the Virtual Pinball Spreadsheet, Pinball Primer or any pinball maker. It's possible because they share their work. Machine names and artwork belong to their owners.
 
 Takedown requests go to vpininfinite@gmail.com: we'll change or remove anything a table's author or a rights holder asks us to.

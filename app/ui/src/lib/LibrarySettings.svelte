@@ -13,7 +13,7 @@
   import FolderLayout from './FolderLayout.svelte';
   import ForTag from './ForTag.svelte';
   import WebPanel from './WebPanel.svelte';
-  import { app, savePrefs, savePlaylists, newPlaylist, tagPlaylists, notice, setHidden, answerRatings, openWeb, closeWeb, vps as browser } from './store.svelte.js';
+  import { app, savePrefs, savePlaylists, newPlaylist, tagPlaylists, notice, setHidden, answerRatings, openWeb, closeWeb, openLink, vps as browser } from './store.svelte.js';
 
   function set(name, value) {
     app.prefs[name] = value;
@@ -170,6 +170,21 @@
   onDestroy(() => {
     if (browser.web?.from === 'fp') closeWeb();
   });
+
+  // SPIKE 2 VPX as the app finds it — where its installer put it — and the library's tables it has
+  // prepared; where it isn't found, its releases' page in the user's browser, looked for again once
+  // it's installed
+  let spike2 = $state(null);
+  const readSpike2 = () => invoke('spike2_state', { id: null }).then((s) => (spike2 = s)).catch(() => {});
+  onMount(readSpike2);
+  const openSpike2 = () => invoke('spike2_open').catch((e) => notice(String(e), { kind: 'problem' }));
+  // Stern's screen where Settings › Screens puts the score display, or where SPIKE 2 VPX's own
+  // settings place it
+  function setSpike2Screen(follow) {
+    invoke('spike2_set_screen', { follow })
+      .then(readSpike2)
+      .catch((e) => notice(String(e), { kind: 'problem' }));
+  }
   // DMD Extensions' mirror of its tables' score display, where it's set up beside Future Pinball
   async function setDmd(on) {
     try {
@@ -312,6 +327,58 @@
             <span><b>Its score display through DMD Extensions</b><span class="what">DMD Extensions, beside Future Pinball, started with each game: its virtual DMD shows where Settings › Screens puts the score display, and a real DMD panel shows it as DMD Extensions’ own settings say.</span></span>
           </label>
         {/if}
+      </div>
+    {/if}
+  </section>
+
+  <section class="part" aria-labelledby="lib-spike2">
+    <h2 id="lib-spike2" class="partname">SPIKE 2 VPX</h2>
+    <div class="block">
+      <h3 class="section-title">Where it is</h3>
+      {#if !spike2}
+        <p class="what" data-loading>Looking…</p>
+      {:else if spike2.folder}
+        <div class="folder">
+          <span class="flabel">SPIKE 2 VPX</span>
+          <span class="fpath" title={spike2.folder}>{spike2.folder}</span>
+          {#if spike2.version}<span class="ok">{spike2.version}</span>{/if}
+        </div>
+        {#if spike2.tables}
+          <p class="what">{spike2.tables === 1 ? 'One table in your library is' : `${spike2.tables} tables in your library are`} prepared for it, tagged SPIKE 2, {spike2.paired === spike2.tables ? (spike2.tables === 1 ? 'paired with its Stern card' : 'each paired with its Stern card') : `${spike2.paired} of them paired with ${spike2.paired === 1 ? 'its' : 'their'} Stern card`}. PLAY plays them through it, as its own settings have them: its sound and VR, set in its own window; Stern’s screen as below.</p>
+        {:else}
+          <p class="what">No table in your library is prepared for it yet. On the page of a table it supports, choose SPIKE 2 VPX in Play this table with, then your Stern card (its download’s zip, or its image): the copy it makes of the table is a build of its own, and plays from here.</p>
+        {/if}
+        {#if spike2.vpx}
+          <div class="folder">
+            <span class="flabel">The VPX it starts</span>
+            <span class="fpath" title={spike2.vpx}>{spike2.vpx}</span>
+            {#if !spike2.vpxDiffers}<span class="ok">The app’s own</span>{/if}
+          </div>
+          {#if spike2.vpxDiffers}
+            <p class="what warn">That isn’t the VPX this app plays tables with: SPIKE 2 games start in the one SPIKE 2 VPX’s own settings choose. Choose it there, in Open SPIKE 2 VPX.</p>
+          {/if}
+        {/if}
+        <div class="row">
+          <button type="button" class="btn small" onclick={openSpike2}>Open SPIKE 2 VPX</button>
+          <button type="button" class="btn small ghost" onclick={readSpike2}><Icon name="refresh" size={14} />Look again</button>
+        </div>
+      {:else}
+        <p class="what">SPIKE 2 VPX isn’t found on this PC. It plays Stern’s SPIKE 2 games in VPX, running the game’s own program beside VPX from your own copy of the game’s card; the app is its front end. It isn’t part of the app.</p>
+        <div class="row">
+          <button type="button" class="btn small" onclick={() => openLink(spike2.downloads)}><Icon name="download" size={14} />Its download page</button>
+          <button type="button" class="btn small ghost" onclick={readSpike2}><Icon name="refresh" size={14} />Look again</button>
+        </div>
+        <p class="what">Its installer asks for administrator rights and sets up WSL 2, Windows’ own Linux, which may want a restart. SPIKE 2 VPX is its makers’ own, free, installed by you.</p>
+      {/if}
+    </div>
+    {#if spike2?.folder}
+      <div class="block">
+        <h3 class="section-title">Stern’s screen</h3>
+        <div class="seg" role="radiogroup" aria-label="Stern’s screen">
+          <button type="button" role="radio" aria-checked={spike2.screenFollows} onclick={() => setSpike2Screen(true)}>Where the score display shows</button>
+          <button type="button" role="radio" aria-checked={!spike2.screenFollows} onclick={() => setSpike2Screen(false)}>As SPIKE 2 VPX places it</button>
+        </div>
+        <p class="what">A SPIKE 2 game shows Stern’s own screen beside VPX. Where the score display shows: before each game, the app sets it in SPIKE 2 VPX where Settings › Screens puts the score display in a window of its own. With the score display inside the table’s window, or off, SPIKE 2 VPX places it, as its own Cabinet Setup says (Open SPIKE 2 VPX). From VPX’s build 7092 on, SPIKE 2 VPX can draw it inside VPX’s own window instead.</p>
       </div>
     {/if}
   </section>
@@ -486,6 +553,7 @@
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .name { min-width: 190px; color: var(--fg-soft); font-size: 14px; }
   .what { color: var(--faint); font-size: 13px; margin: 0; }
+  .what.warn { color: var(--warn); }
   input[type='range'] { width: 280px; accent-color: var(--accent); }
   .seg { display: inline-flex; border: 1px solid var(--control-line); border-radius: 8px; overflow: hidden; }
   .seg button { height: 34px; padding: 0 14px; border: 0; background: var(--control); color: var(--fg-soft); font-size: 13px; }

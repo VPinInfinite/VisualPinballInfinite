@@ -128,6 +128,13 @@
   invoke('dmd_placeable')
     .then((v) => (dmdByHand = v))
     .catch(() => {});
+  // and over its PinUP pack's backglass, where VPX's own PinUP add-on draws it where the pack's
+  // displays file places it
+  let pupDmdOpen = $state(false);
+  let pupPlaceable = $state(false);
+  invoke('pup_placeable')
+    .then((v) => (pupPlaceable = v))
+    .catch(() => {});
   // an AltSound pack made from its ROM: whether one can be, asked as the page opens, and the window
   // asking first
   let altOffer = $state(null);
@@ -307,6 +314,16 @@
     // switched on or off in a VPX table's own settings file
     if (pack && tableById(id)?.format !== 'fp') invoke('table_pup', { id }).then(([on, usual]) => app.tableId === id && (pupOn = { on, usual })).catch(() => {});
   });
+
+  // a table SPIKE 2 VPX has prepared: where SPIKE 2 VPX is, and the card it pairs with this table,
+  // asked again as the library is read again (after a game, say)
+  let spike2 = $state(null);
+  $effect(() => {
+    const id = app.tableId;
+    spike2 = null;
+    if (tableById(id)?.spike2) invoke('spike2_state', { id }).then((s) => app.tableId === id && (spike2 = s)).catch(() => {});
+  });
+  const openSpike2 = () => invoke('spike2_open').catch((e) => notice(String(e), { kind: 'problem' }));
 
   async function undoPackRename(path) {
     try {
@@ -537,7 +554,7 @@
     const out = [];
     const match = t.guess ? ['VPS match to confirm', 'warn'] : t.onVps.game ? ['Matched on VPS', 'good'] : ['Not on VPS', 'none'];
     if (t.waiting) out.push({ icon: 'file', kind: 'Table', detail: 'Not here yet', note: 'Get one from Table files on VPS, or drop yours onto this page', state: 'Missing', look: 'warn', actions: [['Get it…', () => find('tables')]] });
-    else out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
+    else out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : t.spike2 ? 'Prepared by SPIKE 2 VPX, and played through it' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
     // a Future Pinball table: its backglass, BAM's settings for it, its saved games and its PinUP
     // pack (a PinEvent table's backglass and display), each where Future Pinball's own find it
     if (t.format === 'fp') {
@@ -625,7 +642,8 @@
     const name = fileName(h.pupPack);
     const setup = c?.layout ? ` · ${c.layout}` : c?.setup === 'own' ? ' · its own setup' : '';
     const detail = look === 'none' ? `${name}: ${c.text.charAt(0).toLowerCase()}${c.text.slice(1)}` : `${name}${setup}`;
-    const actions = [['Show', () => showFile(t, 'pupPack')], ...(c?.layouts ? [['Layout…', () => (layoutOpen = true)]] : []), ...changeVersions('pupPack')];
+    const place = pupPlaceable && look !== 'none' ? [['Score display…', () => (pupDmdOpen = true)]] : [];
+    const actions = [['Show', () => showFile(t, 'pupPack')], ...(c?.layouts ? [['Layout…', () => (layoutOpen = true)]] : []), ...place, ...changeVersions('pupPack')];
     const toggle = look !== 'none' && pupOn ? { on: pupOn.on, set: setPupOn } : null;
     // renamed here for this table: said, with the way back
     const renamed = t.pupRenamedFrom ? `Renamed from ${t.pupRenamedFrom} for this table; it may not fit it.` : '';
@@ -1040,13 +1058,11 @@
                 <button type="button" role="menuitem" onclick={() => (plMenu = true)}>Add to a playlist…</button>
                 {#if t.vpsLink}<button type="button" role="menuitem" onclick={() => { more = false; openLink(t.vpsLink); }}>Open on VPS’s site</button>{/if}
                 <!-- in a VR headset, this game alone: VPX 10.8.1 or newer's BGFX program, or BAM's VR -->
-                {#if !waiting && (fp || (!app.vpxOlder && t.playWith !== '10.8.0'))}<button type="button" role="menuitem" onclick={() => { more = false; play(t, null, 'vr'); }}>Play it in VR</button>{/if}
+                {#if !waiting && !t.spike2 && (fp || (!app.vpxOlder && t.playWith !== '10.8.0'))}<button type="button" role="menuitem" onclick={() => { more = false; play(t, null, 'vr'); }}>Play it in VR</button>{/if}
                 {#if !fp && !waiting}
                   <!-- VPX's own: a Future Pinball table is read and played by Future Pinball -->
                   <button type="button" role="menuitem" onclick={() => { more = false; inspect(t.id); }}>Open in the table inspector</button>
                   <button type="button" role="menuitem" onclick={() => { more = false; invoke('show_player_log').catch((e) => notice(String(e), { kind: 'problem' })); }}>Show VPX’s last log</button>
-                  {#if hasOlder && !t.playWith && !app.vpxOlder}<button type="button" role="menuitem" onclick={() => { more = false; playWith('10.8.0'); }}>Play it with VPX 10.8.0</button>{/if}
-                  {#if t.playWith}<button type="button" role="menuitem" onclick={() => { more = false; playWith(null); }}>Play it with Settings › Library’s VPX</button>{/if}
                 {/if}
                 <button type="button" role="menuitem" onclick={() => { more = false; app.report = { table: t }; }}>Report a problem with it…</button>
                 {#if !waiting}<button type="button" role="menuitem" onclick={() => { more = false; navigator.clipboard.writeText(t.path).then(() => notice('Its file’s place is copied.', { kind: 'done' })); }}>Copy where its file is</button>{/if}
@@ -1063,6 +1079,18 @@
         {#if fp}
           <!-- what plays it, where its own options are, and what of the app's is VPX's alone -->
           <div class="match none"><Icon name="help" size={18} /><span>A Future Pinball table, played in Future Pinball through BAM. Its own options (physics, lights, the camera) are in BAM’s menu during a game: press Q or ~. What the app does for VPX’s tables alone isn’t here: table settings, its script, tests and achievements. Its media are recorded from the game itself.</span></div>
+        {/if}
+        {#if t.spike2}
+          <!-- what plays it: SPIKE 2 VPX, the Stern game's own program beside VPX, from the user's card -->
+          {#if spike2 && !spike2.folder}
+            <div class="match warn"><Icon name="alert" size={18} /><span>Prepared by SPIKE 2 VPX, which isn’t on this PC: it plays Stern’s SPIKE 2 games beside VPX, from your own copy of the game’s card. <button type="button" class="link" onclick={() => openLink(spike2.downloads)}>Its download page</button></span></div>
+          {:else if spike2 && !spike2.card}
+            <div class="match warn"><Icon name="alert" size={18} /><span>Prepared by SPIKE 2 VPX, not yet paired with its Stern card: Choose its card… under What it holds.</span></div>
+          {:else if spike2 && !spike2.cardThere}
+            <div class="match warn"><Icon name="alert" size={18} /><span>SPIKE 2 VPX pairs it with the card {spike2.card}, which isn’t there any more: Change its card… under What it holds.</span></div>
+          {:else}
+            <div class="match none"><Icon name="play" size={18} /><span>Plays through SPIKE 2 VPX: Stern’s own program for the game runs beside VPX{spike2?.card ? `, from your card ${spike2.card}` : ''}. Its own settings — where the Stern LCD shows, its sound, VR — are in SPIKE 2 VPX.{#if spike2} <button type="button" class="link" onclick={openSpike2}>Open SPIKE 2 VPX</button>{/if}</span></div>
+          {/if}
         {/if}
         {#if t.scriptUpdate}
           <!-- updated since its script was changed here: its changes carried over to its new script, or not -->
@@ -1372,6 +1400,9 @@
 {/if}
 {#if t && dmdOpen}
   <DmdPlace {t} onclose={() => (dmdOpen = false)} />
+{/if}
+{#if t && pupDmdOpen}
+  <DmdPlace {t} pack onclose={() => (pupDmdOpen = false)} />
 {/if}
 {#if t && scriptOpen}
   <ScriptEditor

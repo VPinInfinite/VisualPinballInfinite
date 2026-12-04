@@ -1,9 +1,10 @@
 //! What the app is doing in the background, for the bar beside Add tables: each
 //! task's words and how far it's come, told to the screens (`tasks`) whenever it changes. A task
 //! may wait its turn (making media, one table at a time) and may have steps, each said done as it
-//! is (hovering shows every task queued and in progress).
+//! is (hovering shows every task queued and in progress). A task that can be stopped — a download —
+//! is stopped from its line in that list (`task_stop`).
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -20,6 +21,8 @@ pub struct Task {
     pub waiting: bool,
     /// What it goes through, in order, each done or not.
     pub steps: Vec<Step>,
+    /// Whether it can be stopped from the list (`task_stop`).
+    pub stoppable: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -29,9 +32,12 @@ pub struct Step {
     pub done: bool,
 }
 
-/// The tasks running, and the last ID given.
+/// What stops a task, by its ID.
+type Stops = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
+
+/// The tasks running, and the last ID given; what stops those that can be stopped.
 #[derive(Default)]
-pub struct Tasks(Mutex<(u64, Vec<Task>)>);
+pub struct Tasks(Mutex<(u64, Vec<Task>)>, Mutex<Stops>);
 
 /// A task running: told to the screens as it goes, and gone when it's dropped.
 pub struct Running {
@@ -55,7 +61,7 @@ fn queue(app: &AppHandle, label: impl Into<String>, of: u32, waiting: bool) -> R
         let mut t = tasks.0.lock().unwrap();
         t.0 += 1;
         let id = t.0;
-        t.1.push(Task { id, label: label.into(), done: 0, of, waiting, steps: Vec::new() });
+        t.1.push(Task { id, label: label.into(), done: 0, of, waiting, steps: Vec::new(), stoppable: false });
         id
     };
     tell(app);
@@ -114,12 +120,34 @@ impl Running {
             task.done = task.steps.iter().filter(|s| s.done).count() as u32;
         });
     }
+
+    /// Stopped from the list by `stop`, which ends it as it can: the task stays until it's dropped.
+    pub fn stoppable(&self, stop: impl Fn() + Send + Sync + 'static) {
+        self.app.state::<Tasks>().1.lock().unwrap().push((self.id, Arc::new(stop)));
+        self.change(|task| task.stoppable = true);
+    }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.app.state::<Tasks>().0.lock().unwrap().1.retain(|t| t.id != self.id);
+        let tasks = self.app.state::<Tasks>();
+        tasks.0.lock().unwrap().1.retain(|t| t.id != self.id);
+        tasks.1.lock().unwrap().retain(|(id, _)| *id != self.id);
         tell(&self.app);
+    }
+}
+
+/// A task stopped, as its line in the list asks.
+#[tauri::command]
+pub fn task_stop(app: AppHandle, id: u64) -> Result<(), String> {
+    // what stops it, taken out of the list's lock before it runs
+    let stop = app.state::<Tasks>().1.lock().unwrap().iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone());
+    match stop {
+        Some(stop) => {
+            stop();
+            Ok(())
+        }
+        None => Err("It has finished already.".into()),
     }
 }
 

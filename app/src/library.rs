@@ -353,11 +353,16 @@ pub fn remember_test(app: &AppHandle, path: &Path, tested: &Tested) {
 
 /// "Test it": the library's table `id` tested, its findings kept.
 pub fn test_table(app: &AppHandle, id: &str) -> Result<Tested, String> {
-    let (path, layout) = {
+    let (path, layout, spike2) = {
         let shared = app.state::<Shared>();
         let st = shared.0.lock().unwrap();
-        (st.tables.iter().find(|t| t.id == id).map(|t| t.path.clone()).ok_or("That table isn't in the library any more.")?, st.layout.clone())
+        let t = st.tables.iter().find(|t| t.id == id).ok_or("That table isn't in the library any more.")?;
+        (t.path.clone(), st.layout.clone(), t.read.spike2)
     };
+    // its game runs in SPIKE 2 VPX beside VPX, from the card it pairs with it: none for VPX alone
+    if spike2 {
+        return Err("Testing is for tables VPX plays by itself, and this one plays through SPIKE 2 VPX.".into());
+    }
     let tested = test_path(layout.as_ref(), &path)?;
     remember_test(app, &path, &tested);
     let _ = app.emit("library-changed", ());
@@ -968,6 +973,9 @@ pub struct TableView<'a> {
     pub id: &'a str,
     /// What plays it: `vpx`, or `fp` for a Future Pinball table, played in Future Pinball.
     pub format: &'static str,
+    /// Whether it plays through SPIKE 2 VPX, the Stern game's own program beside VPX, from the
+    /// user's card (`library::spike2`): a table SPIKE 2 VPX has prepared.
+    pub spike2: bool,
     /// Its table file's path in lower case, as the user's own lists keep it.
     pub key: String,
     pub path: &'a Path,
@@ -1378,6 +1386,7 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     TableView {
         id: &t.id,
         format: if ::library::future_pinball::is_table(&t.path) { "fp" } else { "vpx" },
+        spike2: t.read.spike2,
         key: key.clone(),
         path: &t.path,
         file: &t.stem,
@@ -1754,6 +1763,9 @@ pub struct Renames {
 pub fn layout_tables(st: &State) -> Vec<(PathBuf, Holds, String)> {
     st.tables
         .iter()
+        // a table SPIKE 2 VPX has prepared stays: it pairs the table with its card by its place, and
+        // keeps its system script beside it
+        .filter(|t| !t.read.spike2)
         .map(|t| {
             let folder = t.on_vps.game.as_deref().and_then(|g| vps_file_name(st, g).ok()).unwrap_or_else(|| t.stem.clone());
             (t.path.clone(), t.holds.clone(), folder)
@@ -1793,6 +1805,11 @@ pub fn vps_names(st: &State, id: &str, game: &str) -> Result<Renames, String> {
     // the rename follows VPX's files and the front ends' VPX lists
     if ::library::future_pinball::is_table(&t.path) {
         return Ok(Renames { name, files: Vec::new(), popper: None, blocked: Some("A Future Pinball table keeps its file's name: renaming for every program is for VPX's tables.".into()) });
+    }
+    // SPIKE 2 VPX finds the table it pairs with its card by the file's name and keeps its system
+    // script beside it
+    if t.read.spike2 {
+        return Ok(Renames { name, files: Vec::new(), popper: None, blocked: Some("A table SPIKE 2 VPX has prepared keeps its file's name: SPIKE 2 VPX pairs it with its card by that name.".into()) });
     }
     Ok(match ::library::rename::plan(&layout, &t.path, &name) {
         Ok(p) => {
@@ -2058,6 +2075,9 @@ fn civil(days: i64) -> (i64, u32, u32) {
 /// list kept first, in `Library\Kept`); the user's own moved with it; what was done remembered, to
 /// put back. Its new ID.
 pub fn overwrite_vps(st: &mut State, id: &str, game: String, file: Option<String>) -> Result<String, String> {
+    if st.tables.iter().any(|t| t.id == id && t.read.spike2) {
+        return Err("A table SPIKE 2 VPX has prepared keeps its file's name: SPIKE 2 VPX pairs it with its card by that name.".into());
+    }
     set_vps(st, id, game.clone(), file)?;
     let name = vps_file_name(st, &game)?;
     let layout = st.layout.clone().ok_or("The library isn't read yet.")?;

@@ -38,7 +38,7 @@ With one tile for each table, the tabs sit at the top of **What it holds** on th
 - **Not this table:** this table file becomes a table of its own (the notice has **Undo**).
 - **Add a build…:** puts another table file of your library with this table, for one VPS doesn't match to it.
 
-The heart, the stars and playlists go with the table; your plays and scores stay with each build. **Needs attention** still lists each table file on its own.
+The heart, the stars and playlists go with the table; your plays and scores stay with each build. **Needs attention** shows the table once, however many of its builds need a look, and its page marks each one that does.
 
 **A table file saved twice.** In either view, a table file that looks like another saved again (the same name but for a copy's mark, such as ` (1)` or ` - Copy`, and the same ROM) shows the triangle, and its page says it's **here twice**, with both files' sizes, dates and your plays side by side:
 
@@ -88,7 +88,7 @@ A machine's card opens a panel beside the cards: who designed it, every release 
 
 A file's **Get**, in the VPS browser or on a table's page, opens its page inside the app: VPUniverse's, VPForums' or wherever its authors released it. It's a browser of the app's own, with back, forward and **Load it again**. Sign in to a site there once and you stay signed in, apart from your usual browser: **Sign out** signs you out of every site shown there, and **In my browser** opens the page in your usual browser. The button at its left goes back to what showed before.
 
-What you download there goes into `Downloads\Visual Pinball Infinite`, the bar at the top showing how much has come, and then waits under **to import** at the top of the app, each download with the table it was got for. **Import all** puts them in place through the drop window (see [Adding tables](Adding-tables)), each dropped on its own table, and what's added leaves that folder for the Recycle Bin. The cross beside a download takes it out.
+What you download there goes into `Downloads\Visual Pinball Infinite`, the bar at the top showing how much has come, and then waits under **to import** at the top of the app, each download with the table it was got for. **Import all** puts them in place through the drop window (see [Adding tables](Adding-tables)), each dropped on its own table, and what's added leaves that folder for the Recycle Bin. The cross beside a download takes it out. A download still coming can be cancelled: **Cancel** on its row under **to import**, or on its task in the list of what runs in the background.
 
 ## Tools
 

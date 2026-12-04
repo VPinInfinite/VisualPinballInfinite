@@ -62,6 +62,6 @@ How frames reach the screen is on Settings › Picture, under **Display timing**
 ## When something's on the wrong screen
 
 - **Identify screens** shows which screen is which; then move the window on the map, or with **Arrange on your screens**.
-- The page warns of a window set for a screen that isn't connected (VPX puts it on the main screen meanwhile, as the map shows), and of a window set for one of two screens with the same name, which VPX can't tell apart.
+- The page warns of a window set for a screen that isn't connected (VPX puts it on the main screen meanwhile, as the map shows), and, where your VPX is older than 10.8.1's build 5515, of a window set for one of two screens with the same name, which that VPX can't tell apart: newer builds tell them apart by their place.
 - After a game, a table's page says when VPX couldn't find a screen your settings name and which one it used instead, with **Open Settings › Screens**.
 - A table with its own screens, or a preset, uses those: check its settings and its page.

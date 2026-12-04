@@ -869,6 +869,13 @@
       "what": "1: where DMD Extensions is set up beside Future Pinball (its program and FP Intercept's OpenGL32.dll), its mirror started with each game, its virtual DMD where Settings › Screens puts the score display; 0, not started."
     },
     {
+      "key": "Spike2Screen",
+      "label": "Stern's screen where the score display shows",
+      "kind": "bool",
+      "def": "1",
+      "what": "1: before each SPIKE 2 VPX game, Stern's screen set in SPIKE 2 VPX's own settings where Settings › Screens puts the score display in a window of its own; 0, left where SPIKE 2 VPX places it."
+    },
+    {
       "key": "VrProgram",
       "label": "The VR program VPX plays with",
       "kind": "string",

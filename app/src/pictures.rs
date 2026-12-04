@@ -107,6 +107,12 @@ fn resolve(st: &State, path: &str) -> Option<Source> {
             let t = st.tables.iter().find(|t| t.id == table)?;
             Some(Source::BackglassPicture(::library::backglass_dmd::playing_file(&t.path)?))
         }
+        // its PinUP pack's backglass as our player drew it at the backglass window's size, for
+        // placing the score display over it (`p<width>x<height>`)
+        ("k", table, Some(size)) if size.starts_with('p') => {
+            st.tables.iter().find(|t| t.id == table)?;
+            Some(Source::File(crate::pup_displays::served(table, size)?))
+        }
         // its backglasses, small, for choosing which plays: the one playing (0), B2S Pro's playing
         // (`p`), then those kept
         ("b", table, Some(n)) => {

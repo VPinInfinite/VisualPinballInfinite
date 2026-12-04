@@ -14,7 +14,7 @@ With VPX 10.9 in your library, a ROM machine VPX has never run starts once first
 ## Which VPX plays it
 
 - **The newest VPX in your library** plays your tables: VPX 10.9 where it's there. Where VPX 10.8.0 is there beside it, Settings › Library chooses which one plays, and **How they differ** there compares the two before you switch.
-- **One table on its own:** its page's **…** menu › **Play it with VPX 10.8.0**. Its page then says it plays with VPX 10.8.0 for that table alone, and **Play it with Settings › Library's VPX** puts it back.
+- **One table on its own:** on its page, **Play this table with** › **VPX 10.8.0**, each build on its own. Its page then says it plays with VPX 10.8.0 for that table alone, and **Play it with Settings › Library's VPX again** puts it back.
 - **A table that stops at start in VPX 10.9:** some older tables' scripts do something VPX 10.8.1 and newer no longer allow, and stop with an error as the table starts. After the game, its page says so and offers **Play it with VPX 10.8.0**, where 10.8.0 is in your library (see [After a game](#after-a-game)). Test it offers it too.
 - **ROM tables in VPX 10.8.0** play with the VPinMAME on your PC, not VPX 10.9's own PinMAME. Some newer tables need a newer VPinMAME than 10.8.0 came with: with it, their lights, ball and flippers stay off (Mystery Castle v2.4's). Play those in VPX 10.9.
 - **Tried again by itself:** each time a newer VPX build is in your library, the app tries the tables you set to play with 10.8.0 in it, out of sight and silent, one at a time and never while you play. Where one plays now, its page says so: **Play it with VPX 10.9.0**, or **Keep VPX 10.8.0**.

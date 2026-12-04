@@ -15,6 +15,7 @@ What the Virtual Pinball Spreadsheet (VPS) lists for a table:
 - manuals (`.pdf`) and read-mes;
 - pictures, videos and sounds for front ends: playfield, backglass, wheel, topper and the rest;
 - achievement packs, which are added at once (see [Achievements](Achievements#adding-a-pack));
+- a Stern SPIKE 2 game's card, handed to SPIKE 2 VPX (see [SPIKE 2](SPIKE-2#preparing-a-table));
 - VPUniverse's table patches (`.dif`);
 - where Future Pinball is installed, its tables (`.fpt`), the libraries they load (`.fpl`), and a table's own BAM settings (`.cfg`): see [Future Pinball](Future-Pinball#adding-its-files).
 

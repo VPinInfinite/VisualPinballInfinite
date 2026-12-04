@@ -703,13 +703,25 @@ pub fn split_display_id(value: &str) -> Option<(&str, i32, i32)> {
 
 /// The screen a window goes on (VPX's `Window::GetDisplayConfig`): the one
 /// named — by its name and place, as later builds name it, or by its name
-/// alone, as earlier ones did — else the main screen (else the first).
+/// alone, as earlier ones did — else the main screen (else the first). A
+/// screen named with its place is found by it among screens of one name,
+/// whose names in `displays` may be told apart (`tell_apart`) where VPX's
+/// aren't.
 pub fn pick_display<'a>(name: &str, displays: &'a [Display]) -> Option<&'a Display> {
     let primary = || displays.iter().find(|d| d.primary).or(displays.first());
     if let Some((n, x, y)) = split_display_id(name) {
-        return displays.iter().find(|d| d.name == n && d.x == x && d.y == y).or_else(primary);
+        return displays.iter().find(|d| d.x == x && d.y == y && (d.name == n || untold_name(&d.name, displays) == n)).or_else(primary);
     }
     displays.iter().find(|d| d.name == name).or_else(primary)
+}
+
+/// A screen's name as VPX gives it: a second of one name, told apart in
+/// `displays` as `<name> (2)` and on (`tell_apart`), has that name alone.
+fn untold_name<'a>(name: &'a str, displays: &[Display]) -> &'a str {
+    match name.rsplit_once(" (") {
+        Some((base, n)) if n.strip_suffix(')').and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n > 1) && displays.iter().any(|d| d.name == base) => base,
+        _ => name,
+    }
 }
 
 /// Screen settings naming a screen alone, as VPX wrote them before build 5515,
@@ -1223,6 +1235,12 @@ mod tests {
         d[1].name = "E24-28 (2)".into();
         assert_eq!(pick_display("E24-28 (2)", &d).unwrap().x, d[1].x);
         assert_eq!(pick_display("E24-28", &d).unwrap().x, d[0].x);
+        // as later builds name them, each by its place: the second's name as VPX gives it, without
+        // ours telling it apart
+        assert_eq!(pick_display(&display_id("E24-28", d[1].x, d[1].y), &d).unwrap().name, "E24-28 (2)");
+        assert_eq!(pick_display(&display_id("E24-28", d[0].x, d[0].y), &d).unwrap().name, "E24-28");
+        // a place neither has: the main screen, as VPX
+        assert!(pick_display("E24-28 [12345, 0]", &d).unwrap().primary);
     }
 
     #[test]

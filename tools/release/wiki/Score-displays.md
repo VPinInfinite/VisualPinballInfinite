@@ -26,6 +26,8 @@ The score display's own card, **Over a score panel**, does the same for a backgl
 
 **In VPX's own menu,** during a game: Plugin Settings › B2S › Edit, then the table's backglass file, with its X and Y position, width and height. A place you set there stays where you put it.
 
+**Over a PinUP pack's backglass.** Some PinUP packs, laid out for two screens, leave a box on their backglass for the score display. VPX 10.9's own PinUP add-on shows it there where the pack's `displays.pup` file places it. **Score display…** on a table's PinUP pack row shows the pack's backglass as it plays, at your backglass window's size (drawing it takes a few seconds), with the box where the pack has one for it. Move and size it as above; **Find its box** looks for the place again, and **Save** writes it into the pack's `displays.pup`, kept as it came the first time. VPX shows it there from the table's next game, over the pack's backglass; **Take it off** takes it away again. It needs VPX's own PinUP add-on (Settings › Library › Its add-ons): the classic PinUP Player places a score display by its own settings. VPX's own menu edits the same file during a game.
+
 ## How it looks
 
 VPX draws it, in its own looks. **Score view layouts** (Settings › Picture) are VPX's layouts for the score display's window. Older machines' segment displays have eight looks of VPX's, from neon plasma to LEDs, each with its lit and unlit colors, brightness and glow in Settings › Picture › **Segment displays**; a table chooses the look its displays use. **The DMD made smoother** sharpens it for big screens with ScaleFX, MMPX, xBRZ or Super-xBR; it's off, as in VPX.

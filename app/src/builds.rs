@@ -276,6 +276,71 @@ pub fn build_add(app: AppHandle, shared: TauriState<'_, Shared>, id: String, to:
     Ok(())
 }
 
+/// The files of a table's own beside it that a copy of it takes along, named for it as VPX and B2S
+/// find them: its settings, POV, script, physics, backglass and the backglass's screen file.
+const OWN_FILES: [&str; 6] = ["ini", "pov", "vbs", "vpp", "directb2s", "res"];
+
+/// A name for a copy of the table file `stem` in `dir`: `<stem> (copy)`, else `(copy 2)` and on,
+/// none of its files there already.
+fn copy_name(dir: &std::path::Path, stem: &str) -> String {
+    (1..)
+        .map(|n| if n == 1 { format!("{stem} (copy)") } else { format!("{stem} (copy {n})") })
+        .find(|name| !std::iter::once("vpx").chain(OWN_FILES).any(|ext| dir.join(format!("{name}.{ext}")).exists()))
+        .unwrap_or_default()
+}
+
+/// The table file `id` copied, with its own files beside it, as another build of its table — to be
+/// played with another VPX than the first, say. The copy is named for it with `(copy)`, put with
+/// it, and the library read again; its path.
+#[tauri::command]
+pub async fn build_duplicate(app: AppHandle, id: String) -> Result<String, String> {
+    let (path, of, spike2) = {
+        let shared = tauri::Manager::state::<Shared>(&app);
+        let st = shared.0.lock().unwrap();
+        let t = st.tables.iter().find(|t| t.id == id).ok_or("That table isn't in the library any more.")?;
+        (t.path.clone(), key(&t.path), t.read.spike2)
+    };
+    if ::library::future_pinball::is_table(&path) {
+        return Err("A Future Pinball table plays in Future Pinball alone: there's nothing to play its copy with.".into());
+    }
+    if spike2 {
+        return Err("SPIKE 2 VPX made this build and pairs it with its card: duplicate the build it was made from.".into());
+    }
+    let copied = tauri::async_runtime::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+        let dir = path.parent().ok_or("That table file has no folder.")?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).ok_or("That table file has no name.")?;
+        let name = copy_name(dir, &stem);
+        let to = dir.join(format!("{name}.vpx"));
+        let mut made = Vec::new();
+        for ext in std::iter::once("vpx").chain(OWN_FILES) {
+            let from = dir.join(format!("{stem}.{ext}"));
+            if !from.is_file() {
+                continue;
+            }
+            let into = dir.join(format!("{name}.{ext}"));
+            if let Err(e) = std::fs::copy(&from, &into) {
+                // nothing left half made
+                for m in &made {
+                    let _ = std::fs::remove_file(m);
+                }
+                return Err(format!("{}: {e}", into.display()));
+            }
+            made.push(into);
+        }
+        Ok(to)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    {
+        let shared = tauri::Manager::state::<Shared>(&app);
+        let mut st = shared.0.lock().unwrap();
+        st.user.builds_with.insert(key(&copied), of);
+        st.user.save()?;
+    }
+    crate::library::start(app);
+    Ok(copied.display().to_string())
+}
+
 /// The table file `id` and the one that looks like it saved twice kept as builds of their own:
 /// neither asked about again.
 #[tauri::command]

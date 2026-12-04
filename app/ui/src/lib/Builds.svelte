@@ -9,7 +9,7 @@
   // Above them, in either view, a table file that looks like this one saved twice: which to keep.
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
-  import { app, buildsOf, buildLabel, combined, notice, openTable, shownBuild, tableById, versionOrder } from './store.svelte.js';
+  import { app, buildsOf, buildLabel, combined, notice, openTable, problems, shownBuild, tableById, versionOrder } from './store.svelte.js';
 
   let { t } = $props();
 
@@ -29,6 +29,62 @@
   const inVr = $derived(vrChosen ?? vrAuto ?? shown);
   function setVr(id) {
     call('build_vr', id ? { id, on: true } : { id: t.id, on: false });
+  }
+
+  // what plays this build: Settings › Library's VPX, or VPX 10.8.0 beside it, chosen for this table
+  // file alone; or SPIKE 2 VPX, for a build it has prepared — or one made with the user's Stern
+  // card from this one, offered where SPIKE 2 VPX is on the PC and its own maps prepare the table. A Future
+  // Pinball table plays in Future Pinball alone.
+  const hasOlder = $derived(app.vpxInstalled.some((v) => v.line === '10.8.0') && app.vpxInstalled.some((v) => v.addons));
+  const newerLine = $derived(app.vpxInstalled.find((v) => v.addons)?.line ?? app.vpxMadeForLine);
+  const ownPlayer = $derived(t.format !== 'fp' && !t.waiting);
+  // SPIKE 2 VPX as it is, for this build: offered where its own maps prepare this table for a
+  // Stern game's card
+  let s2 = $state(null);
+  $effect(() => {
+    const id = t.id;
+    s2 = null;
+    if (t.format !== 'fp') invoke('spike2_state', { id }).then((s) => t.id === id && (s2 = s)).catch(() => {});
+  });
+  const offerSpike2 = $derived(!t.spike2 && !!s2?.folder && !!s2?.fits?.length);
+  // made again after a choice that makes another build, so it shows what plays this one again
+  let withKey = $state(0);
+  async function playWith(value) {
+    if (value === 'spike2') {
+      withKey++;
+      await withCard();
+      return;
+    }
+    const line = value || null;
+    call('set_play_with', { id: t.id, line }, () =>
+      notice(line ? `${buildLabel(t)} plays with VPX ${line} from now on. Its achievements count once each game is over, as VPX ${line} takes no add-ons.` : `${buildLabel(t)} plays with the VPX Settings › Library chooses again.`, { kind: 'done' }),
+    );
+  }
+  // the user's Stern card, chosen in Windows' picker and imported by SPIKE 2 VPX: this build
+  // prepared with it (a build of its own), or another card for a build it has prepared
+  async function withCard() {
+    try {
+      const began = await invoke('spike2_prepare', { id: t.id });
+      if (began) notice(t.spike2 ? `Changing ${t.short}’s Stern card in SPIKE 2 VPX: the tasks list shows how it’s going.` : `Preparing ${t.short} with your Stern card in SPIKE 2 VPX: the tasks list shows how it’s going. The copy it makes becomes a build of its own.`, { kind: 'info' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+
+  // a build copied, from its tab's right-click: to play it with another VPX than the first
+  let menu = $state(null);
+  function openMenu(e, b) {
+    e.preventDefault();
+    menu = { x: e.clientX, y: e.clientY, b };
+  }
+  async function duplicate(b) {
+    menu = null;
+    try {
+      const path = await invoke('build_duplicate', { id: b.id });
+      notice(`A copy of ${buildLabel(b)} is a build of its own now: ${path.split('\\').pop()}.`, { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
   }
 
   // a table file put in by hand: the library's others, by name
@@ -107,14 +163,26 @@
 {/if}
 
 {#if many || (combined() && adding)}
-  <div class="tabs" role="tablist" aria-label="Its builds">
-    {#each builds as b (b.id)}
-      <button type="button" role="tab" class="tab" aria-selected={b.id === t.id} onclick={() => b.id !== t.id && openTable(b.id)}>
-        <b>{#if b.mainBuild}<Icon name="star" size={13} fill />{/if}{buildLabel(b)}{#if MADE[b.madeFor]}<span class="made">{MADE[b.madeFor]}</span>{/if}</b>
-        <small>{[b.rom, lastPlayed?.id === b.id ? 'played last' : '', b.mainBuild ? 'main build' : '', inVr && inVr.id === b.id && inVr.id !== shown?.id ? 'plays in VR' : ''].filter(Boolean).join(' · ') || b.file}</small>
-      </button>
-    {/each}
-    <button type="button" class="tab add" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a build…</button>
+  <div class="tabsrow">
+    <div class="tabs" role="tablist" aria-label="Its builds">
+      {#each builds as b (b.id)}
+        <button type="button" role="tab" class="tab" aria-selected={b.id === t.id} onclick={() => b.id !== t.id && openTable(b.id)} oncontextmenu={(e) => openMenu(e, b)}>
+          <b>{#if b.mainBuild}<Icon name="star" size={13} fill />{/if}{buildLabel(b)}{#if MADE[b.madeFor]}<span class="made">{MADE[b.madeFor]}</span>{/if}{#if problems(b).length}<span class="needs" title={problems(b).map((p) => p.text).join('\n')}><Icon name="alert" size={13} width={2.4} /></span>{/if}</b>
+          <small>{[b.rom, lastPlayed?.id === b.id ? 'played last' : '', b.mainBuild ? 'main build' : '', inVr && inVr.id === b.id && inVr.id !== shown?.id ? 'plays in VR' : ''].filter(Boolean).join(' · ') || b.file}</small>
+        </button>
+      {/each}
+      <button type="button" class="tab add" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a build…</button>
+    </div>
+    {#if many}
+      <!-- the build it plays in VR: one choice for the table, across its builds -->
+      <div class="vr" title={inVr && inVr.id !== shown?.id ? `In VR, it plays in place of ${buildLabel(shown)}, the build its tile plays. A build you open on its own tab plays itself.` : 'In VR, it plays the build its tile plays, as on the screens.'}>
+        <label for="builds-in-vr">In VR, play</label>
+        <select id="builds-in-vr" class="select" value={vrChosen?.id ?? ''} onchange={(e) => setVr(e.currentTarget.value)}>
+          <option value="">Automatic: {buildLabel(vrAuto ?? shown)}{vrAuto ? ', its VR edition' : ''}</option>
+          {#each builds as b (b.id)}<option value={b.id}>{buildLabel(b)}{MADE[b.madeFor] ? ` (${MADE[b.madeFor]})` : ''}</option>{/each}
+        </select>
+      </div>
+    {/if}
   </div>
   <div class="this">
     <span class="soft">{t.file}</span>
@@ -123,21 +191,46 @@
       <button type="button" class="btn small ghost" title="Show this table file as a table of its own" onclick={apart}>Not this table</button>
     {/if}
   </div>
-  {#if many}
-    <div class="vr">
-      <label for="builds-in-vr">In VR, play</label>
-      <select id="builds-in-vr" class="select" value={vrChosen?.id ?? ''} onchange={(e) => setVr(e.currentTarget.value)}>
-        <option value="">Automatic: {buildLabel(vrAuto ?? shown)}{vrAuto ? ', its VR edition' : ''}</option>
-        {#each builds as b (b.id)}<option value={b.id}>{buildLabel(b)}{MADE[b.madeFor] ? ` (${MADE[b.madeFor]})` : ''}</option>{/each}
-      </select>
-      <span class="soft">{inVr && inVr.id !== shown?.id ? `In VR, it plays in place of ${buildLabel(shown)}, the build its tile plays. A build you open on its own tab plays itself.` : 'In VR, it plays the build its tile plays, as on the screens.'}</span>
-    </div>
-  {/if}
 {:else if combined()}
   <div class="this solo">
     <button type="button" class="btn small ghost" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a build…</button>
+    {#if ownPlayer && !t.spike2}<button type="button" class="btn small ghost" title="A copy of this table file, a build of its own: to play it with another VPX" onclick={() => duplicate(t)}><Icon name="layers" size={14} />Duplicate it</button>{/if}
   </div>
 {/if}
+
+{#if ownPlayer}
+  <!-- what plays this build: its own choice, each build's -->
+  <div class="with">
+    <label for="play-with">Play this table with</label>
+    {#key withKey}
+      <select id="play-with" class="select" value={t.spike2 ? 'spike2' : (t.playWith ?? '')} disabled={t.spike2} onchange={(e) => playWith(e.currentTarget.value)}>
+        {#if t.spike2}
+          <option value="spike2">SPIKE 2 VPX</option>
+        {:else}
+          <option value="">VPX {newerLine}</option>
+          {#if (hasOlder && !app.vpxOlder) || t.playWith === '10.8.0'}<option value="10.8.0">VPX 10.8.0</option>{/if}
+          {#if offerSpike2}<option value="spike2">SPIKE 2 VPX, with your Stern card…</option>{/if}
+        {/if}
+      </select>
+    {/key}
+    {#if t.spike2}
+      <span class="soft">{s2?.card ? `With your Stern card, ${s2.card}.` : s2 && !s2.folder ? 'SPIKE 2 VPX isn’t on this PC.' : s2 ? 'Not paired with its Stern card yet.' : ''}</span>
+      {#if s2?.folder}<button type="button" class="btn small ghost" onclick={withCard}>{s2.card ? 'Change its card…' : 'Choose its card…'}</button>{/if}
+    {:else}
+      <span class="soft">{t.playWith ? 'For this build alone, over Settings › Library’s VPX.' : 'Settings › Library’s VPX, as every table plays.'}</span>
+    {/if}
+  </div>
+{/if}
+
+{#if menu}
+  <!-- a build's tab right-clicked: what's done with that build (Esc closes it too) -->
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="shade" role="presentation" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+  <div class="ctx" role="menu" style="left: {menu.x}px; top: {menu.y}px">
+    <button type="button" role="menuitem" disabled={menu.b.spike2 || menu.b.format === 'fp'} title={menu.b.spike2 ? 'SPIKE 2 VPX made this build: duplicate the one it was made from' : menu.b.format === 'fp' ? 'A Future Pinball table plays in Future Pinball alone' : 'A copy of this table file, a build of its own: to play it with another VPX'} onclick={() => duplicate(menu.b)}><Icon name="layers" size={14} />Duplicate</button>
+  </div>
+{/if}
+<svelte:window onkeydown={(e) => menu && e.key === 'Escape' && (menu = null)} />
 
 {#if adding}
   <form class="adding" onsubmit={(e) => { e.preventDefault(); add(); }}>
@@ -173,10 +266,25 @@
   .tab[aria-selected='true'] { color: var(--fg); border-bottom-color: var(--accent); }
   .tab:hover { color: var(--fg); }
   .tab .made { margin-left: 2px; padding: 1px 7px; border-radius: 999px; background: #242a4e; color: #cdd1fb; font-size: 11px; font-weight: 600; }
-  .vr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -4px 0 12px; }
-  .vr label { font-size: 13px; color: var(--muted); }
-  .vr select { max-width: 420px; min-width: 0; }
-  .vr .soft { flex: 1 1 260px; min-width: 0; }
+  /* a build that needs a look, as its tile's triangle */
+  .tab b .needs { display: inline-flex; margin-left: 2px; }
+  .tab b .needs :global(svg) { color: var(--warn); }
+  /* the tabs, and at their right the one choice made across the table's builds */
+  .tabsrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 16px; border-bottom: 1px solid var(--panel-line); margin: 2px 0 8px; }
+  .tabsrow .tabs { flex: 1 1 360px; min-width: 0; border-bottom: 0; margin: 0; }
+  .vr { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px auto; min-width: 0; }
+  .vr label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .vr select { max-width: 340px; min-width: 0; }
+  /* what plays the build open */
+  .with { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -4px 0 12px; }
+  .with label { font-size: 13px; color: var(--muted); }
+  .with select { max-width: 360px; min-width: 0; }
+  .with .soft { min-width: 0; }
+  .shade { position: fixed; inset: 0; z-index: 40; }
+  .ctx { position: fixed; z-index: 41; min-width: 170px; padding: 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
+  .ctx button { appearance: none; background: none; border: 0; border-radius: 6px; padding: 7px 10px; color: var(--fg); font: inherit; font-size: 13px; text-align: left; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .ctx button:hover:not(:disabled) { background: var(--hover, rgba(255, 255, 255, 0.06)); }
+  .ctx button:disabled { color: var(--muted); cursor: default; }
   .tab.add { flex-direction: row; align-items: center; gap: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
   .this { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; }
   .this .soft { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

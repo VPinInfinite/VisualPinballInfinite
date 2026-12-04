@@ -1168,46 +1168,83 @@ enum Window {
     Topper,
 }
 
-/// What a screens file shows where.
-pub fn shows_of(screens: &str) -> Shows {
-    // each screen by its number: shown or not, and the screen it's placed in
-    let mut lines: BTreeMap<i32, (bool, Option<i32>)> = BTreeMap::new();
-    for line in screens.lines() {
-        let f = csv_line(line);
-        let Some(n) = f.first().and_then(|n| n.trim().parse::<i32>().ok()) else { continue };
-        if f.len() < 6 {
-            continue;
+/// One screen of a screens file: shown or not, the screen it's placed on, its description and
+/// its place there (`CustomPos`: left, top, width and height in hundredths).
+struct ScreenLine {
+    shown: bool,
+    placed: Option<i32>,
+    name: String,
+    at: Option<[f32; 4]>,
+}
+
+/// A screens file's screens by their numbers, placed on one another.
+struct Tree {
+    lines: BTreeMap<i32, ScreenLine>,
+}
+
+impl Tree {
+    fn of(screens: &str) -> Tree {
+        let mut lines: BTreeMap<i32, ScreenLine> = BTreeMap::new();
+        for line in screens.lines() {
+            let f = csv_line(line);
+            let Some(n) = f.first().and_then(|n| n.trim().parse::<i32>().ok()) else { continue };
+            if f.len() < 6 {
+                continue;
+            }
+            let shown = matches!(f[5].trim().to_ascii_lowercase().as_str(), "show" | "forceon" | "forcepop" | "forceback" | "forcepopback");
+            let custom = f.get(7).map(|p| csv_line(p)).filter(|p| p.len() >= 5);
+            let source = custom.as_ref().and_then(|p| p[0].trim().parse::<i32>().ok());
+            let placed = source.filter(|s| *s != n && (0..99).contains(s));
+            // VPX's add-on places a screen by its numbers only from a source it lays out itself
+            let at = custom.filter(|_| source.is_some_and(|s| (0..99).contains(&s))).and_then(|p| {
+                let v = |i: usize| p[i].trim().parse::<f32>().ok().filter(|v| v.is_finite());
+                Some([v(1)?, v(2)?, v(3)?, v(4)?])
+            });
+            lines.insert(n, ScreenLine { shown, placed, name: f.get(1).map(|d| d.trim().to_string()).unwrap_or_default(), at });
         }
-        let shown = matches!(f[5].trim().to_ascii_lowercase().as_str(), "show" | "forceon" | "forcepop" | "forceback" | "forcepopback");
-        let placed = f.get(7).map(|p| csv_line(p)).filter(|p| p.len() >= 5).and_then(|p| p[0].trim().parse::<i32>().ok()).filter(|s| *s != n && (0..99).contains(s));
-        lines.insert(n, (shown, placed));
+        // a window's own screen the file places others on but leaves out itself: made by the
+        // table's script as it starts the pack (PinUP's `Init`), showing nothing of its own
+        let placed_on: Vec<i32> = lines.values().filter_map(|l| l.placed).filter(|p| [0, 1, 2, 5, 6].contains(p)).collect();
+        for p in placed_on {
+            lines.entry(p).or_insert(ScreenLine { shown: false, placed: None, name: String::new(), at: None });
+        }
+        Tree { lines }
     }
-    // a window's own screen the file places others on but leaves out itself: made by the table's
-    // script as it starts the pack (PinUP's `Init`), showing nothing of its own
-    let placed_on: Vec<i32> = lines.values().filter_map(|(_, p)| *p).filter(|p| [0, 1, 2, 5, 6].contains(p)).collect();
-    for p in placed_on {
-        lines.entry(p).or_insert((false, None));
+
+    /// A screen's parent: the one it's placed on, where the file has it.
+    fn parent(&self, n: i32) -> Option<i32> {
+        self.lines.get(&n).and_then(|l| l.placed).filter(|p| self.lines.contains_key(p))
     }
-    // a screen's parent: the one it's placed on, where the file has it
-    let parent = |n: i32| lines.get(&n).and_then(|(_, p)| *p).filter(|p| lines.contains_key(p));
-    let under = |mut k: i32, root: i32| {
-        for _ in 0..=lines.len() {
+
+    fn under(&self, mut k: i32, root: i32) -> bool {
+        for _ in 0..=self.lines.len() {
             if k == root {
                 return true;
             }
-            match parent(k) {
+            match self.parent(k) {
                 Some(p) => k = p,
                 None => return false,
             }
         }
         false
-    };
-    let usable = |n: i32| {
-        lines.contains_key(&n)
-            && !(parent(n).is_some() && !lines.keys().any(|&k| parent(k) == Some(n)))
-            && lines.iter().any(|(&k, &(shown, _))| shown && under(k, n))
-    };
-    let roots = [(Window::Backglass, [2, 6].into_iter().find(|&n| usable(n))), (Window::Score, [5, 1].into_iter().find(|&n| usable(n))), (Window::Topper, Some(0).filter(|&n| usable(n)))];
+    }
+
+    fn usable(&self, n: i32) -> bool {
+        self.lines.contains_key(&n)
+            && !(self.parent(n).is_some() && !self.lines.keys().any(|&k| self.parent(k) == Some(n)))
+            && self.lines.iter().any(|(&k, l)| l.shown && self.under(k, n))
+    }
+
+    /// The screen VPX's add-on draws the backglass window from: 2, else 6.
+    fn backglass_root(&self) -> Option<i32> {
+        [2, 6].into_iter().find(|&n| self.usable(n))
+    }
+}
+
+/// What a screens file shows where.
+pub fn shows_of(screens: &str) -> Shows {
+    let tree = Tree::of(screens);
+    let roots = [(Window::Backglass, tree.backglass_root()), (Window::Score, [5, 1].into_iter().find(|&n| tree.usable(n))), (Window::Topper, Some(0).filter(|&n| tree.usable(n)))];
     let mut out = Shows::default();
     for (window, root) in roots {
         let Some(root) = root else { continue };
@@ -1215,13 +1252,42 @@ pub fn shows_of(screens: &str) -> Shows {
             Window::Backglass => {
                 out.backglass = true;
                 // the score display's screen placed on it
-                out.score_on_backglass = lines.iter().any(|(&k, &(shown, _))| shown && (k == 1 || k == 5) && k != root && under(k, root));
+                out.score_on_backglass = tree.lines.iter().any(|(&k, l)| l.shown && (k == 1 || k == 5) && k != root && tree.under(k, root));
             }
             Window::Score => out.score = true,
             Window::Topper => out.topper = true,
         }
     }
     out
+}
+
+/// The pack's own box for the score display on its backglass, where its screens file has one: a
+/// screen named for the DMD — its full-DMD screen aside, which plays the pack's own videos — placed
+/// on the backglass window's screen, those shown first, in a `width` × `height` window as VPX's
+/// add-on lays it out (every screen under the window's own in hundredths of the window, as
+/// `PUPScreen::SetBounds` hands each the window's bounds): left, top, width and height. None where
+/// it names none, or only one as big as the window.
+pub fn score_box(screens: &str, width: i32, height: i32) -> Option<[i32; 4]> {
+    let tree = Tree::of(screens);
+    let root = tree.backglass_root()?;
+    let for_dmd = |name: &str| {
+        let n = name.to_ascii_lowercase();
+        n.contains("dmd") && !n.contains("full")
+    };
+    let (w, h) = (width as f32, height as f32);
+    let mut boxes: Vec<(bool, [i32; 4])> = tree
+        .lines
+        .iter()
+        .filter(|&(&k, l)| k != root && for_dmd(&l.name) && tree.under(k, root))
+        .filter_map(|(_, l)| {
+            let [x, y, bw, bh] = l.at?;
+            // VPX's `PUPCustomPos::ScaledRect`
+            let r = [(x / 100.0 * w) as i32, (y / 100.0 * h) as i32, (bw / 100.0 * w) as i32, (bh / 100.0 * h) as i32];
+            (r[2] > 0 && r[3] > 0 && (r[2] < width * 95 / 100 || r[3] < height * 95 / 100)).then_some((l.shown, r))
+        })
+        .collect();
+    boxes.sort_by_key(|(shown, _)| !shown);
+    boxes.first().map(|(_, r)| *r)
 }
 
 /// What a layout would show, from the screens file it puts at the pack's top: None for one that
@@ -1464,6 +1530,21 @@ mod tests {
         // screens of a pack's own numbers placed on the windows' screens, which its table's script makes
         let own = format!("{HEAD}13,Topper,,,0,ForceOn,,\"0,0,0,100,100\"\r\n15,\"Backglass Videos\",,,0,ForceBack,,\"2,3,6,93.6,83.4\"\r\n16,FULLDMD,,,0,ForceBack,,\"5,0,0,100,100\"\r\n");
         assert_eq!(shows_of(&own), Shows { backglass: true, score: true, topper: true, score_on_backglass: false });
+    }
+
+    #[test]
+    fn a_packs_own_box_for_the_score_display_on_its_backglass() {
+        // a screen named for the DMD placed low on the backglass, as two-screen layouts leave one
+        let two = format!("{HEAD}2,Backglass,,,0,ForceBack,,\"2,12.8,13.6,74.5,74.3\"\r\n11,Bg1,,,0,ForceBack,,\"2,13,10,74,71.6\"\r\n13,Dmd-Text,,,0,ForceBack,,\"2,29.5,82,41,18\"\r\n1,DMD-TEXT,,,0,off,,\"2,29.5,82,41,18\"\r\n");
+        assert_eq!(score_box(&two, 1920, 1080), Some([566, 885, 787, 194]));
+        // the full DMD's videos placed on it are the pack's own, not a box for the score display
+        let full = format!("{HEAD}2,Backglass,,,0,Show,,\r\n5,FullDMD,,,0,ForceBack,,\"2,21.5,41.5,57,55.5\"\r\n");
+        assert_eq!(score_box(&full, 1920, 1080), None);
+        // one shown first, an off one where none shows; none on another window's screen
+        let off = format!("{HEAD}2,Backglass,,,0,Show,,\r\n13,BGdmdText,,,0,off,,\"2,30,80,40,20\"\r\n");
+        assert_eq!(score_box(&off, 1000, 1000), Some([300, 800, 400, 200]));
+        let elsewhere = format!("{HEAD}2,Backglass,,,0,Show,,\r\n5,Score,,,0,Show,,\r\n12,DMD BG Video,,,0,ForcePopBack,,\"5,14.4,13.6,71.2,68.6\"\r\n");
+        assert_eq!(score_box(&elsewhere, 1920, 1080), None);
     }
 
     #[test]

@@ -277,7 +277,9 @@ fn union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
 /// transparency left out, as VPX decodes a backglass file's pictures (stb_image's channels as the
 /// file has them) — with its width and height. None for one VPX hands add-ons in another form
 /// (grey alone), or one that can't be read.
-fn pixels(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+/// A picture's pixels, red, green and blue, rows from the top, with its width and height; None for
+/// a picture of greys alone, or one that can't be read.
+pub fn pixels(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let image = image::load_from_memory(bytes).ok()?;
     if matches!(image.color(), image::ColorType::L8 | image::ColorType::L16) {
         return None;

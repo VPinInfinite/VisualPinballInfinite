@@ -619,6 +619,16 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             _ => Err("That's for VPX's tables, and this one plays in Future Pinball.".into()),
         };
     }
+    // a table SPIKE 2 VPX has prepared: played through its own launcher, with the card it pairs
+    // with it, as its own settings have it (in VR where its Enable VR is ticked)
+    let spike2 = shared.0.lock().unwrap().tables.iter().find(|t| t.id == id && t.read.spike2).map(|t| t.path.clone());
+    if let Some(path) = spike2 {
+        return match run {
+            Run::Play(_) => crate::spike2::play_table(app, id, &path),
+            Run::Vr => Err("SPIKE 2 VPX plays its games in VR itself: tick Enable VR beside Play in its Games, then play it here.".into()),
+            _ => Err("That's for tables VPX plays by itself, and this one plays through SPIKE 2 VPX.".into()),
+        };
+    }
     // the ROM its script asks for not here, and another of its machine that is: that one played
     if let Some((from, to)) = crate::library::use_usable_rom(app, id) {
         let name = {

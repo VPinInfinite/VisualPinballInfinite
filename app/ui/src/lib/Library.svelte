@@ -17,7 +17,8 @@
 
   // the tables shown: all but those hidden, which only the Hidden smart playlist shows; a table with
   // more than one table file once, as the build it shows, where Settings › Library says so (`V`:
-  // every table file, for Needs attention, which is about files)
+  // every table file; Needs attention, which is about files, shows each table once too, as a build
+  // of it that needs a look, its page's tabs marking each build that does)
   const all = $derived(app.tables);
   const V = $derived(all.filter((t) => !t.hiddenTable));
   const T = $derived(oneEach(V));
@@ -52,11 +53,11 @@
     { id: 'rated', label: 'Top rated', icon: 'star', list: rated },
     { id: 'played', label: 'Recently played', icon: 'clock', list: played },
     { id: 'added', label: 'Recently added', icon: 'inbox', list: recentlyAdded },
-    { id: 'attention', label: 'Needs attention', icon: 'alert', list: V.filter(needsAttention) },
+    { id: 'attention', label: 'Needs attention', icon: 'alert', list: oneEach(V.filter(needsAttention)) },
   ]);
 
   // Needs attention's own groups, those with tables
-  const attentionAll = $derived(PROBLEM_KINDS.map(([kind, label]) => ({ id: `attention:${kind}`, label, list: V.filter((t) => problems(t).some((p) => p.kind === kind)) })));
+  const attentionAll = $derived(PROBLEM_KINDS.map(([kind, label]) => ({ id: `attention:${kind}`, label, list: oneEach(V.filter((t) => problems(t).some((p) => p.kind === kind))) })));
   const attention = $derived(attentionAll.filter((g) => g.list.length));
   const misnamed = $derived(V.filter((t) => t.holds.pupMisnamed));
   let renaming = $state(false);
@@ -169,6 +170,15 @@
   const STEP = 72;
   let limit = $state(FIRST);
   let growing = 0;
+  /** More tiles each frame until every table's is drawn; nothing while that's so already. */
+  function grow() {
+    if (growing || limit >= app.tables.length) return;
+    const more = () => {
+      limit += STEP;
+      growing = limit < app.tables.length ? requestAnimationFrame(more) : 0;
+    };
+    growing = requestAnimationFrame(more);
+  }
   $effect(() => {
     void app.pick;
     void app.query;
@@ -176,14 +186,19 @@
     void app.has.length;
     untrack(() => {
       cancelAnimationFrame(growing);
+      growing = 0;
       limit = FIRST;
-      const more = () => {
-        limit += STEP;
-        if (limit < app.tables.length) growing = requestAnimationFrame(more);
-      };
-      growing = requestAnimationFrame(more);
+      grow();
     });
-    return () => cancelAnimationFrame(growing);
+    return () => {
+      cancelAnimationFrame(growing);
+      growing = 0;
+    };
+  });
+  // the library's tables come in after the page first shows, as the app starts: drawn on from the
+  // tiles there, which had stopped with no tables to draw
+  $effect(() => {
+    if (app.tables.length > untrack(() => limit)) untrack(grow);
   });
   // the library's first tiles shown, told in the app's log with the time since it started
   let told = false;

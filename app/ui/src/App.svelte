@@ -24,6 +24,7 @@
   import ReportProblem from './lib/ReportProblem.svelte';
   import RemoveTable from './lib/RemoveTable.svelte';
   import RatingsAsk from './lib/RatingsAsk.svelte';
+  import Spike2Card from './lib/Spike2Card.svelte';
   import UnsavedAsk from './lib/UnsavedAsk.svelte';
   import CabinetMode from './lib/CabinetMode.svelte';
   import PauseMenu from './lib/PauseMenu.svelte';
@@ -338,6 +339,7 @@
   {#if app.report}<ReportProblem table={app.report.table} open={app.report.open ?? null} list={!!app.report.list} onclose={() => (app.report = null)} />{/if}
   {#if app.removing}<RemoveTable t={app.removing} onclose={() => (app.removing = null)} />{/if}
   {#if app.askRatings}<RatingsAsk />{/if}
+  {#if app.spike2Card}<Spike2Card />{/if}
   {#if guard.ask}<UnsavedAsk />{/if}
   {#if app.cabinet}<CabinetMode />{/if}
   {#if app.pauseTest !== null}<PauseMenu test={app.pauseTest} />{/if}

@@ -339,6 +339,22 @@ mod tests {
     }
 
     #[test]
+    fn a_backglass_on_the_second_of_two_screens_of_one_name_goes_there() {
+        // a TV for the playfield and two monitors of one model, the second told apart in our list
+        // alone; VPX's settings name each with its place, as its builds from 5515 do
+        let screens = vec![screen(1, "TV", 0, 3840, 2160), screen(2, "Monitor", 3840, 1920, 1080), screen(3, "Monitor (2)", 5760, 1920, 1080)];
+        let numbers = vec![((0, 0), 2), ((3840, 0), 3), ((5760, 0), 1)];
+        let entries = vpi_settings::parse_ini(
+            "[Player]\nPlayfieldDisplay = TV [0, 0]\nPlayfieldFullScreen = 1\n[Backglass]\nBackglassOutput = 1\nBackglassDisplay = Monitor [5760, 0]\nBackglassFullScreen = 1\n[ScoreView]\nScoreViewOutput = 1\nScoreViewDisplay = Monitor [3840, 0]\nScoreViewWndX = 516\nScoreViewWidth = 878\nScoreViewHeight = 494\n",
+        );
+        let s = crate::screens::settings_of(&entries, &screens);
+        let on = |id: &str| s.windows.iter().find(|w| w.id == id).map(|w| w.screen.clone());
+        assert_eq!((on("backglass").as_deref(), on("scoreView").as_deref()), (Some("Monitor (2)"), Some("Monitor")));
+        let place = place_of(&s, &screens, &numbers).unwrap();
+        assert_eq!((place.screen, place.backglass), (1, Rect { x: 0, y: 0, width: 1920, height: 1080 }));
+    }
+
+    #[test]
     fn b2s_servers_second_window_is_left_where_its_own_settings_put_it() {
         let (screens, numbers) = laptop();
         let s = settings(vec![

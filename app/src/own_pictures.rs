@@ -253,7 +253,7 @@ pub fn make(table: &Path, id: &str, wanted: &Wanted, warm_up: bool, done: &dyn F
 }
 
 /// Our player started out of the user's way: no console window, below the user's own programs.
-fn quiet(command: &mut Command) -> &mut Command {
+pub(crate) fn quiet(command: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

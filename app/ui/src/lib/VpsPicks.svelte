@@ -101,7 +101,7 @@
     const p = profile();
     const now = Date.now();
     const scored = vps.machines
-      .filter((m) => m.formats.includes('VPX') && !m.mine)
+      .filter((m) => m.formats.includes('VPX') && !m.mine && !have.has(m.id) && !gotten.has(m.id))
       .map((m) => ({ m, ...score(m, p, now) }))
       .sort((a, b) => b.s - a.s)
       .slice(0, 160)
@@ -120,9 +120,12 @@
     savePrefs();
   }
 
-  // the list kept, those since added to the library left out; the first made once the library and
-  // VPS's list are read
-  const picks = $derived((app.prefs.vpsPicks?.picks || []).map((x) => ({ ...x, m: byId.get(x.id) })).filter((x) => x.m && !x.m.mine));
+  // the list kept, those since added to the library left out — told by the library as it is now, as
+  // VPS's list's own mark is only as new as its last reading — and those with a download waiting for
+  // import; the first made once the library and VPS's list are read
+  const have = $derived(new Set(app.tables.filter((t) => t.onVps?.sure && t.onVps.game).map((t) => t.onVps.game)));
+  const gotten = $derived(new Set(vps.inbox.map((w) => w.game).filter(Boolean)));
+  const picks = $derived((app.prefs.vpsPicks?.picks || []).map((x) => ({ ...x, m: byId.get(x.id) })).filter((x) => x.m && !x.m.mine && !have.has(x.id) && !gotten.has(x.id)));
   $effect(() => {
     if (!app.prefs.vpsPicks && app.loaded && vps.machines.length && romsThere) pick();
   });

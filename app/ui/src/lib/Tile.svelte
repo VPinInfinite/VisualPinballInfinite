@@ -53,7 +53,7 @@
       {/if}
       {#if tags.length}
         <div class="tags">
-          {#each tags as g (g.label)}<span class="tag {g.kind}" title={g.title}>{g.label}</span>{/each}
+          {#each tags as g (g.label)}<span class="tag {g.kind} {g.fmt ?? ''}" title={g.title}>{g.label}</span>{/each}
           {#if more.length}<span class="tag more" title={more.map((g) => g.label).join(', ')}>+{more.length}</span>{/if}
         </div>
       {/if}
@@ -118,6 +118,11 @@
   .tag { padding: 2px 7px; border-radius: 5px; background: var(--tag-bg); color: var(--tag-fg); font-size: 11px; font-weight: 600; }
   .tag.ach { background: rgba(255, 198, 92, 0.14); color: #ffc65c; }
   .tag.vps { background: var(--mark-bg); color: var(--mark-fg); }
+  /* what plays it, in the settings pages' tags' colours (ForTag), SPIKE 2 VPX's its own; an edge
+     drawn inside, so no tag grows */
+  .tag.vpx { background: var(--tag-bg); color: var(--tag-fg); box-shadow: inset 0 0 0 1px #333b6a; }
+  .tag.fp { background: #3a2616; color: #ffb779; box-shadow: inset 0 0 0 1px #6a4120; }
+  .tag.spike2 { background: #2c1f3d; color: #d3a8ff; box-shadow: inset 0 0 0 1px #4d3470; }
   .tag.more { background: none; color: var(--muted); padding: 2px 3px; }
   /* PLAY over the picture, shown when the tile is pointed at */
   .over {

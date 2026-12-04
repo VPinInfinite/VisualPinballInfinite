@@ -56,6 +56,10 @@ pub struct Read {
     /// Whether VPX shows its VR room by itself in VR, the table made for VR and the screens alike.
     #[serde(default)]
     pub vr_by_itself: bool,
+    /// Whether it plays through SPIKE 2 VPX (`table::ScriptFacts::spike2`), from the user's card in
+    /// place of a ROM.
+    #[serde(default)]
+    pub spike2: bool,
     /// Why it couldn't be read.
     pub error: Option<String>,
 }
@@ -89,8 +93,9 @@ pub struct Remembered {
 /// not taken for its DMD's; 10: whether it plays a PinUP pack; 11: a ROM table whose script loads
 /// PinMAME naming no version; 12: the global physics set it plays; 13: whether the backglass server
 /// is its machine's controller; 14: a DMD folder its script shows nothing from left out; 15: a VR
-/// room told from the table file; 16: names from the script made folders' only where each is plain).
-const VERSION: u32 = 16;
+/// room told from the table file; 16: names from the script made folders' only where each is plain;
+/// 17: a table played through SPIKE 2 VPX told from its script, needing no ROM).
+const VERSION: u32 = 17;
 
 impl Remembered {
     /// The default place: `Library\tables.json` in the player's data folder.
@@ -255,6 +260,7 @@ pub fn scan(folder: &Path, remembered: &mut Remembered, mut progress: impl FnMut
                 read.saved_under = facts.saved_under;
                 read.uses_pup = facts.uses_pup;
                 read.b2s_controller = facts.b2s_controller;
+                read.spike2 = facts.spike2;
                 read.physics_set = facts.physics_set;
                 read.vr_room = facts.vr.room;
                 read.vr_by_itself = facts.vr.by_itself;
@@ -275,6 +281,7 @@ pub fn scan(folder: &Path, remembered: &mut Remembered, mut progress: impl FnMut
             read.saved_under = s.saved_under;
             read.uses_pup = s.uses_pup;
             read.b2s_controller = s.b2s_controller;
+            read.spike2 = s.spike2;
         }
     }
     remembered.tables = found.iter().map(|(p, r)| (key(p), r.clone())).collect();

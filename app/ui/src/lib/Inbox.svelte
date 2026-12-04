@@ -1,7 +1,8 @@
 <script>
   // What's downloaded in the VPS browser's panel, waiting to be imported, in the top bar on every
   // screen while there's anything: how many, those still downloading, and a list with Import (the
-  // drop window, each file to the table it was got for) and each one taken out, to the Recycle Bin.
+  // drop window, each file to the table it was got for), each one taken out, to the Recycle Bin, and
+  // each still downloading cancelled.
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
   import { vps, notice, importWaiting } from './store.svelte.js';
@@ -18,6 +19,10 @@
 
   function remove(w) {
     invoke('inbox_remove', { name: w.name }).then((l) => (vps.inbox = l)).catch((e) => notice(String(e), { kind: 'problem' }));
+  }
+  // its row goes as the download ends
+  function cancel(w) {
+    invoke('inbox_cancel', { name: w.name }).catch((e) => notice(String(e), { kind: 'problem' }));
   }
   function importAll() {
     open = false;
@@ -40,7 +45,11 @@
           <div class="item">
             <span class="name" title={w.name}>{w.name}</span>
             <span class="size">{w.downloading ? 'Downloading…' : size(w.size)}</span>
-            {#if !w.downloading}<button type="button" class="btn icon ghost small" aria-label="Take {w.name} out" title="Take it out (to the Recycle Bin)" onclick={() => remove(w)}><Icon name="x" size={14} /></button>{/if}
+            {#if w.downloading}
+              <button type="button" class="btn ghost small" aria-label="Cancel downloading {w.name}" title="Cancel the download" onclick={() => cancel(w)}>Cancel</button>
+            {:else}
+              <button type="button" class="btn icon ghost small" aria-label="Take {w.name} out" title="Take it out (to the Recycle Bin)" onclick={() => remove(w)}><Icon name="x" size={14} /></button>
+            {/if}
           </div>
         {/each}
       </div>
