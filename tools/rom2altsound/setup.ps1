@@ -1,7 +1,7 @@
 # Builds rom2altsound (BSD-3-Clause, by Sylvain Gargasson) from source at the release we follow, for
 # the app's AltSound packs made from a table's own ROM. It plays every sound command of a ROM's sound
 # board through PinMAME, built into it from its author's fork (Le-Syl21/pinmame, branch
-# bsmt2000-lle; PinMAME's terms: BSD-3-Clause for new code, the old MAME terms for the rest), and
+# rom2altsound-0.8; PinMAME's terms: BSD-3-Clause for new code, the old MAME terms for the rest), and
 # writes each sound out as a ready AltSound pack. It runs as a program of its own, as PinMAME runs
 # beside the player, so PinMAME's older terms stay outside the engine.
 #
@@ -21,7 +21,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$tag = 'v0.7.0'
+$tag = 'v0.9.0'
 $BuildRoot = [IO.Path]::GetFullPath($BuildRoot)
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $src = Join-Path $BuildRoot 'rom2altsound'

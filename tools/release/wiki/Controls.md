@@ -54,7 +54,7 @@ Any gamepad Windows knows works as soon as it's connected, in VPX's layout for g
 
 **X** and the gamepad's own **Start** do nothing until you give them an action. A gamepad rumbles where VPX's gamepads rumble.
 
-**In VPX 10.8.0**, which keeps controller settings of its own, an Xbox-style controller plays as it's set up here, the flippers on the triggers too: the app passes its buttons and triggers to VPX 10.8.0 as its keys, from every controller connected, even one switched on mid-game, and VPX 10.8.0 reads its sticks itself. Where VPX 10.8.0's own settings already map a controller, it plays with those, and a controller of another kind, such as a cabinet's board, plays as 10.8.0's own settings set it.
+**In VPX 10.8.0**, which keeps controller settings of its own, an Xbox-style controller plays as it's set up here, the flippers on the triggers too: the app passes its buttons and triggers to VPX 10.8.0 as its keys, from every controller connected, even one switched on mid-game, and VPX 10.8.0 reads its sticks itself. Where VPX 10.8.0's own settings already map a controller, it plays with those, and a controller of another kind, such as a cabinet's board, plays as 10.8.0's own settings set it. With VPX 10.8.0 alone, cabinet mode and this page use those buttons too.
 
 ## Future Pinball's games
 
@@ -94,6 +94,7 @@ With it on, **How strong each kind is, in VPX 10.9** sets each kind of rumble fr
 ## Cabinet boards
 
 - **Pinscape:** VPX reads its nudge sensor and its plunger as soon as it's plugged in. Its buttons send the keys Pinscape's own setup gives them, usually VPX's, as above.
+- **CSD's PinOne** (the PinOne, the PinOne Ultra, the PinOne Mini Machine): the app gives VPX its nudge sensor and its plunger the first time a game starts with it plugged in, once; what you change here after stays. They reach VPX once CSD's own tool sends them on the board's joystick axes (the plunger on Z). Its buttons are as CSD's tool sets each: those that send keys work as a keyboard, and joystick buttons go on actions here.
 - **Open Pinball Device boards:** VPX puts their standard pinball buttons on the matching actions: the flippers and upper flippers, the magna-saves, start, the four coins and the extra ball, launch, the lockbar, tilt and slam tilt, the coin door and its first four service buttons, the three nudges, and the volume. Their plunger and nudge are read as VPX reads them.
 - **Key encoders:** boards that type keys work as a keyboard; their keys are the ones above unless you change them here.
 - **Other boards** that Windows sees as a joystick: put their buttons on actions here.

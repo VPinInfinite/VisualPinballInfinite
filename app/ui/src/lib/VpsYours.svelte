@@ -22,7 +22,8 @@
   ];
 
   // the library's tables on VPS, each table once (its builds as one)
-  const mine = $derived(oneEach(app.tables.filter((t) => !t.hiddenTable)));
+  // VPX's and Future Pinball's tables, which take files: not Pinball FX's
+  const mine = $derived(oneEach(app.tables.filter((t) => !t.hiddenTable && t.format !== 'fx')));
   const onVps = $derived(mine.filter((t) => t.onVps?.sure && t.onVps?.game));
   const games = $derived(new Set(onVps.map((t) => t.onVps.game)).size);
   const vpxMachines = $derived(vps.machines.filter((m) => m.formats.includes('VPX')).length);

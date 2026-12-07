@@ -23,9 +23,10 @@ You bring the tables and their ROMs. If VPX isn't on your PC, the app gets VPX 1
 - [Sound](Sound): VPX's speakers, surround and cabinet layouts, a bass shaker, volumes and sound packs.
 - [Controls](Controls): keys, gamepads, cabinet boards, nudging and plungers.
 
-## Future Pinball, SPIKE 2 and VR
+## Future Pinball, Pinball FX, SPIKE 2 and VR
 
 - [Future Pinball](Future-Pinball): Future Pinball's tables in your library, played in Future Pinball through BAM: getting it, its screens, sound and controls, the pause menu, its media and its files.
+- [Pinball FX](Pinball-FX): Pinball FX's tables you own in your library, played in Pinball FX through Steam: adding them, playing, its game modes.
 - [SPIKE 2](SPIKE-2): Stern's SPIKE 2 games through SPIKE 2 VPX: getting it, your card, preparing a table, playing it, and Stern's screen.
 - [VR](VR): VPX's tables in a VR headset: Settings › VR, Play it in VR, setting up a Meta Quest 3 with Link, Virtual Desktop or SteamVR, and Future Pinball in VR.
 

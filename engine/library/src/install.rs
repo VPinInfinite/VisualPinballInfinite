@@ -668,7 +668,7 @@ mod tests {
     }
 
     fn layout(top: &Path) -> Layout {
-        Layout { tables: top.join("Tables"), scripts: top.join("Scripts"), vpinmame: top.join("VPinMAME"), pup_videos: top.join("PUPVideos"), data: top.join("data"), front_ends: Vec::new(), media_front: None, per_game: false, vpx_folder: None, play_with: None, future_pinball: None }
+        Layout { tables: top.join("Tables"), scripts: top.join("Scripts"), vpinmame: top.join("VPinMAME"), pup_videos: top.join("PUPVideos"), data: top.join("data"), front_ends: Vec::new(), media_front: None, per_game: false, vpx_folder: None, play_with: None, future_pinball: None, classic_roms: Vec::new() }
     }
 
     #[test]

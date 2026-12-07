@@ -153,6 +153,89 @@ fn keep_dmd_in_place(ended: &std::sync::atomic::AtomicBool, pid: u32, (x, y, w, 
 fn keep_dmd_in_place(_ended: &std::sync::atomic::AtomicBool, _pid: u32, _place: (i32, i32, u32, u32)) {}
 
 /// The install, from the settings' folder for it (`[VPI]` `FuturePinballFolder`) and VPX's.
+/// One of BAM's keys or screenshot folders, as Settings › Library shows them (`library::bam`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BamSetting {
+    /// Its name in BAM's settings file.
+    pub name: &'static str,
+    /// What it does, in words.
+    pub label: &'static str,
+    /// A key's code (a Windows virtual-key code), none for no key; a folder's path, none for BAM's own.
+    pub key: Option<u16>,
+    /// A key as a keyboard names it; a folder's path.
+    pub shown: Option<String>,
+    /// What BAM uses where no key is set, for its menu's own keys.
+    pub own: Option<&'static str>,
+}
+
+/// BAM's keys and screenshot folders, as its settings file has them: none where BAM isn't there.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BamSettings {
+    pub file: Option<String>,
+    pub keys: Vec<BamSetting>,
+    pub folders: Vec<BamSetting>,
+}
+
+/// BAM's own settings file, where BAM is there beside Future Pinball.
+fn bam_file() -> Option<PathBuf> {
+    let install = install()?;
+    install.loader.as_ref()?;
+    Some(::library::bam::file_in(&install.folder))
+}
+
+/// BAM's keys and screenshot folders, for Settings › Library.
+#[tauri::command]
+pub fn bam_settings() -> BamSettings {
+    let Some(file) = bam_file() else { return BamSettings::default() };
+    let text = std::fs::read(&file).map(|b| ::library::bam::decode(&b).0).unwrap_or_default();
+    let entries = ::library::bam::read(&text);
+    let keys = ::library::bam::KEYS
+        .iter()
+        .map(|&(name, label, own)| {
+            let key = ::library::bam::value_in(&entries, name).and_then(::library::bam::key_of);
+            BamSetting { name, label, key, shown: key.map(::library::bam::key_name), own }
+        })
+        .collect();
+    let folders = ::library::bam::FOLDERS
+        .iter()
+        .map(|&(name, label)| BamSetting { name, label, key: None, shown: ::library::bam::value_in(&entries, name).map(str::to_string).filter(|v| !v.is_empty()), own: None })
+        .collect();
+    BamSettings { file: Some(file.display().to_string()), keys, folders }
+}
+
+/// One of BAM's keys (`name`, one of `library::bam::KEYS`) set to a key (`key`, a Windows
+/// virtual-key code), or to none; or one of its screenshot folders (`library::bam::FOLDERS`) to a
+/// folder (`folder`), or BAM's own.
+#[tauri::command]
+pub fn bam_set(name: String, key: Option<u16>, folder: Option<String>) -> Result<BamSettings, String> {
+    let file = bam_file().ok_or("BAM isn't found beside Future Pinball.")?;
+    let value = if ::library::bam::KEYS.iter().any(|(n, _, _)| *n == name) {
+        ::library::bam::written(key)
+    } else if ::library::bam::FOLDERS.iter().any(|(n, _)| *n == name) {
+        folder.map(|f| f.trim().to_string()).unwrap_or_default()
+    } else {
+        return Err(format!("BAM has no setting named {name}."));
+    };
+    // BAM's settings file as it is, in its own text, or a new one where BAM hasn't written one yet
+    let (text, utf8) = match std::fs::read(&file) {
+        Ok(b) => ::library::bam::decode(&b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
+        Err(e) => return Err(format!("BAM's settings couldn't be read: {e}")),
+    };
+    let bytes = ::library::bam::encode(&::library::bam::with(&text, &name, &value), utf8)
+        .ok_or("BAM reads its settings in Windows' older text, which can't hold this folder's name: choose a folder whose name uses only the Latin alphabet.")?;
+    std::fs::write(&file, bytes).map_err(|e| format!("BAM's settings couldn't be saved: {e}"))?;
+    eprintln!("BAM's {name} set to {value}");
+    Ok(bam_settings())
+}
+
+/// The key that opens BAM's menu, as BAM's settings file has it (`library::bam::menu_key`).
+pub fn bam_menu_key() -> u8 {
+    install().map_or(::library::future_pinball::BAM_MENU_KEY, |i| ::library::bam::menu_key(&i.folder))
+}
+
 pub fn install() -> Option<::library::future_pinball::Install> {
     let main = vpi_settings::read_all();
     let named = vpi_settings::get(&main, "VPI", "FuturePinballFolder").map(str::trim).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -270,9 +353,11 @@ fn start_game(app: &AppHandle, id: Option<&str>, table: &Path, counted: bool, re
     // the app's own pause menu over it, where it's asked for
     let app_menu = !recording && !vr && crate::pause_menu::ours(app);
     // the playfield in its window mode without the window's border, over the whole of its screen,
-    // where it fills one and the app's menu may show over it: Future Pinball's full screen covers
-    // every other window, and gives way whenever it loses the focus
-    let borderless = if app_menu { playfield_screen().filter(|&(.., full)| full).map(|(x, y, w, h, _)| (x, y, w, h)) } else { None };
+    // where it fills one and the app's menu may show over it, or its media are recorded: Future
+    // Pinball's full screen covers every other window and gives way whenever it loses the focus, and
+    // Windows' duplication of the screen, which records it, gets no picture of a game's own full
+    // screen (the one before it stays, its loading screen)
+    let borderless = if app_menu || recording { playfield_screen().filter(|&(.., full)| full).map(|(x, y, w, h, _)| (x, y, w, h)) } else { None };
     // its screens as the app's Screens settings have VPX's and its keys as Settings › Controls has
     // them, put back once it has ended
     let pup_pack = pup_pack_for(&name);
@@ -281,7 +366,8 @@ fn start_game(app: &AppHandle, id: Option<&str>, table: &Path, counted: bool, re
         crate::pinup_screens::before_play();
     }
     set_compatibility(&install, on_scaled_screen(pup_pack));
-    let at = crate::library::now_ms();
+    // a game counted as it starts, as VPX's are (its last play, its count), its length as it ends
+    let at = if counted { crate::library::record_play(&mut app.state::<Shared>().0.lock().unwrap(), table) } else { crate::library::now_ms() };
     let command = match &vr_loader {
         Some(loader) => ::library::future_pinball::play_command_vr(loader, table),
         None => ::library::future_pinball::play_command(&install, table),
@@ -338,13 +424,17 @@ fn start_game(app: &AppHandle, id: Option<&str>, table: &Path, counted: bool, re
         _ => None,
     };
     if !recording
-        && let Some(keys) = ::library::controller_1080::keys_with(&vpi_settings::read_all(), |action| if app_menu && action == "InGameUI" { None } else { ::library::future_pinball::key_for(action, key) })
+        && let Some(keys) = ::library::controller_1080::keys_with(&vpi_settings::read_all(), |action| match action {
+            "InGameUI" if app_menu => None,
+            "InGameUI" => Some(bam_menu_key()),
+            _ => ::library::future_pinball::key_for(action, key),
+        })
     {
         crate::pad_keys::start(ended.clone(), keys, keys_in_front);
     }
     // its window brought to the front once its table has loaded, so the keyboard and the controller
-    // reach it from the start
-    if !recording {
+    // reach it from the start, and a recording catches it rather than a window left over it
+    {
         let ended = ended.clone();
         let _ = std::thread::Builder::new().name("future-pinball-front".into()).spawn(move || crate::pause_menu::keep_future_pinball_in_front(&ended));
     }
@@ -460,7 +550,9 @@ fn record_playing(id: &str, pup_pack: bool) -> Result<Vec<String>, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     };
-    // then its table playing, not its loading screen: told by the player from the screen itself
+    // then its table playing, not its loading screen: told by the player from the screen itself,
+    // within the screen it shows on (a window still with its border reaches past it)
+    let (px, py, pw, ph) = within_its_screen((px, py, pw, ph), &monitors);
     let pid = ::library::processes::running_with_ids().into_iter().find(|(_, n)| n.eq_ignore_ascii_case(::library::future_pinball::PROGRAM)).map(|(p, _)| p).ok_or("Future Pinball closed before it was recorded")?;
     let left = LOADING.saturating_sub(started.elapsed()).as_secs().max(30);
     let waited = run_player(&["--wait-playing".into(), format!("{px},{py},{pw},{ph}"), "--process".into(), pid.to_string(), "--seconds".into(), left.to_string()])?;
@@ -490,6 +582,12 @@ fn record_playing(id: &str, pup_pack: bool) -> Result<Vec<String>, String> {
     if let Some((x, y, w, h)) = pinup_screen(1) {
         parts.push(format!("playfield-dmd:{x},{y},{w},{h}"));
     }
+    // the game in front as the recording starts, its full screen given time to come back: a window
+    // over it (a folder's, say) shows in its place, which the recording refuses
+    if !in_front() && crate::pause_menu::bring_future_pinball_forward() {
+        eprintln!("Future Pinball's window brought to the front for the recording");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
     // into a folder of its own first, then in place, so a recording that fails leaves the media
     // made before as they were; only what the game's own programs show
     let scratch = std::env::temp_dir().join(format!("vpi-recording-{id}"));
@@ -510,7 +608,7 @@ fn record_playing(id: &str, pup_pack: bool) -> Result<Vec<String>, String> {
         Ok(said) => said,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&scratch);
-            return Err(e);
+            return Err(capture_said(&e));
         }
     };
     for line in said.lines().filter(|l| l.starts_with("left out:")) {
@@ -530,6 +628,38 @@ fn record_playing(id: &str, pup_pack: bool) -> Result<Vec<String>, String> {
     }
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(kinds)
+}
+
+/// A window's place cut to the screen its top left corner is on (`monitors`, as `b2s_screen::screens`
+/// gives them), where it reaches past it; as it is where it's on none.
+fn within_its_screen((x, y, w, h): (i32, i32, i32, i32), monitors: &[((i32, i32), u32, (u32, u32))]) -> (i32, i32, i32, i32) {
+    let Some(&((mx, my), _, (mw, mh))) = monitors.iter().find(|((mx, my), _, (mw, mh))| x >= *mx && y >= *my && x < mx + *mw as i32 && y < my + *mh as i32) else {
+        return (x, y, w, h);
+    };
+    (x, y, w.min(mx + mw as i32 - x), h.min(my + mh as i32 - y))
+}
+
+/// What the player said of a recording it refused, in the user's words: another program's window over
+/// one of the game's screens as it began (`vpi-player: playfield: another program's window shows
+/// there (explorer.exe)`), or nothing there; anything else as it said it.
+fn capture_said(said: &str) -> String {
+    let line = said.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("");
+    let line = line.strip_prefix("vpi-player:").map(str::trim).unwrap_or(line);
+    let Some((part, what)) = line.split_once(": ") else { return said.trim().to_string() };
+    let screen = match part {
+        "playfield" => "its playfield",
+        "playfield-backglass" => "its backglass",
+        "playfield-dmd" => "its score display",
+        _ => return said.trim().to_string(),
+    };
+    if let Some(name) = what.strip_prefix("another program's window shows there (").and_then(|r| r.strip_suffix(')')) {
+        let whose = if name.eq_ignore_ascii_case("explorer.exe") { "Windows' explorer.exe: a folder's window, or the taskbar".to_string() } else { name.to_string() };
+        return format!("another program's window was over {screen} as the recording began ({whose}), and a recording keeps other programs out: move or close it, then try again");
+    }
+    if what == "no program's window shows there" {
+        return format!("nothing showed at {screen} as the recording began: try again");
+    }
+    said.trim().to_string()
 }
 
 /// The player run with these arguments, no console window showing: what it printed, or what it said
@@ -963,6 +1093,27 @@ mod tests {
         let modes = super::screen_modes();
         println!("{modes:?}");
         assert!(modes.iter().all(|&(_, w, h, hz)| w > 0 && h > 0 && hz > 0));
+    }
+
+    #[test]
+    fn a_window_with_its_border_cut_to_its_screen() {
+        let monitors = [((0, 0), 1, (3840, 2160)), ((-1920, 1069), 2, (1920, 1080))];
+        // shown with its border before it's made borderless: past its screen's edges
+        assert_eq!(super::within_its_screen((0, 0, 3868, 2192), &monitors), (0, 0, 3840, 2160));
+        assert_eq!(super::within_its_screen((-1920, 1069, 1920, 1080), &monitors), (-1920, 1069, 1920, 1080));
+        assert_eq!(super::within_its_screen((100, 50, 800, 600), &monitors), (100, 50, 800, 600));
+        // on no screen: as it is
+        assert_eq!(super::within_its_screen((5000, 0, 800, 600), &monitors), (5000, 0, 800, 600));
+    }
+
+    #[test]
+    fn a_refused_recording_said_in_plain_words() {
+        let said = super::capture_said("vpi-player: playfield: another program's window shows there (explorer.exe)\n");
+        assert!(said.starts_with("another program's window was over its playfield as the recording began (Windows' explorer.exe: a folder's window, or the taskbar)"), "{said}");
+        let said = super::capture_said("vpi-player: playfield-backglass: another program's window shows there (discord.exe)");
+        assert!(said.contains("over its backglass") && said.contains("(discord.exe)"), "{said}");
+        assert_eq!(super::capture_said("vpi-player: playfield-dmd: no program's window shows there"), "nothing showed at its score display as the recording began: try again");
+        assert_eq!(super::capture_said("the player didn't start: not found"), "the player didn't start: not found");
     }
 
     /// What Future Pinball's screens would be set to on this PC, from the app's Screens settings:

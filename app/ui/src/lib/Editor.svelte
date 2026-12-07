@@ -7,7 +7,7 @@
   import { app, savePrefs } from './store.svelte.js';
 
   // VPX's tables: the inspector reads a VPX table file
-  const vpx = $derived(app.tables.filter((t) => t.format !== 'fp'));
+  const vpx = $derived(app.tables.filter((t) => t.format === 'vpx'));
   $effect(() => {
     if (app.inspectId && vpx.some((t) => t.id === app.inspectId)) return;
     const last = app.prefs.lastEditorTable;

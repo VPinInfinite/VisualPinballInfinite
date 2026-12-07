@@ -513,6 +513,57 @@ pub async fn colour_use(app: AppHandle, window: tauri::Window, shared: State<'_,
     Ok(done)
 }
 
+/// The player's PIN2DMD key, where the settings keep it (`[Plugin.VNI]` `PacKey`, Settings ›
+/// Picture's Your PIN2DMD key).
+fn pac_key() -> Option<String> {
+    vpi_settings::get(&vpi_settings::read_all(), "Plugin.VNI", "PacKey").map(str::trim).filter(|k| !k.is_empty()).map(str::to_string)
+}
+
+/// A table's locked PIN2DMD colouring (`.pac`) unpacked with the player's key beside it, as VPX's
+/// VNI add-on reads only the files inside (`library::pac`); the library read again after. What
+/// was done, in words.
+#[tauri::command]
+pub async fn colour_unpack(app: AppHandle, shared: State<'_, Shared>, id: String) -> Result<String, String> {
+    let folder = {
+        let st = shared.0.lock().unwrap();
+        let t = st.tables.iter().find(|t| t.id == id).ok_or("That table isn't in the library any more.")?;
+        t.holds.colour.as_ref().map(|c| c.folder.clone()).ok_or("This table has no coloring.")?
+    };
+    let key = pac_key().ok_or("No PIN2DMD key is saved yet: enter yours in Settings › Picture (Your PIN2DMD key), then unpack it.")?;
+    let written = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<PathBuf>, String> {
+        let pacs = ::library::pac::in_folder(&folder);
+        if pacs.is_empty() {
+            return Err("There's no locked coloring (.pac) in its folder.".into());
+        }
+        let mut written = Vec::new();
+        for pac in pacs {
+            written.extend(::library::pac::unpack_beside(&pac, &key)?);
+        }
+        Ok(written)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    library::start(app);
+    let names: Vec<String> = written.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+    Ok(format!("Unpacked: {}. VPX plays it from now on.", names.join(" and ")))
+}
+
+/// Before a game: a table's locked PIN2DMD colouring unpacked beside it where it isn't yet, with
+/// the player's key where one is saved, so VPX's VNI add-on plays it; said in the app's log.
+pub fn unpack_before_play(folder: &Path) {
+    let pacs: Vec<PathBuf> = ::library::pac::in_folder(folder).into_iter().filter(|p| !::library::pac::is_unpacked(p)).collect();
+    if pacs.is_empty() {
+        return;
+    }
+    let Some(key) = pac_key() else { return };
+    for pac in pacs {
+        match ::library::pac::unpack_beside(&pac, &key) {
+            Ok(written) => eprintln!("a locked PIN2DMD coloring unpacked for VPX: {} files", written.len()),
+            Err(e) => eprintln!("a locked PIN2DMD coloring wasn't unpacked: {e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

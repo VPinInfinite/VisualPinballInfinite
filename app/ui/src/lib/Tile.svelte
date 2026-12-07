@@ -123,6 +123,7 @@
   .tag.vpx { background: var(--tag-bg); color: var(--tag-fg); box-shadow: inset 0 0 0 1px #333b6a; }
   .tag.fp { background: #3a2616; color: #ffb779; box-shadow: inset 0 0 0 1px #6a4120; }
   .tag.spike2 { background: #2c1f3d; color: #d3a8ff; box-shadow: inset 0 0 0 1px #4d3470; }
+  .tag.fx { background: #1d3328; color: #8fe3b4; box-shadow: inset 0 0 0 1px #2f5a43; }
   .tag.more { background: none; color: var(--muted); padding: 2px 3px; }
   /* PLAY over the picture, shown when the tile is pointed at */
   .over {

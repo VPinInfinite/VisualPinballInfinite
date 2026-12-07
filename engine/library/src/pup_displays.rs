@@ -1,4 +1,4 @@
-// Follows Visual Pinball X (license:GPLv3+), build 7053 (commit edf012dc7): its PinUP add-on's
+// Follows Visual Pinball X (license:GPLv3+), build 7210 (commit bdc38aad2): its PinUP add-on's
 // displays file — plugins/pup/PUPManager.cpp (LoadDisplays, CommitOverlayDoc) — read since build
 // 6269 (commit cb456fb1c).
 // Copyright (C) 2000-2026 Visual Pinball development team and contributors.

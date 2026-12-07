@@ -126,6 +126,83 @@ fn key_mapping(key: SDL_Scancode) -> String {
     if key == SDL_SCANCODE_UNKNOWN { String::new() } else { format!("Key;{}", key.0) }
 }
 
+/// VPX 10.8.0's own settings for the actions, kept under `[Player]` in place of the `[Input]`
+/// `Mapping.<action>` of VPX 10.8.1 and newer, which don't read them: each action's key, as
+/// DirectInput's code.
+const OLDER_KEYS: &[(&str, &str)] = &[
+    ("LeftFlipper", "LFlipKey"),
+    ("RightFlipper", "RFlipKey"),
+    ("LeftStagedFlipper", "StagedLFlipKey"),
+    ("RightStagedFlipper", "StagedRFlipKey"),
+    ("LeftMagna", "LMagnaSave"),
+    ("RightMagna", "RMagnaSave"),
+    ("LaunchBall", "PlungerKey"),
+    ("LeftNudge", "LTiltKey"),
+    ("RightNudge", "RTiltKey"),
+    ("CenterNudge", "CTiltKey"),
+    ("Tilt", "MechTilt"),
+    ("Credit1", "AddCreditKey"),
+    ("Credit2", "AddCreditKey2"),
+    ("Start", "StartGameKey"),
+    ("Lockbar", "LockbarKey"),
+    ("VolumeDown", "VolumeDown"),
+    ("VolumeUp", "VolumeUp"),
+    ("Pause", "PauseKey"),
+];
+
+/// And each action's controller button, counted from 1 (0 none): the same button on every
+/// controller, as VPX 10.8.0's `PinInput::Joy` hears any controller's. Its Exit button and its
+/// options menu's open its menus, as the in-game menu does in VPX 10.8.1 and newer.
+const OLDER_BUTTONS: &[(&str, &str)] = &[
+    ("LeftFlipper", "JoyLFlipKey"),
+    ("RightFlipper", "JoyRFlipKey"),
+    ("LeftStagedFlipper", "JoyStagedLFlipKey"),
+    ("RightStagedFlipper", "JoyStagedRFlipKey"),
+    ("LeftMagna", "JoyLMagnaSave"),
+    ("RightMagna", "JoyRMagnaSave"),
+    ("LaunchBall", "JoyPlungerKey"),
+    ("LeftNudge", "JoyLTiltKey"),
+    ("RightNudge", "JoyRTiltKey"),
+    ("CenterNudge", "JoyCTiltKey"),
+    ("Tilt", "JoyMechTiltKey"),
+    ("Credit1", "JoyAddCreditKey"),
+    ("Credit2", "JoyAddCredit2Key"),
+    ("Start", "JoyStartGameKey"),
+    ("Lockbar", "JoyLockbarKey"),
+    ("VolumeDown", "JoyVolumeDown"),
+    ("VolumeUp", "JoyVolumeUp"),
+    ("Pause", "JoyPauseKey"),
+    ("InGameUI", "JoyExitGameKey"),
+    ("InGameUI", "JoyTweakKey"),
+];
+
+/// Whether the settings are VPX 10.8.0's own: its keys under `[Player]`, and none of the
+/// `[Input]` `Devices` VPX 10.8.1 and newer keep once they've run.
+fn older_settings(settings: &crate::settings::Settings) -> bool {
+    settings.get("Input", "Devices").is_none() && settings.get("Player", "LFlipKey").is_some()
+}
+
+/// A whole number from VPX 10.8.0's `[Player]` settings.
+fn older_number(settings: &crate::settings::Settings, name: &str) -> Option<i64> {
+    settings.get("Player", name)?.trim().parse().ok()
+}
+
+/// The key SDL names for one of DirectInput's codes: the first of SDL's scan codes VPX's table
+/// gives that code.
+fn scancode_of(dik: u8) -> Option<u16> {
+    if dik == 0 {
+        return None;
+    }
+    dik::SDL_SCANCODE_TO_DIK.iter().position(|&d| d == dik).and_then(|s| u16::try_from(s).ok())
+}
+
+/// VPX 10.8.0's key for an action, as a mapping, where the settings are its own.
+fn older_key(settings: &crate::settings::Settings, id: &str) -> Option<String> {
+    let (_, name) = OLDER_KEYS.iter().find(|(a, _)| *a == id)?;
+    let dik = u8::try_from(older_number(settings, name)?).ok()?;
+    scancode_of(dik).map(|s| format!("Key;{s}"))
+}
+
 /// An action by its name in the settings: one the script hears, else one of the player's own,
 /// numbered after them as the map keeps them.
 pub fn action(id: &str) -> Option<usize> {
@@ -192,11 +269,15 @@ pub struct InputMap {
     player_actions: Vec<(PlayerAction, bool)>,
     /// The devices the settings' nudge and plunger sensors read (`sensors`).
     sensor_devices: Vec<u16>,
+    /// VPX 10.8.0's controller buttons, where the settings are its own: each action's button, for
+    /// every controller as it connects (`older_layout`).
+    older_buttons: Vec<(usize, u16)>,
 }
 
 impl InputMap {
     /// The actions with their mappings from the settings' `[Input]` section (`Mapping.<action>`),
-    /// else VPX's keyboard defaults.
+    /// else, where the settings are VPX 10.8.0's own, its keys and controller buttons, else VPX's
+    /// keyboard defaults.
     pub fn new(settings: &crate::settings::Settings) -> InputMap {
         let mut map = InputMap {
             actions: Vec::new(),
@@ -205,18 +286,30 @@ impl InputMap {
             no_auto_layout: Vec::new(),
             player_actions: Vec::new(),
             sensor_devices: Vec::new(),
+            older_buttons: Vec::new(),
         };
+        let older = older_settings(settings);
+        let own = |id: &str| settings.get("Input", &format!("Mapping.{id}")).map(str::to_string).or_else(|| older.then(|| older_key(settings, id)).flatten());
         for def in ACTIONS {
             let default = if def.key == SDL_SCANCODE_UNKNOWN { String::new() } else { format!("Key;{}", def.key.0) };
-            let text = settings.get("Input", &format!("Mapping.{}", def.id)).map_or(default, str::to_string);
+            let text = own(def.id).unwrap_or(default);
             let dik = def.dik.unwrap_or_else(|| dik::from_scancode(def.key.0 as u32));
             let groups = map.parse(&text, def.id);
             map.actions.push(ActionState { groups, pressed: false, dik, player: None });
         }
         for &(id, key, player) in PLAYER_ACTIONS {
-            let text = settings.get("Input", &format!("Mapping.{id}")).map_or_else(|| key_mapping(key), str::to_string);
+            let text = own(id).unwrap_or_else(|| key_mapping(key));
             let groups = map.parse(&text, id);
             map.actions.push(ActionState { groups, pressed: false, dik: 0, player: Some(player) });
+        }
+        if older {
+            for (id, name) in OLDER_BUTTONS {
+                if let (Some(a), Some(n)) = (action(id), older_number(settings, name))
+                    && (1..=32).contains(&n)
+                {
+                    map.older_buttons.push((a, (n - 1) as u16));
+                }
+            }
         }
         for (name, value) in settings.section("Input") {
             if let Some(device) = name.strip_prefix("Device.").and_then(|n| n.strip_suffix(".NoAutoLayout"))
@@ -292,6 +385,12 @@ impl InputMap {
     /// The devices the settings' sensors read: set up, as their actions would make them.
     pub fn sensors_read(&mut self, devices: &[u16]) {
         self.sensor_devices.extend_from_slice(devices);
+    }
+
+    /// VPX 10.8.0's controller buttons for a controller connecting, where the settings are its own
+    /// and name any: each action on its button, as 10.8.0 reads every controller's; none otherwise.
+    pub fn older_layout(&self, device: u16) -> Vec<(usize, Bind)> {
+        self.older_buttons.iter().map(|&(a, b)| (a, Bind::new(device, b))).collect()
     }
 
     /// Adds a mapping of one button to an action (VPX's `AddMapping` from a device's default
@@ -734,5 +833,38 @@ mod tests {
         assert_eq!(out, [(0x2A, false), (0xDB, false), (0x06, false), (0x08, false)]);
         // a gamepad without the buttons VPX's layout needs gets none
         assert!(default_layout(Kind::Unknown, joy, Some(&GamepadElements { south: None, ..pad })).is_empty());
+    }
+
+    /// VPX 10.8.0's own settings, which VPX 10.8.1 and newer don't read: its keys for the actions
+    /// (DirectInput's codes, as SDL names the keys), and its controller buttons, counted from 1, on
+    /// every controller as it connects, its Exit button the menu's; an action the settings'
+    /// `[Input]` maps keeps that, and a file a newer VPX has kept (`[Input]` `Devices`) reads none.
+    #[test]
+    fn vpx_10_8_0s_own_keys_and_buttons_where_its_settings_are_read() {
+        let a = |id: &str| action(id).unwrap();
+        let older = "[Player]\nLFlipKey = 44\nRFlipKey = 54\nExitGameKey = 16\nJoyLFlipKey = 2\nJoyRFlipKey = 1\nJoyStartGameKey = 6\nJoyExitGameKey = 7\nJoyPlungerKey = 0\n";
+        let mut map = InputMap::new(&Settings::from_text(older));
+        assert_eq!(map.mapping_text(a("LeftFlipper")), "Key;29");
+        assert_eq!(map.mapping_text(a("RightFlipper")), "Key;229");
+        // its own Q isn't one of the actions here; F12 stays the menu's key
+        assert_eq!(map.mapping_text(a("InGameUI")), "Key;69");
+        let joy = map.device("SDLJoy_0300d4f78f0e00000792000000000000_1");
+        let layout = map.older_layout(joy);
+        assert_eq!(layout, [(a("LeftFlipper"), Bind::new(joy, 1)), (a("RightFlipper"), Bind::new(joy, 0)), (a("Start"), Bind::new(joy, 5)), (a("InGameUI"), Bind::new(joy, 6))]);
+        for (action, bind) in layout {
+            map.add(action, bind);
+        }
+        let mut out = Vec::new();
+        map.element(joy, 1, Input::Button(true), &mut out);
+        assert_eq!(out, [(0x2A, true)]);
+
+        let mapped = InputMap::new(&Settings::from_text(&format!("{older}[Input]\nMapping.LeftFlipper = Key;225\n")));
+        assert_eq!(mapped.mapping_text(a("LeftFlipper")), "Key;225");
+        assert_eq!(mapped.mapping_text(a("RightFlipper")), "Key;229");
+        assert_eq!(mapped.older_layout(joy).len(), 4);
+
+        let newer = InputMap::new(&Settings::from_text(&format!("{older}[Input]\nDevices = Key\n")));
+        assert_eq!(newer.mapping_text(a("LeftFlipper")), "Key;225");
+        assert!(newer.older_layout(joy).is_empty());
     }
 }

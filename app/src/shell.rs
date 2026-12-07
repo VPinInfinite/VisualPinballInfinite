@@ -84,6 +84,20 @@ pub fn open_optional_features() -> Result<(), String> {
     open("ms-settings:optionalfeatures".as_ref())
 }
 
+/// A program on this PC started in its own folder through Windows' shell, which asks an
+/// administrator's permission where the program's own manifest wants it.
+pub fn run_program(path: &Path) -> Result<(), String> {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) || !path.is_file() {
+        return Err(format!("It isn't there: {}", path.display()));
+    }
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    let (op, file) = (wide("open".as_ref()), wide(path.as_os_str()));
+    let folder = path.parent().map(|f| wide(f.as_os_str()));
+    // above 32 is success
+    let done = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), folder.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()), SW_SHOWNORMAL) } as usize;
+    if done > 32 { Ok(()) } else { Err(format!("Windows didn't start {} (error {done}); where it asked for permission, answer Yes.", path.display())) }
+}
+
 /// A page on this PC (an `.html` file), in the user's own browser.
 pub fn open_page(path: &Path) -> Result<(), String> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) || !path.is_file() {

@@ -173,7 +173,7 @@ fn take_out() {
 }
 
 #[cfg(windows)]
-mod registry {
+pub(crate) mod registry {
     use std::ffi::c_void;
 
     #[link(name = "advapi32")]
@@ -263,7 +263,7 @@ mod registry {
 }
 
 #[cfg(not(windows))]
-mod registry {
+pub(crate) mod registry {
     pub fn text(_key: &str, _name: &str) -> Option<String> {
         None
     }

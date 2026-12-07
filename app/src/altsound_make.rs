@@ -4,7 +4,7 @@
 //! it's the repository's build while developing (`tools\rom2altsound\setup.ps1`). Whether a pack
 //! made so would play is told by the machine's sound board, read from PinMAME's table as
 //! rom2altsound dumps it, against rom2altsound's measure of the boards whose sound commands reach
-//! AltSound as the pack keys them (its `docs/vpx_playback.json`, 0.4.0).
+//! AltSound as the pack keys them (its `docs/vpx_playback.json`, 0.9.0).
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
@@ -85,17 +85,15 @@ fn read_boards(exe: &Path, stamp: &str) -> Result<HashMap<String, String>, Strin
 }
 
 /// Why a pack made from the ROM of a machine with this sound board wouldn't play, as rom2altsound
-/// measured it: none for the boards whose packs play. The boards it lists as playing only in VPX's
-/// builds newer than 10.8.1-5436 play here, as our PinMAME and libaltsound carry those fixes.
+/// measured it: none for the boards whose packs play. The families it lists as playing only in
+/// VPX's builds newer than 10.8.1-5436 play in those the app is made for: one byte a command from
+/// VPX's commit 3abe805 (October 2026), and the boards whose sound commands PinMAME logs one by
+/// one, or the sound the game starts, from its commit 7e6943a (November 2026).
 fn why_not(board: &str) -> Option<&'static str> {
     Some(match board {
-        "NONE" => "This machine has no sound board for a pack to follow: its own processor makes its sounds, as on Stern’s SAM machines, or it rings chimes.",
-        "DCSP2K" => "Pinball 2000’s sounds don’t go through the sound commands a pack follows, so a pack can’t play yet.",
-        "ASTRO" | "ATARI1" | "ATARI2" | "ROMSTAR" | "ST300" | "ST300V" => "Its game makes its sounds itself, with no sound commands for a pack to follow.",
-        "CAPCOMS" | "MRGAME" | "PLAYZ" | "ZAC1311" | "SPINB" => "Its game reaches the sound board without the sound commands a pack follows.",
-        "BY45BP" | "GPMSU3" | "S3S" | "S67S" | "TABART" | "HANKIN" | "PLAY3" | "S3DFS" | "S3WCS" | "TABART2" | "TAITO_SINTETIZADOR" | "TECHNO" => {
-            "What its game sends the sound board isn’t what a pack made from its ROM is keyed by, so the pack wouldn’t play right."
-        }
+        "NONE" => "This machine has no sound board for a pack to follow: its own processor makes its sounds, as on Stern’s SAM and SPIKE machines, or it rings chimes.",
+        "MRGAME" => "Its game reaches the sound board without the sound commands a pack follows.",
+        "S3DFS" | "S3WCS" | "TABART" => "What its game sends the sound board isn’t what a pack made from its ROM is keyed by, so the pack wouldn’t play right.",
         _ => return None,
     })
 }

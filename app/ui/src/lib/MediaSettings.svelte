@@ -28,7 +28,7 @@
   const none = (t, make) => !!make && (t.none || []).includes(make);
   // what our player can make of what it lacks: of a Future Pinball table's, the wheel alone, which
   // the screens draw (our player draws VPX's tables)
-  const canMake = (t, make) => !!make && (t.format !== 'fp' || make === 'wheel');
+  const canMake = (t, make) => !!make && t.format !== 'fx' && (t.format === 'vpx' || make === 'wheel');
   const toMake = (t) => [...new Set(KINDS.filter(([k, , make]) => canMake(t, make) && !has(t, k) && !none(t, make)).map(([, , make]) => make))];
   const NONE = { backglass: 'No backglass file to draw it from', dmd: 'It has no score display' };
 
@@ -139,6 +139,7 @@
     {/if}
   </section>
 
+  {#if app.popper}
   <section class="part" aria-label="PinUP Popper">
     <h2 class="partname">PinUP Popper</h2>
     <p class="note">PinUP Popper shows the pictures and videos kept in its own folders. The ones the app makes, and VPS’s, are kept in the app’s own folders, so Popper doesn’t see them unless they’re copied over.</p>
@@ -162,6 +163,7 @@
       {/if}
     {/if}
   </section>
+  {/if}
 
   {#if others.length}
     <section class="part" aria-label="Other front ends">

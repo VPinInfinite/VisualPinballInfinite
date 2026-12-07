@@ -426,6 +426,40 @@ pub fn prefs_ready(vpx: &Vpx, prefs: Option<&Path>) -> Result<PathBuf, String> {
     }
 }
 
+/// The first of VPX's builds whose startup wizard — its machine's setup, which opens over a game
+/// until it's finished — stays closed once `[Frontend]` `SetupDone` is set, as its "Don't ask
+/// again" sets it.
+pub const WIZARD_SETUP_DONE_FROM: [u16; 4] = [10, 9, 0, 7122];
+
+/// VPX's startup wizard kept from opening over the games the app starts, the app setting up the
+/// screens, the sound and the controls on its own settings pages: `[Frontend]` `SetupDone` set in
+/// VPX's own settings, its preferences folder made ready first. It's still on VPX's own menu.
+/// Whether it was set now.
+pub fn keep_startup_wizard_closed(vpx: &Vpx) -> Result<bool, String> {
+    if !vpx.has_addons() || vpx.version < WIZARD_SETUP_DONE_FROM {
+        return Ok(false);
+    }
+    prefs_ready(vpx, None)?;
+    let Some(file) = settings_file(vpx) else {
+        return Ok(false);
+    };
+    let text = std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let Some(done) = with_wizard_done(&text) else {
+        return Ok(false);
+    };
+    std::fs::write(&file, done).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(true)
+}
+
+/// VPX's settings `text` with its startup wizard set as done, as its "Don't ask again" sets it
+/// (`[Frontend]` `SetupDone = 1`), the rest as it was: none where it's set already.
+fn with_wizard_done(text: &str) -> Option<String> {
+    if vpi_settings::get(&vpi_settings::parse_ini(text), "Frontend", "SetupDone").and_then(vpi_settings::vpx_bool) == Some(true) {
+        return None;
+    }
+    Some(vpi_settings::edit(text, &[vpi_settings::Change::set("Frontend", "SetupDone", 1)]))
+}
+
 /// The settings file the VPX that plays reads: 10.8.1's and newer's in their preferences folder,
 /// their version's (`vpi_settings::vpx_settings_path_for`), which the app's settings pages keep
 /// for the one they follow (`follow`); 10.8.0's its own (`vpi_settings::vpx_1080_settings_path`).
@@ -521,7 +555,7 @@ pub struct Release {
 /// made it, through nightly.link, which hands out a public project's automatic builds without a
 /// GitHub sign-in, and is checked against the checksum GitHub keeps of it. GitHub keeps an automatic
 /// build for 90 days.
-pub const MADE_FOR: u16 = 7053;
+pub const MADE_FOR: u16 = 7251;
 
 /// That build's whole version.
 pub const MADE_FOR_VERSION: [u16; 4] = [10, 9, 0, MADE_FOR];
@@ -532,13 +566,13 @@ pub const MADE_FOR_LINE: &str = "10.9.0";
 /// That build, as Get VPX downloads it.
 pub fn made_for() -> Release {
     Release {
-        tag: "v10.9.0-7053-edf012dc7".into(),
-        title: "VPX 10.9.0 build 7053, an automatic build of VPX's code".into(),
+        tag: "v10.9.0-7251-d01d65f1b".into(),
+        title: "VPX 10.9.0 build 7251, an automatic build of VPX's code".into(),
         prerelease: true,
-        zip: "VPinballX_BGFX-10.9.0-7053-edf012dc7-windows-x64-Release.zip".into(),
-        url: "https://nightly.link/vpinball/vpinball/actions/artifacts/15258721495.zip".into(),
-        size: 118_947_592,
-        sha256: "c5a37de581443271a898f1d8d0d47e1739fd29d4b1fb5565dd1763713baa8251".into(),
+        zip: "VPinballX_BGFX-10.9.0-7251-d01d65f1b-windows-x64-Release.zip".into(),
+        url: "https://nightly.link/vpinball/vpinball/actions/artifacts/16014493662.zip".into(),
+        size: 126_880_833,
+        sha256: "4e4c231080c5c21050831f4a7dbc418c390d8deec2cc1e587986529aa2bacccf".into(),
     }
 }
 
@@ -967,6 +1001,21 @@ mod tests {
             }
         }
         println!("build {MADE_FOR} still kept: {:?}", made_for_kept());
+    }
+
+    #[test]
+    fn vpxs_startup_wizard_set_as_done() {
+        let done = |text: &str| with_wizard_done(text).map(|t| vpi_settings::get(&vpi_settings::parse_ini(&t), "Frontend", "SetupDone").map(str::to_string));
+        // none set: its section made, the rest kept
+        let text = "[Player]\r\nAAFactor = 1.000000\r\n";
+        let made = with_wizard_done(text).unwrap();
+        assert!(made.starts_with("[Player]\r\nAAFactor = 1.000000\r\n"), "{made}");
+        assert_eq!(done(text), Some(Some("1".into())));
+        // set off, or to nothing: set
+        assert_eq!(done("[Frontend]\nSetupDone = 0\nTheme = \n"), Some(Some("1".into())));
+        assert_eq!(done("[Frontend]\nSetupDone = \n"), Some(Some("1".into())));
+        // done already: left as it is
+        assert_eq!(done("[Frontend]\nSetupDone = 1\n"), None);
     }
 
     #[test]

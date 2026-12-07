@@ -27,6 +27,9 @@ pinmame-nvram = "=0.4.18"
 cfb = "0.15"
 # VPX's download checked against the checksum GitHub keeps of it; a locked RAR 5 archive's keys
 sha2 = "0.11"
+# PIN2DMD's locked colourings (`pac.rs`): each file inside gzipped, as the player's colour host
+# reads them (the same version)
+flate2 = "1.1"
 # a RAR archive locked with a password opened with it (`rar_unlock.rs`): AES, and HMAC-SHA256 for RAR
 # 5's keys (its PBKDF2) and checksums; RAR 3's own SHA-1 is ours, as RAR's differs from the standard
 aes = "0.9"

@@ -5,7 +5,8 @@
 //! own settings file is the one a game's changes are made on, the game controller 10.8.1's settings
 //! map among them where its own map none. VPX's own settings play it, but where a screen preset is chosen (the table's
 //! own, `[VPI]` `ScreenPreset`, or cabinet mode's) or its score display is recorded for colouring:
-//! then a copy of VPX's settings with those over them, for that game alone (`-Ini`), and a
+//! then a copy of VPX's settings with those over them, for that game alone (`-Ini`) — what VPX
+//! itself changes in it during the game kept in its own after (`keep_vpx_changes`) — and a
 //! recording made by VPX's DMDUtil add-on in a folder of its own, VPX started there. A PinUP pack's
 //! layout tried is put in the pack's own place for the game (`pup_packs::put_in_place`). A ROM
 //! machine VPX's PinMAME has no memory of yet starts first unseen (`vpx_test::first_start`), so it
@@ -371,9 +372,13 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
     // a game VPX may play in a headset: the resolution kept for the VR program it plays with, so
     // one chosen for another program, which recommends its own size, isn't carried over
     if (vr || vr_may_start(vpx, &main))
-        && let Some(change) = crate::vr::res_factor_change(&main)
+        && let Some(change) = crate::vr::res_factor_change(vpx, &main)
     {
         changes.push(change);
+    }
+    // and the lighter picture kept for that VR program, where it's on: the screens keep VPX's own
+    if vr || vr_may_start(vpx, &main) {
+        changes.extend(crate::vr::lighter_changes(&main));
     }
     // a table with a VR room of its own, made for VR or for both, has its own backglass in it: VPX's
     // added one left out for its game, as for the screens it changes nothing
@@ -402,33 +407,6 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
 /// them isn't on (off on Windows until set).
 fn classic_sound(vpx: &::library::vpx::Vpx, main: &[(String, String, String)]) -> bool {
     !vpx.has_addons() || ["PinMAME", "PUP", "WMP"].iter().any(|id| vpi_settings::get(main, &format!("Plugin.{id}"), "Enable").and_then(vpi_settings::vpx_bool) != Some(true))
-}
-
-/// VPX's notice on a touch screen counted down after a game played with a copy of its settings made
-/// for it: VPX shows the notice while `[Player]` `NumberOfTimesToShowTouchMessage` is above 0 and
-/// takes one off as it does, in the settings it plays with, so the copy's count is carried back into
-/// VPX's own (where it's lower), else the notice would show at every game.
-fn keep_touch_count(vpx: &::library::vpx::Vpx, copy: &Path) {
-    let Some(own_file) = ::library::vpx::settings_file(vpx) else {
-        return;
-    };
-    let copy_text = std::fs::read(copy).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let own_text = std::fs::read(&own_file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    if let Some(change) = touch_count_back(&copy_text, &own_text)
-        && let Err(e) = std::fs::write(&own_file, vpi_settings::edit(&own_text, &[change]))
-    {
-        eprintln!("VPX's count of its touch notice wasn't kept: {e}");
-    }
-}
-
-/// The change carrying a game's count of VPX's touch notice (`copy`'s) into VPX's own settings
-/// (`own`'s), where the game took it lower: none where it's the same, or VPX left it unset.
-fn touch_count_back(copy: &str, own: &str) -> Option<Change> {
-    const NAME: &str = "NumberOfTimesToShowTouchMessage";
-    let count = |text: &str| vpi_settings::get(&vpi_settings::parse_ini(text), "Player", NAME).and_then(vpi_settings::vpx_int);
-    let after = count(copy)?;
-    // VPX's default count is 10
-    (after < count(own).unwrap_or(10)).then(|| Change::set("Player", NAME, after))
 }
 
 /// The VPX a game in VR plays in: VR is VPX's BGFX program's, 10.8.1 or newer — the library's VPX
@@ -489,10 +467,14 @@ fn vr_autodetect(vpx: &::library::vpx::Vpx, settings: &[(String, String, String)
 }
 
 /// VR switched off in a game's copy of VPX's settings (`[PlayerVR]` `AskToTurnOn` 2), for a game no
-/// headset answered for: VPX plays it on the screens.
-fn switch_vr_off(copy: &Path) {
+/// headset answered for: VPX plays it on the screens, with VPX's own anti-aliasing factor and picture
+/// (`own`, VPX's settings), where the copy gave it the headset's (`vr::res_factor_change`,
+/// `vr::lighter_changes`).
+fn switch_vr_off(copy: &Path, own: &[(String, String, String)]) {
     let text = std::fs::read(copy).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    if let Err(e) = std::fs::write(copy, vpi_settings::edit(&text, &[Change::set("PlayerVR", "AskToTurnOn", 2)])) {
+    let mut changes = vec![Change::set("PlayerVR", "AskToTurnOn", 2), crate::vr::own_aa_factor(own)];
+    changes.extend(crate::vr::own_picture(own));
+    if let Err(e) = std::fs::write(copy, vpi_settings::edit(&text, &changes)) {
         eprintln!("VR wasn't switched off for the game: {e}");
     }
 }
@@ -504,45 +486,79 @@ fn vr_may_start(vpx: &::library::vpx::Vpx, settings: &[(String, String, String)]
     vpx.has_addons() && is_bgfx(&vpx.program) && vpi_settings::get(settings, "PlayerVR", "AskToTurnOn").and_then(vpi_settings::vpx_int).is_some_and(|n| n == 0 || n == 1)
 }
 
-/// The room fitted in VR during a game played with a copy of VPX's settings, carried back into
-/// VPX's own: VPX keeps what's set in its VR menu — the room's place and turn, the cabinet, the
-/// lockbar, the view's tilt — in the settings it plays with, so it stays for the next game.
-fn keep_vr_fitting(vpx: &::library::vpx::Vpx, copy: &Path) {
+/// What VPX itself changed during a game played with a copy of its settings, carried back into its
+/// own: VPX keeps what's set during a game in the settings it plays with, and writes them as it
+/// quits — what's changed in its menu, the room fitted in VR, a controller's layout or Don't ask
+/// again where it offers one, its touch notice counted down — so without this the copy alone would
+/// have them, and VPX would ask again at every game. `own_then` is VPX's own settings as the copy
+/// was made from them, `before` the copy as VPX was handed it (`changed_in_copy`).
+fn keep_vpx_changes(vpx: &::library::vpx::Vpx, copy: &Path, own_then: &str, before: &str) {
     let Some(own_file) = ::library::vpx::settings_file(vpx) else {
         return;
     };
-    let copy_text = std::fs::read(copy).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let own_text = std::fs::read(&own_file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let changes = vr_fitting_back(&copy_text, &own_text);
-    if !changes.is_empty()
-        && let Err(e) = std::fs::write(&own_file, vpi_settings::edit(&own_text, &changes))
-    {
-        eprintln!("VPX's VR fitting wasn't kept: {e}");
+    let text = |p: &Path| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let own_now = text(&own_file);
+    let changes = changed_in_copy(own_then, before, &text(copy), &own_now);
+    if changes.is_empty() {
+        return;
+    }
+    let names: Vec<String> = changes.iter().map(|c| format!("[{}] {}", c.section, c.name)).collect();
+    let more = names.len().saturating_sub(12);
+    eprintln!("kept in VPX's own settings, as VPX changed them during the game: {}{}", names[..names.len() - more].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() });
+    if let Err(e) = std::fs::write(&own_file, vpi_settings::edit(&own_now, &changes)) {
+        eprintln!("what VPX changed in its settings during the game wasn't kept: {e}");
     }
 }
 
-/// The changes carrying a game's VR fitting (`copy`'s) into VPX's own settings (`own`'s): each of
-/// VPX's VR settings the game changed but those the copy may set for the game alone — its switch,
-/// and the resolution kept for the VR program it played with, which VPX's menu has no setting for —
-/// and the lockbar's width and height; a setting taken back to VPX's default taken out.
-fn vr_fitting_back(copy: &str, own: &str) -> Vec<Change> {
-    let (copy, own) = (vpi_settings::parse_ini(copy), vpi_settings::parse_ini(own));
-    let fitting = |section: &str, name: &str| {
-        (section.eq_ignore_ascii_case("PlayerVR") && !["AskToTurnOn", "ResFactor"].iter().any(|n| n.eq_ignore_ascii_case(name))) || (section.eq_ignore_ascii_case("Player") && ["LockbarWidth", "LockbarHeight"].iter().any(|n| n.eq_ignore_ascii_case(name)))
-    };
-    let mut names: Vec<(String, String)> = Vec::new();
-    for (section, name, _) in copy.iter().chain(own.iter()) {
-        if fitting(section, name) && !names.iter().any(|(s, n)| s.eq_ignore_ascii_case(section) && n.eq_ignore_ascii_case(name)) {
-            names.push((section.clone(), name.clone()));
+/// A settings file's values by their section and name in any case, each with its own spelling.
+type Values = std::collections::HashMap<(String, String), (String, String, String)>;
+
+/// A settings file's values as `vpi_settings::get` reads them: the last one set counts, an empty
+/// one counts as none.
+fn values_of(text: &str) -> Values {
+    let mut values = Values::new();
+    for (section, name, value) in vpi_settings::parse_ini(text) {
+        if !value.is_empty() {
+            values.insert((section.to_ascii_lowercase(), name.to_ascii_lowercase()), (section, name, value));
         }
     }
-    names
-        .into_iter()
-        .filter_map(|(section, name)| {
-            let after = vpi_settings::get(&copy, &section, &name).map(str::trim);
-            (after != vpi_settings::get(&own, &section, &name).map(str::trim)).then(|| match after {
-                Some(v) => Change::set(&section, &name, v),
-                None => Change::remove(&section, &name),
+    values
+}
+
+/// Two values of a setting the same as VPX reads them: both none, the same text, or the same number
+/// however it's written (a `1` that VPX keeps as a fraction comes back from it as `1.0`).
+fn same_value(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(x, y)| x == y),
+        _ => false,
+    }
+}
+
+/// The changes carrying into VPX's own settings (`own_now`'s) what VPX changed in a game's copy of
+/// them: each setting it left (`after`) other than the copy had it as VPX was handed it (`before`),
+/// one it took out (back to its default) taken out — but those the copy gave a value of its own
+/// for that game alone, other than VPX's own as the copy was made from them (`own_then`): a
+/// preset's windows, VR switched on or off, the headset's resolution, a recording's add-on, what
+/// Play Hardcore sets aside. A setting VPX's own already has as VPX left it is left alone.
+fn changed_in_copy(own_then: &str, before: &str, after: &str, own_now: &str) -> Vec<Change> {
+    fn value<'a>(values: &'a Values, key: &(String, String)) -> Option<&'a str> {
+        values.get(key).map(|(_, _, v)| v.as_str())
+    }
+    let [own_then, before, after, own_now] = [own_then, before, after, own_now].map(values_of);
+    let mut keys: Vec<&(String, String)> = before.keys().chain(after.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .filter(|key| {
+            let left = value(&after, key);
+            !same_value(value(&before, key), left) && same_value(value(&own_then, key), value(&before, key)) && !same_value(value(&own_now, key), left)
+        })
+        .filter_map(|key| {
+            let (section, name, _) = after.get(key).or_else(|| before.get(key))?;
+            Some(match value(&after, key) {
+                Some(v) => Change::set(section, name, v),
+                None => Change::remove(section, name),
             })
         })
         .collect()
@@ -591,11 +607,12 @@ fn script_tally(layout: &::library::plan::Layout, table: &Path, saved_under: &[S
     (vpx.and_then(|k| k.games_played), vpx.and_then(|k| k.scores.first()).and_then(|e| e.score), lowest)
 }
 
-/// What a game needs made before VPX starts: its own copy of VPX's settings, where it changes them;
-/// the folder VPX starts in, recording; where the achievements add-on says how it went; the table's
-/// own settings for it, played hardcore.
+/// What a game needs made before VPX starts: its own copy of VPX's settings, where it changes them,
+/// and VPX's own as the copy was made from them; the folder VPX starts in, recording; where the
+/// achievements add-on says how it went; the table's own settings for it, played hardcore.
 struct Prepared {
     ini: Option<PathBuf>,
+    vpx_settings: String,
     folder: Option<PathBuf>,
     result: Option<PathBuf>,
     table_ini: Option<PathBuf>,
@@ -607,6 +624,14 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
     // a page made for its game before its table file: nothing to play yet
     if shared.0.lock().unwrap().tables.iter().any(|t| t.id == id && t.waiting) {
         return Err("Its table file isn't here yet: get one from Table files on VPS on its page, or drop yours onto its page.".into());
+    }
+    // one of Pinball FX's tables: started by its number through Steam
+    if shared.0.lock().unwrap().tables.iter().any(|t| t.id == id && t.fx.is_some()) {
+        return match run {
+            Run::Play(_) => crate::pinball_fx::play_table(app, id, stay),
+            Run::Vr => Err("Pinball FX plays on your screens: VR is for VPX's and Future Pinball's tables.".into()),
+            _ => Err("That's for VPX's tables, and this one plays in Pinball FX.".into()),
+        };
     }
     // a Future Pinball table: played in Future Pinball, through BAM
     let fp = shared.0.lock().unwrap().tables.iter().find(|t| t.id == id && ::library::future_pinball::is_table(&t.path)).map(|t| t.path.clone());
@@ -658,7 +683,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         _ => vpx_to_play(layout.as_ref())?,
     };
     let prefs = ::library::vpx::prefs_override();
-    let (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room) = {
+    let (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room, colour_folder) = {
         let mut st = shared.0.lock().unwrap();
         if st.playing.is_some() {
             return Err("A table is playing already.".into());
@@ -679,9 +704,11 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         let vr_room = matches!(crate::builds::made_for(&st, t).key(), "vr" | "hybrid");
         // Play Hardcore keeps a script beside it that only changes its ROM
         let rom_only = matches!(run, Run::Play(Asked::Hardcore)) && crate::achievements::only_its_rom_changed_in(&st, t);
+        // its colouring's folder, where a locked one waits to be unpacked
+        let colour_folder = t.holds.colour.as_ref().map(|c| c.folder.clone());
         st.playing = Some(id.to_string());
         let at = if counted { library::record_play(&mut st, &path) } else { 0 };
-        (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room)
+        (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room, colour_folder)
     };
     let recording = match &run {
         Run::Record(dump) => Some(dump.clone()),
@@ -701,6 +728,13 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                 eprintln!("VPX's add-ons' folders couldn't be set: {e}");
             }
         }
+        // a locked PIN2DMD colouring unpacked with the player's key, as VPX's VNI add-on reads only
+        // the files inside it
+        if vpx.has_addons()
+            && let Some(folder) = &colour_folder
+        {
+            crate::colouring::unpack_before_play(folder);
+        }
         // B2S Server's own screen file as the screens have it, where B2S Server shows the backglasses
         crate::b2s_screen::before_play(&vpx, layout.as_ref().map(|l| l.tables.as_path()));
         // PinUP Player's screens on Windows' screens, where it shows a pack rather than VPX's add-on
@@ -719,6 +753,27 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             put_memory_map(&path, rom, &vpx);
         }
         let result = achievements.as_deref().filter(|_| addon).and_then(|a| follow_while_playing(a, &path));
+        // VPX's startup wizard kept from opening over the game: the settings pages set the machine up
+        if prefs.is_none() {
+            match ::library::vpx::keep_startup_wizard_closed(&vpx) {
+                Ok(true) => eprintln!("VPX's startup wizard set as done in its settings, the app's settings pages setting the machine up"),
+                Ok(false) => {}
+                Err(e) => eprintln!("VPX's startup wizard couldn't be set as done: {e}"),
+            }
+            // a cabinet board VPX names no layout for, plugged in for the first time: its makers'
+            // layout in VPX's settings before VPX reads them
+            if vpx.has_addons() {
+                crate::input_boards::before_play();
+            }
+            // a screen the settings name where it no longer is, its own moved there: named again
+            // where it is now, as VPX would otherwise open its window on the main screen, over the
+            // table
+            if vpx.has_addons()
+                && let Some(l) = &layout
+            {
+                crate::screens::fit_moved_before_play(&path, &l.tables, preset);
+            }
+        }
         // the settings the VPX that plays reads: 10.8.1's, kept by the settings pages, or 10.8.0's own
         let vpx_settings = ::library::vpx::settings_text(&vpx);
         // Play Hardcore: what makes it softcore set aside for the game
@@ -746,9 +801,9 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         if let Run::TryLayout(trying) = &run {
             crate::pup_packs::put_in_place(trying)?;
         }
-        Ok(Prepared { ini, folder, result, table_ini })
+        Ok(Prepared { ini, vpx_settings, folder, result, table_ini })
     })();
-    let Prepared { ini, folder, result, table_ini } = match prepared {
+    let Prepared { ini, vpx_settings, folder, result, table_ini } = match prepared {
         Ok(p) => p,
         Err(e) => {
             if let Err(e) = crate::pup_packs::put_back() {
@@ -783,8 +838,26 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             // for the game — its machine's first start too — where the classic VPinMAME isn't
             // installed, and taken out when it ends
             let _vpinmame_folders = crate::vpm_folders::for_game(&path, layout.as_ref());
+            // a machine played by the classic VPinMAME (10.8.0's always; a newer VPX's with its own
+            // PinMAME add-on off): VPinMAME registered, its program there and its ROM folder too,
+            // else the game refused in words below, its machine's first start skipped
+            let classic_pinmame = crate::classic_vpinmame::plays(&vpx);
+            let vpinmame_problem = (classic_pinmame && rom.is_some()).then(|| crate::classic_vpinmame::problem(&vpx, layout.as_ref().map(|l| l.vpinmame.as_path()))).flatten();
+            // the classic VPinMAME reading the library's ROM folder too, last, where ROMs dropped on
+            // the app go: the player's own ROM folders still read first
+            if classic_pinmame
+                && rom.is_some()
+                && vpinmame_problem.is_none()
+                && let Some(l) = &layout
+            {
+                match crate::classic_vpinmame::take_in_library_roms(&l.vpinmame.join("roms")) {
+                    Ok(true) => eprintln!("VPinMAME looks for ROMs in the library's folder too now, {}, after its own", l.vpinmame.join("roms").display()),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("VPinMAME's ROM folders couldn't take in the library's: {e}"),
+                }
+            }
             // in 10.8.1's capture mode, whichever VPX plays: the machine's memory is where both keep it
-            if let Some(quiet) = first_start.then(|| vpx_with_addons(layout.as_ref(), "A machine's first start").ok()).flatten() {
+            if let Some(quiet) = (first_start && vpinmame_problem.is_none()).then(|| vpx_with_addons(layout.as_ref(), "A machine's first start").ok()).flatten() {
                 let _ = app.emit("vpx-first-start", &name);
                 if let Err(e) = ::library::vpx_test::first_start(&quiet, &path, &vpi_settings::vpx_settings_text()) {
                     eprintln!("{name}'s machine's first start: {e}");
@@ -798,10 +871,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             let since = now_ms();
             // VPX 10.8.0: the shared scripts it was released with, beside the table for the game
             crate::scripts_1080::lend_for(&vpx, &path);
-            // a machine played by the classic VPinMAME (10.8.0's always; a newer VPX's with its own
-            // PinMAME add-on off) at the backglass's volume, as VPX's own add-on plays it
-            let main_now = vpi_settings::read_all();
-            let classic_pinmame = !vpx.has_addons() || vpi_settings::get(&main_now, "Plugin.PinMAME", "Enable").and_then(vpi_settings::vpx_bool) != Some(true);
+            // a machine played by the classic VPinMAME at the backglass's volume, as VPX's own add-on
+            // plays it
             if classic_pinmame
                 && let Some(rom) = rom.as_deref()
             {
@@ -849,9 +920,11 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             if no_headset {
                 eprintln!("{name}: no headset answered, played on the screens");
                 if let Some(copy) = &ini {
-                    switch_vr_off(copy);
+                    switch_vr_off(copy, &vpx_settings_now);
                 }
             }
+            // the copy as VPX is handed it, for what VPX changes in it during the game to be kept
+            let copy_before = ini.as_ref().map(|c| std::fs::read(c).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default());
             let in_vr = vr_asked || (vr_may_start(&vpx, &vpx_settings_now) && !no_headset);
             // a game in VR: the table's PinUP pack's VR layout in its place for the game, where it
             // offers one, its own files put back after the game
@@ -867,6 +940,13 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             if in_vr && let Some(runtime) = crate::vr::chosen() {
                 command.env("XR_RUNTIME_JSON", runtime);
             }
+            // a game VPX may play in a headset: how fast it draws timed by our add-on, said after
+            // the game where it was too slow to play there
+            let frames_file = in_vr.then(|| std::env::temp_dir().join("vpi-frames.json"));
+            if let Some(file) = &frames_file {
+                let _ = std::fs::remove_file(file);
+                command.env("VPI_FRAMES", file);
+            }
             if in_vr {
                 eprintln!("{name} may play in VR: VPX's own menu, not the app's");
             } else if vpx.has_addons() {
@@ -877,14 +957,17 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                 crate::pause_menu::start_older(&app, &id, played, &vpi_settings::read_all(), &vpi_settings::parse_ini(&::library::vpx::settings_text(&vpx)));
             }
             // no script runs in VPX without Windows' VBScript, and VPX says nothing of it; nor does
-            // VPX start without the libraries it loads, Windows naming none of them: said here, VPX
-            // not started
+            // VPX start without the libraries it loads, Windows naming none of them; nor does a
+            // machine's table without the VPinMAME that plays it: said here, VPX not started
             let path_given = ::library::vpx::runtime_path().or_else(|| std::env::var_os("PATH"));
+            let mut asw_off = false;
             let missing = ::library::vpx::missing_said(&vpx, &::library::vpx::missing_libraries(&vpx.program, path_given.as_deref()));
             let started = if !::library::vpx::vbscript_ready() {
                 Err(::library::vpx::NO_VBSCRIPT.to_string())
             } else if let Some(missing) = missing {
                 Err(missing)
+            } else if let Some(problem) = vpinmame_problem {
+                Err(problem)
             } else if let Some(check) = headset.filter(|c| must_vr && !c.ready) {
                 Err(format!(
                     "The headset didn't answer, so {name} wasn't started in VR: {}. Put it on and connect it to {} (Link or Air Link started on it, or Virtual Desktop connected), then play again.",
@@ -892,11 +975,16 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                     check.runtime.unwrap_or_else(|| "your VR program".into())
                 ))
             } else {
+                // a game in VR through Meta's Link: its made-up frames off, where Settings › VR says
+                asw_off = in_vr && crate::vr::asw_off_for_game(&vpi_settings::read_all());
                 command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("VPX didn't start: {e}"))
             };
             let mut child = match started {
                 Ok(c) => c,
                 Err(problem) => {
+                    if asw_off {
+                        crate::vr::asw_back();
+                    }
                     crate::pause_menu::end(&app);
                     crate::scripts_1080::take_back();
                     crate::machines::put_volume_back();
@@ -960,9 +1048,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             crate::scripts_1080::take_back();
             crate::machines::put_volume_back();
             crate::pause_menu::end(&app);
-            if let Some(copy) = &ini {
-                keep_touch_count(&vpx, copy);
-                keep_vr_fitting(&vpx, copy);
+            if let (Some(copy), Some(before)) = (&ini, &copy_before) {
+                keep_vpx_changes(&vpx, copy, &vpx_settings, before);
             }
             if let Err(e) = crate::pup_packs::put_back() {
                 eprintln!("{e}");
@@ -1014,12 +1101,34 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             }
             crate::main_window::focus(&app);
             let log = ::library::vpx::log_file(&vpx, prefs.as_deref()).filter(|l| l.is_file());
+            let log_text = log.as_deref().and_then(|l| std::fs::read(l).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            // stopped by Windows as it loaded its files: why, said
+            let problem = code.and_then(::library::vpx::stopped_loading);
+            if let Some(p) = &problem {
+                eprintln!("{name}: {p}");
+            }
+            if asw_off {
+                crate::vr::asw_back();
+            }
             // what VPX's log says of the game that the player can do something about
-            let mut notes = log
-                .as_deref()
-                .and_then(|l| std::fs::read(l).ok())
-                .map(|b| crate::game_notes::from_log(&String::from_utf8_lossy(&b), crate::game_notes::supersampling_of(&path, &vpi_settings::read_all())))
-                .unwrap_or_default();
+            let mut notes = crate::game_notes::from_log(&log_text, crate::game_notes::supersampling_of(&path, &vpi_settings::read_all()));
+            if let Some(file) = &frames_file
+                && let Ok(timed) = std::fs::read_to_string(file)
+            {
+                let _ = std::fs::remove_file(file);
+                notes.extend(crate::game_notes::vr_slow(&timed, &log_text));
+            }
+            // VPX crashed during the game: said first, with the add-on it crashed in; but where its
+            // graphics library ended it, which its own note says with what to do
+            if problem.is_none()
+                && !notes.iter().any(|n| matches!(n, crate::game_notes::GameNote::Graphics { .. }))
+                && let Some(crash) = crate::game_notes::crash_of(code, &log_text)
+            {
+                if let crate::game_notes::GameNote::Crash { code, what, part } = &crash {
+                    eprintln!("{name}: VPX crashed during the game, Windows' code {code} ({what}){}", part.as_ref().map(|p| format!(", on its {p} add-on's thread")).unwrap_or_default());
+                }
+                notes.insert(0, crash);
+            }
             // a script stopped with an error in VPX 10.8.1: whether it set a ball's ID, and whether
             // VPX 10.8.0, which allowed that, is there to play the table with instead
             let older = vpx.has_addons() && layout.as_ref().is_some_and(|l| ::library::vpx::all_for(l).iter().any(|v| v.plays() && !v.has_addons()));
@@ -1038,11 +1147,6 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                     }
                 }
             }
-            // stopped by Windows as it loaded its files: why, said
-            let problem = code.and_then(::library::vpx::stopped_loading);
-            if let Some(p) = &problem {
-                eprintln!("{name}: {p}");
-            }
             let _ = app.emit("player-ended", Ended { id, name, code, log, earned, problem, notes });
             let _ = app.emit("library-changed", ());
         })
@@ -1055,32 +1159,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vpxs_touch_notice_counted_down_across_games() {
-        let set = |c: Option<Change>| c.map(|c| c.value.unwrap_or_default());
-        // VPX took one off the copy's count: carried back, from its default where VPX's own set none
-        assert_eq!(set(touch_count_back("[Player]\nNumberOfTimesToShowTouchMessage = 9\n", "[Player]\nSoundVolume = 60\n")), Some("9".into()));
-        assert_eq!(set(touch_count_back("[Player]\nNumberOfTimesToShowTouchMessage = 2\n", "[Player]\nNumberOfTimesToShowTouchMessage = 3\n")), Some("2".into()));
-        // no touch screen: the count as it was, or unset
-        assert_eq!(set(touch_count_back("[Player]\nNumberOfTimesToShowTouchMessage = 3\n", "[Player]\nNumberOfTimesToShowTouchMessage = 3\n")), None);
-        assert_eq!(set(touch_count_back("[Player]\nSoundVolume = 60\n", "")), None);
-        assert_eq!(set(touch_count_back("[Player]\nNumberOfTimesToShowTouchMessage = 10\n", "")), None);
-    }
+    fn what_vpx_changes_in_a_games_copy_of_its_settings_is_kept() {
+        let said = |changes: Vec<Change>| changes.into_iter().map(|c| (c.section, c.name, c.value)).collect::<Vec<_>>();
+        let set = |s: &str, n: &str, v: &str| (s.to_string(), n.to_string(), Some(v.to_string()));
+        let taken_out = |s: &str, n: &str| (s.to_string(), n.to_string(), None::<String>);
 
-    #[test]
-    fn the_rooms_vr_fitting_kept_from_a_game() {
+        // VR on Autodetect and no headset there: the copy switches VR off for the game. VPX offers a
+        // controller's layout and is told Don't ask again, counts its touch notice down, writes a
+        // number its own way and its settings left at their defaults empty
+        let own = "[Player]\nAAFactor = 1\n[PlayerVR]\nAskToTurnOn = 1\n[Input]\nDevices = Key;SDLJoy_A_1\nDevice.SDLJoy_A_1.Type = 2\nDevice.SDLJoy_A_1.NoAutoLayout = \n";
+        let before = own.replace("AskToTurnOn = 1", "AskToTurnOn = 2");
+        let after = "[Player]\nAAFactor = 1.0\nNumberOfTimesToShowTouchMessage = 9\nBallTrail = \n[PlayerVR]\nAskToTurnOn = 2\n[Input]\nDevices = Key;SDLJoy_A_1\nDevice.SDLJoy_A_1.Type = 2\nDevice.SDLJoy_A_1.NoAutoLayout = 1\n";
+        assert_eq!(said(changed_in_copy(own, &before, after, own)), [set("Input", "Device.SDLJoy_A_1.NoAutoLayout", "1"), set("Player", "NumberOfTimesToShowTouchMessage", "9")]);
+        // VPX's own has them already: nothing to write
+        assert!(changed_in_copy(own, &before, after, after).is_empty());
+        // nothing changed during the game
+        assert!(changed_in_copy(own, &before, &before, own).is_empty());
+
+        // played in VR for this game alone, at the resolution kept for its VR program: the room
+        // fitted in VPX's VR menu kept, the tilt taken back to its default taken out; VR's switch
+        // and the resolution, the copy's for that game, left as VPX's own has them
         let own = "[Player]\nLockbarWidth = 70\nSoundVolume = 60\n[PlayerVR]\nAskToTurnOn = 2\nRoomYaw = 4\nSeatedTilt = 10\n";
-        // fitted in VPX's VR menu during a game played in VR for this game alone, at the resolution
-        // kept for its VR program
-        let copy = "[Player]\nLockbarWidth = 72.5\nSoundVolume = 60\n[PlayerVR]\nAskToTurnOn = 0\nResFactor = 1.4\nRoomYaw = 12.5\nRoomOffsetZ = -3\n";
-        let back = vr_fitting_back(copy, own);
-        let said: Vec<(String, Option<String>)> = back.iter().map(|c| (c.name.clone(), c.value.clone())).collect();
-        // the fitting carried back, the tilt taken back to VPX's default taken out; the switch and
-        // the resolution, set for the game alone, and the other settings left as they were
+        let before = "[Player]\nLockbarWidth = 70\nSoundVolume = 60\n[PlayerVR]\nAskToTurnOn = 0\nResFactor = 1.4\nRoomYaw = 4\nSeatedTilt = 10\n";
+        let after = "[Player]\nLockbarWidth = 72.5\nSoundVolume = 60\n[PlayerVR]\nAskToTurnOn = 2\nResFactor = 1.2\nRoomYaw = 12.5\nRoomOffsetZ = -3\nSeatedTilt = \n";
         assert_eq!(
-            said,
-            [("LockbarWidth".into(), Some("72.5".into())), ("RoomYaw".into(), Some("12.5".into())), ("RoomOffsetZ".into(), Some("-3".into())), ("SeatedTilt".into(), None)]
+            said(changed_in_copy(own, before, after, own)),
+            [set("Player", "LockbarWidth", "72.5"), set("PlayerVR", "RoomOffsetZ", "-3"), set("PlayerVR", "RoomYaw", "12.5"), taken_out("PlayerVR", "SeatedTilt")]
         );
-        assert!(vr_fitting_back(own, own).is_empty());
+        // the volume the app's own menu kept in VPX's own as the game ended, which VPX left alone
+        let kept = own.replace("SoundVolume = 60", "SoundVolume = 70");
+        assert!(!said(changed_in_copy(own, before, after, &kept)).iter().any(|(_, n, _)| n == "SoundVolume"));
+
+        // a preset's window moved in VPX's menu during its game: the preset's place, not VPX's own
+        let (own, before, after) = ("[Backglass]\nBackglassWndX = 0\n", "[Backglass]\nBackglassWndX = 1920\n", "[Backglass]\nBackglassWndX = 1940\n");
+        assert!(changed_in_copy(own, before, after, own).is_empty());
     }
 
     #[test]

@@ -122,7 +122,7 @@ pub fn plan(layout: &Layout, tables: &[Table]) -> Plan {
         }
         // its ROM, and the set it's a clone of, played from the folder's own `pinmame` once it has
         // one; the memory and settings VPX keeps for it copied in beside them
-        if let (Some(zip), Some(set)) = (&h.rom, &h.rom_set) {
+        if let (Some(zip), Some(set)) = (h.rom.as_ref().filter(|z| crate::installed::in_library(layout, z)), &h.rom_set) {
             add(zip, PathBuf::from("pinmame").join("roms").join(beside(zip)), false, true);
             if let Some(parent) = crate::roms::all_sets().ok().and_then(|all| all.into_iter().find(|k| k.set.eq_ignore_ascii_case(set)).and_then(|k| k.clone_of)).filter(|p| !p.is_empty()) {
                 let pz = zip.with_file_name(format!("{parent}.zip"));

@@ -47,8 +47,8 @@ pub fn installed() -> Vec<(PathBuf, Pack)> {
 /// Whether a pack is made for a table: its VPS game (else its name, maker and year), the VPS
 /// table files it names if it names any, and the ROM sets it names if it names any.
 pub fn fits(st: &library::State, t: &Table, pack: &Pack) -> bool {
-    // a Future Pinball table: achievements follow games in VPX
-    if ::library::future_pinball::is_table(&t.path) {
+    // a Future Pinball table or one of Pinball FX's: achievements follow games in VPX
+    if ::library::future_pinball::is_table(&t.path) || t.fx.is_some() {
         return false;
     }
     let f = &pack.made_for;

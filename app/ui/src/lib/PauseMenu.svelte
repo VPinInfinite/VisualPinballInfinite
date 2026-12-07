@@ -263,7 +263,7 @@
     const poll = (now) => {
       frame = requestAnimationFrame(poll);
       if ((!ownPads.length && !document.hasFocus()) || !viewLoaded) return;
-      const pads = ownPads.length ? ownPads : navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+      const pads = ownPads.length ? ownPads : navigator.getGamepads ? [...navigator.getGamepads()].filter((p) => p?.mapping === 'standard') : [];
       let y = 0;
       for (const p of pads) {
         for (const a of [p.axes[1] ?? 0, p.axes[3] ?? 0]) if (Math.abs(a) > Math.abs(y)) y = a;

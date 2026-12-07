@@ -12,7 +12,8 @@
   //   number, text — `key`; checks — `key`, its `options`, all of them when unset
   //   custom  — a snippet of the page's own, given `get` and `set`, its `keys` read with the rest
   // A row's `what` may be said from the settings (`what(get)`). A row may show only `when` the
-  // others say so, and one still to build is `later`. A part says
+  // others say so, and one still to build is `later`; a part too may show only `when` it applies, and
+  // one drawn by a snippet of the page's own (`custom`, given `get` and `set`) has no rows. A part says
   // which tables it sets (`for`: vpx, fp, both), and the page too (`tag`), shown where Future
   // Pinball is found.
   // For one table (`table`): its own settings, kept in its own settings file beside it, which VPX
@@ -171,10 +172,13 @@
   {:else if !draft}
     <p class="soft">Reading the settings…</p>
   {:else}
-    {#each shownParts as part (part.name)}
+    {#each shownParts.filter((p) => !p.when || p.when(get)) as part (part.name)}
       <section class="part" aria-label={part.name}>
         <h2 class="partname">{(table && part.oneName) || part.name}{#if part.for}<ForTag which={part.for} />{/if}</h2>
         {#if table ? part.oneNote : part.note}<p class="note">{table ? part.oneNote : part.note}</p>{/if}
+        {#if part.custom}
+          {@render custom[part.custom]?.(get, set)}
+        {:else}
         <div class="rows">
           {#each part.rows.filter((r) => !r.when || r.when(get)) as r (r.label)}
             <div class="row" class:later={r.later} class:mine={ownRow(r)}>
@@ -218,10 +222,11 @@
                   <button type="button" class="btn small ghost" onclick={() => follow(r)} title="Back to every table’s setting">Use every table’s</button>
                 {/if}
               </span>
-              {#if r.what || r.vpx}<span class="what">{typeof r.what === 'function' ? r.what(get) : (r.what ?? '')}{#if r.vpx}<span class="vpx">{r.vpx}</span>{/if}</span>{/if}
+              {#if r.what || r.vpx}<span class="what">{typeof r.what === 'function' ? r.what(get) : (r.what ?? '')}{#if r.vpx}<span class="vpx">{typeof r.vpx === 'function' ? r.vpx(get) : r.vpx}</span>{/if}</span>{/if}
             </div>
           {/each}
         </div>
+        {/if}
       </section>
     {/each}
     {#if !table}{@render after?.()}{/if}

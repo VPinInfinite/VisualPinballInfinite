@@ -37,7 +37,7 @@ VPX draws it, in its own looks. **Score view layouts** (Settings › Picture) ar
 Colored score displays, from a machine's coloring:
 
 - **Serum** colorings (`.cRZ`, `.cROMc`).
-- **PIN2DMD** colorings (`.pal`, `.vni`, and `.pac` with your own key: Settings › Picture › **Your PIN2DMD key**).
+- **PIN2DMD** colorings (`.pal` and `.vni`). A locked one (`.pac`) needs your own key, in Settings › Picture › **Your PIN2DMD key**: as VPX reads only the two files inside, the app unpacks it with your key before a game, or at once with **Unpack it** in Tools › Color DMD.
 
 They go in VPinMAME's `altcolor` folder under the ROM's name, or in the game's own folder when your library keeps a folder for each game: the drop window puts them there, and VPX's coloring add-ons find them in either. A coloring named for another version of the game stays that version's, so changing the table's ROM to that version shows it; one named for no ROM at all gets the name VPX looks for. A coloring zipped under a ROM's name isn't taken for the ROM: the drop window says so, leaves it out, and keeps your ROM.
 

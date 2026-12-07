@@ -39,6 +39,12 @@ pub fn follow_vpx(vpx: Option<([u16; 4], Option<PathBuf>)>) {
     *FOLLOWED.write().unwrap_or_else(std::sync::PoisonError::into_inner) = vpx;
 }
 
+/// Whether a VPX's own settings are followed (`follow_vpx` named one): a VPX 10.8.1 or newer, which
+/// reads its controllers from `[Input]`, is there.
+pub fn follows_vpx() -> bool {
+    FOLLOWED.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
+}
+
 /// The VPX followed: its version and its program's folder.
 pub fn followed_vpx() -> ([u16; 4], Option<PathBuf>) {
     FOLLOWED.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or((VPX_PREFS_VERSION, None))
@@ -742,6 +748,30 @@ pub fn display_ids_for(entries: &[(String, String, String)], displays: &[Display
         .collect()
 }
 
+/// Screen settings naming a screen by a place where no screen of that name is now — it moved when
+/// another was taken away, or the screens were arranged anew — named again where the one screen
+/// of that name is now: VPX finds a screen by its name and place exactly, else opens the window on
+/// the main screen. Those naming a screen that's there, two or more of that name (which one can't
+/// be told), or none connected, are left as they are.
+pub fn moved_display_ids_for(entries: &[(String, String, String)], displays: &[Display]) -> Vec<Change> {
+    DISPLAY_SETTINGS
+        .iter()
+        .filter_map(|(section, key)| {
+            let (name, x, y) = split_display_id(get(entries, section, key)?.trim())?;
+            let named = |d: &&Display| d.name == name || untold_name(&d.name, displays) == name;
+            if displays.iter().filter(named).any(|d| d.x == x && d.y == y) {
+                return None;
+            }
+            let mut of_that_name = displays.iter().filter(named);
+            let d = of_that_name.next()?;
+            if of_that_name.next().is_some() {
+                return None;
+            }
+            Some(Change::set(*section, *key, display_id(name, d.x, d.y)))
+        })
+        .collect()
+}
+
 /// The windows' place and output settings, by window, as VPX names them (`Settings_properties.inl`):
 /// the playfield's `Playfield…` in `[Player]`, the others' `<Window>…` in their own sections.
 pub const WINDOW_SECTIONS: [(&str, &str); 4] = [("Player", "Playfield"), ("Backglass", "Backglass"), ("ScoreView", "ScoreView"), ("Topper", "Topper")];
@@ -1258,6 +1288,28 @@ mod tests {
         let text = edit("", &changes);
         assert!(text.contains("PlayfieldDisplay = 4K MAIN [0, 0]") && text.contains("BackglassDisplay = ULTRAWIDE [-3440, 0]"), "{text}");
         assert_eq!(changes.len(), 2);
+    }
+
+    #[test]
+    fn a_screen_that_moved_named_again_where_it_is() {
+        let d = screens();
+        // the ultrawide moved left when a screen between them was taken away; the score display's
+        // screen gone; the playfield's where it was
+        let entries = parse_ini(
+            "[Player]\nPlayfieldDisplay = 4K MAIN [0, 0]\n[Backglass]\nBackglassDisplay = ULTRAWIDE [-5360, 0]\n[ScoreView]\nScoreViewDisplay = Z12-2 [-1920, 18]\n[Topper]\nTopperDisplay = ULTRAWIDE\n",
+        );
+        let changes = moved_display_ids_for(&entries, &d);
+        assert_eq!(changes, [Change::set("Backglass", "BackglassDisplay", "ULTRAWIDE [-3440, 0]")]);
+        // two of one name, as VPX names them or told apart in our list as `<name> (2)`: which one
+        // moved can't be told, so left as it is
+        let mut two = d.clone();
+        two[1].name = "ULTRAWIDE".into();
+        assert!(moved_display_ids_for(&entries, &two).is_empty());
+        let mut told = d.clone();
+        told[1].name = "ULTRAWIDE (2)".into();
+        assert!(moved_display_ids_for(&entries, &told).is_empty());
+        // nothing moved: nothing to change
+        assert!(moved_display_ids_for(&parse_ini("[Backglass]\nBackglassDisplay = ULTRAWIDE [-3440, 0]\n"), &d).is_empty());
     }
 
     #[test]

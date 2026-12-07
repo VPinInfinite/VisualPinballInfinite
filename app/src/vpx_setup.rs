@@ -49,7 +49,7 @@ pub struct Status {
     pub get_into: Option<String>,
     /// The VPX that putting back brings back, where one was replaced: its version, or "none".
     pub put_back: Option<String>,
-    /// The VPX build the app is made for, as Get VPX brings it: `10.9.0 (build 7053)`.
+    /// The VPX build the app is made for, as Get VPX brings it: `10.9.0 (build 7251)`.
     pub made_for: String,
     /// That build's line: `10.9.0`.
     pub made_for_line: String,
@@ -104,6 +104,12 @@ pub(crate) fn put_in(zip: &Path, tag: &str, folder: &Path, before: Option<String
     ::library::vpx::install(zip, folder, &aside, &brought_before)?;
     records.push(PutBack { folder: folder.to_path_buf(), aside, before });
     write_put_backs(&records)?;
+    settle(folder, layout)
+}
+
+/// What follows a VPX build put into `folder`: its settings followed, our add-on and VPX's own put
+/// where it loads them.
+fn settle(folder: &Path, layout: &::library::plan::Layout) -> Result<(), String> {
     // VPX's settings kept for the VPX that plays now, which may be this one
     ::library::vpx::follow(layout);
     // our add-on as this app carries it, at once, where this VPX loads it: one left from before
@@ -309,12 +315,17 @@ mod tests {
         let layout = ::library::plan::Layout::from_folders(&vpi_settings::library_folders_now().expect("a library"));
         let folder = get_into(&layout).expect("VPX's folder");
         let before = ::library::vpx::newest_in(std::slice::from_ref(&folder)).map(|v| version_text(v.version));
-        put_in(&zip, &tag, &folder, before.clone(), &layout).unwrap();
+        if vpx_folder().unwrap().join(format!("Before {tag}")).exists() {
+            // a run stopped after the build's files went in: the rest done
+            settle(&folder, &layout).unwrap();
+        } else {
+            put_in(&zip, &tag, &folder, before.clone(), &layout).unwrap();
+        }
         let now = ::library::vpx::newest_in(std::slice::from_ref(&folder)).map(|v| version_text(v.version));
         println!("{}: {before:?} -> {now:?}", folder.display());
         // the screen settings named as this VPX reads them, the player beside the app listing the screens
         crate::screens::note_vpx(&layout);
         let player = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("target").join("release").join("vpi-player.exe");
-        println!("screen settings named again: {}", crate::screens::fit_screen_names_with(Some(&player), Some(&layout.tables)).unwrap());
+        println!("screen settings named again: {}", crate::screens::fit_screen_names_with(Some(&player), Some(&layout.tables), false).unwrap());
     }
 }

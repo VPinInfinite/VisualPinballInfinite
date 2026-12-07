@@ -731,14 +731,17 @@ pub fn media_folders_in(root: &Path) -> Vec<(String, PathBuf, Vec<String>)> {
     folders
 }
 
-/// A game's colouring folder's kind, by the files in it.
+/// A game's colouring folder's kind, by the files in it: a PIN2DMD palette plays in VPX's VNI
+/// add-on — a locked `.pac`'s too, once unpacked beside it (`pac`) — and a `.pac` alone is locked.
 fn colour_kind(folder: &Path) -> Option<&'static str> {
     let names: Vec<String> = std::fs::read_dir(folder).ok()?.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
     if names.iter().any(|n| n.ends_with(".crz") || n.ends_with(".cromc")) {
         Some("Serum")
+    } else if names.iter().any(|n| n.ends_with(".pal")) {
+        Some("PIN2DMD")
     } else if names.iter().any(|n| n.ends_with(".pac")) {
         Some("PIN2DMD (.pac)")
-    } else if names.iter().any(|n| n.ends_with(".pal") || n.ends_with(".vni")) {
+    } else if names.iter().any(|n| n.ends_with(".vni")) {
         Some("PIN2DMD")
     } else {
         None
@@ -778,6 +781,19 @@ pub fn misnamed_pack(layout: &Layout, path: &Path, read: &Read, holds: &Holds, c
     })
 }
 
+/// Whether `path` is in the library's own folders — VPinMAME's, or the tables' (a table's own
+/// `pinmame` folder) — rather than one the classic VPinMAME reads besides (`Layout::classic_roms`),
+/// which the library only reads.
+pub fn in_library(layout: &Layout, path: &Path) -> bool {
+    let low = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    let at = low(path);
+    [&layout.vpinmame, &layout.tables].iter().any(|f| {
+        let f = low(f);
+        let f = f.trim_end_matches('\\');
+        at.starts_with(&format!("{f}\\"))
+    })
+}
+
 /// What the table at `path` holds, by what its script asks for (`read`); `around` is the tables
 /// folder's files and folders.
 pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<String>)], around: &Around, path: &Path, read: &Read) -> Holds {
@@ -787,10 +803,12 @@ pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<
     let table_dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     // its ROM, AltSound pack and colouring in its own folder first, as VPX 10.8.1's plugins look
     // (`pinmame\roms`, `altsound` or `pinmame\altsound`, `serum`, `vni` or `pinmame\altcolor`),
-    // then VPinMAME's folders
+    // then VPinMAME's folders, the classic VPinMAME's own last where it plays the machines
     let rom = rom_set.as_deref().and_then(|r| {
         let zip = format!("{r}.zip");
-        existing(table_dir.join("pinmame").join("roms").join(&zip)).or_else(|| existing(layout.vpinmame.join("roms").join(&zip)))
+        existing(table_dir.join("pinmame").join("roms").join(&zip))
+            .or_else(|| existing(layout.vpinmame.join("roms").join(&zip)))
+            .or_else(|| layout.classic_roms.iter().find_map(|f| existing(f.join(&zip))))
     });
     // a pack is named for what the script hands PinUP (its own constant, or the game it asks for,
     // before any alias: Metallica's mtl_180h runs as mtl_170h), beside the table first, as the
@@ -892,6 +910,7 @@ pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<
 pub struct AroundFuturePinball {
     pub tables: PathBuf,
     pub files: Vec<String>,
+    pub folders: Vec<String>,
     pub popper_names: std::collections::HashMap<String, String>,
     pub media: Vec<(String, PathBuf, Vec<String>)>,
     pub fronts: Vec<crate::frontends::Found>,
@@ -900,7 +919,7 @@ pub struct AroundFuturePinball {
 impl AroundFuturePinball {
     pub fn read(layout: &Layout, install: &crate::future_pinball::Install) -> AroundFuturePinball {
         let tables = install.folder.join("Tables");
-        let (files, _) = listing(&tables);
+        let (files, folders) = listing(&tables);
         let db = crate::popper::database(layout);
         let popper_names = db
             .as_deref()
@@ -915,7 +934,7 @@ impl AroundFuturePinball {
             .or_else(|| layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Future Pinball")).filter(|d| d.is_dir()));
         let media = root.as_deref().map(media_folders_in).unwrap_or_default();
         let fronts = crate::frontends::read_all_future_pinball(layout, &tables);
-        AroundFuturePinball { tables, files, popper_names, media, fronts }
+        AroundFuturePinball { tables, files, folders, popper_names, media, fronts }
     }
 }
 
@@ -927,13 +946,13 @@ impl AroundFuturePinball {
 pub fn holds_future_pinball(layout: &Layout, install: &crate::future_pinball::Install, around: &AroundFuturePinball, path: &Path) -> Holds {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    // a table one folder down has its own folder's files beside it
-    let own_files;
-    let files: &[String] = if same_dir(&dir, &around.tables) {
-        &around.files
+    // a table one folder down has its own folder's files and folders beside it
+    let own_listing;
+    let (files, folders): (&[String], &[String]) = if same_dir(&dir, &around.tables) {
+        (&around.files, &around.folders)
     } else {
-        own_files = listing(&dir).0;
-        &own_files
+        own_listing = listing(&dir);
+        (&own_listing.0, &own_listing.1)
     };
     let file = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let mut media = media_for(&stem, &around.media);
@@ -951,6 +970,9 @@ pub fn holds_future_pinball(layout: &Layout, install: &crate::future_pinball::In
         pup_pack: pack.join("screens.pup").is_file().then_some(pack),
         media,
         beside: beside_named(&stem, files, &dir, "fpt"),
+        // its own media, kept beside it in `<table> media`, as a VPX table's: where the drop window
+        // puts media nothing else places
+        own_media: if folders.iter().any(|f| f.eq_ignore_ascii_case(&format!("{stem} media"))) { table_media(&dir, &stem) } else { Vec::new() },
         bam_settings: existing(install.folder.join("BAM").join("cfg").join(format!("{stem}.cfg"))),
         saved: existing(install.saved_games(path)),
         ..Holds::default()
@@ -964,6 +986,15 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_librarys_own_folders_told_from_vpinmames_own() {
+        let layout = Layout::under(Path::new(r"D:\Lib"));
+        assert!(in_library(&layout, Path::new(r"D:\Lib\VPinMAME\roms\afm_113b.zip")));
+        assert!(in_library(&layout, Path::new(r"d:\lib\tables\Attack from Mars\pinmame\roms\afm_113b.zip")));
+        assert!(!in_library(&layout, Path::new(r"C:\Program Files (x86)\Visual Pinball\VPinMame\roms\afm_113b.zip")));
+        assert!(!in_library(&layout, Path::new(r"D:\Lib\VPinMAME2\roms\afm_113b.zip")));
+    }
 
     #[test]
     fn plain_names_and_names_that_climb_out() {

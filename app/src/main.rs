@@ -8,6 +8,7 @@ mod archive_passwords;
 mod addons;
 mod altsound_make;
 mod cabinet;
+mod classic_vpinmame;
 mod achievements;
 mod achievements_editor;
 mod b2s_screen;
@@ -20,6 +21,7 @@ mod future_pinball;
 mod hardcore;
 mod game_notes;
 mod ini_page;
+mod input_boards;
 mod inspector;
 mod keep_shape;
 mod layout_switch;
@@ -40,6 +42,7 @@ mod pads;
 mod physics;
 mod pick;
 mod pictures;
+mod pinball_fx;
 mod pinup_screens;
 mod placement;
 mod play;
@@ -83,6 +86,10 @@ struct LibraryReply<'a> {
     playlists: &'a [library::Playlist],
     /// PinUP Popper's media folder is there, for its media to be put in.
     popper: bool,
+    /// The library's media folders in PinUP Popper's layout are its own, no PinUP Popper beside
+    /// them (`frontends::own_media`): what's in them is the user's own.
+    #[serde(rename = "ownMedia")]
+    own_media: bool,
     /// The front ends whose lists the ratings set here can go in, by name.
     #[serde(rename = "ratingFronts")]
     rating_fronts: Vec<&'static str>,
@@ -100,11 +107,12 @@ async fn library(app: AppHandle) -> serde_json::Value {
         let value = {
             let shared = app.state::<Shared>();
             let st = shared.0.lock().unwrap();
-            let popper = st.layout.as_ref().and_then(::library::installed::pop_media).is_some();
+            let own_media = st.layout.as_ref().is_some_and(::library::frontends::own_media);
+            let popper = st.layout.as_ref().and_then(::library::installed::pop_media).is_some() && !own_media;
             // the tables an achievement pack is made for: their tiles' tag, the library's filter
             let packs = achievements::installed();
             let packed = st.tables.iter().filter(|t| packs.iter().any(|(_, p)| achievements::fits(&st, t, p))).map(|t| t.id.clone()).collect();
-            let reply = LibraryReply { status: &st.status, tables: st.tables.iter().map(|t| library::view(&st, t)).collect(), playlists: &st.user.playlists, popper, rating_fronts: library::rating_fronts(&st), packed };
+            let reply = LibraryReply { status: &st.status, tables: st.tables.iter().map(|t| library::view(&st, t)).collect(), playlists: &st.user.playlists, popper, own_media, rating_fronts: library::rating_fronts(&st), packed };
             let first = st.status.phase == "ready" && !FIRST_VIEWS.swap(true, std::sync::atomic::Ordering::Relaxed);
             if first {
                 eprintln!("the library's {} tables handed to the screens in {} ms, {} ms after the app started", st.tables.len(), made.elapsed().as_millis(), started().elapsed().as_millis());
@@ -698,7 +706,7 @@ fn folder_list(layout: &::library::plan::Layout) -> Vec<(&'static str, &'static 
         ("altsound", "AltSound packs", layout.vpinmame.join("altsound")),
         ("colour", "Colorings", layout.vpinmame.join("altcolor")),
         ("pup", "PinUP packs", layout.pup_videos.clone()),
-        ("popper", "PinUP Popper’s media", layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Visual Pinball X")).unwrap_or_default()),
+        ("popper", if ::library::frontends::own_media(layout) { "The tables’ media you add, by screen" } else { "PinUP Popper’s media" }, layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Visual Pinball X")).unwrap_or_default()),
         ("memory", "The machines’ memory, the app’s copy", ours.join("PinMAME").join("nvram")),
         ("pictures", "Pictures and videos the app made", ours.join("Pictures")),
         ("screenshots", "Screenshots", ours.join("Screenshots")),
@@ -1650,6 +1658,13 @@ fn main() {
             page_problem,
             page_moment,
             future_pinball::fp_state,
+            future_pinball::bam_settings,
+            future_pinball::bam_set,
+            pinball_fx::fx_state,
+            pinball_fx::fx_on_vps,
+            pinball_fx::fx_add,
+            pinball_fx::fx_set_mode,
+            pinball_fx::fx_remove,
             future_pinball::fp_set_no_optimizations,
             future_pinball::fp_set_dmd,
             spike2::spike2_state,
@@ -1786,6 +1801,7 @@ fn main() {
             own_screens::own_screens_keep,
             game_notes::supersampling_off,
             game_notes::vr_off,
+            game_notes::use_direct3d11,
             achievements::play_mode,
             achievements::achievements_all,
             achievements::achievements_add,
@@ -1813,6 +1829,7 @@ fn main() {
             colouring::colour_recordings,
             colouring::colour_show,
             colouring::colour_use,
+            colouring::colour_unpack,
             colouring::colour_recordings_all,
             colouring::colour_for_colorizingdmd,
             colouring::colour_programs,
@@ -1859,6 +1876,7 @@ fn main() {
             play,
             open_link,
             open_optional_features,
+            classic_vpinmame::vpinmame_setup,
             show_file,
             show_player_log,
             screens_view,
@@ -1947,11 +1965,12 @@ fn main() {
                 eprintln!("{e}");
             }
             // and VPX 10.8.0's shared scripts, where they were lent for a game, a machine's volume
-            // lowered for one, VPinMAME's folders written for one, and Future Pinball's screens set
-            // for one
+            // lowered for one, VPinMAME's folders written for one, Meta's made-up frames turned off
+            // for one, and Future Pinball's screens set for one
             scripts_1080::take_back();
             machines::put_volume_back();
             vpm_folders::put_back();
+            std::thread::spawn(vr::asw_back_at_start);
             future_pinball::put_screens_back();
             future_pinball::put_scaling_back();
             // the passing copies of archives inside downloads a drop window showed when the app ended

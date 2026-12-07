@@ -17,13 +17,10 @@ use vpi_settings::Change;
 #[derive(Default)]
 pub struct Testing(pub Mutex<Option<Child>>);
 
-/// The player's input test started (one already running stopped first), each line it says handed
-/// to the page.
-pub fn start(app: &AppHandle) -> Result<(), String> {
-    stop(app);
+/// The player's input test, unseen: the mappings as VPX keeps them, which the test reads — before a
+/// newer VPX's first start, those it brings in.
+fn input_test() -> Result<Command, String> {
     let mut command = Command::new(crate::screens::player()?);
-    // the mappings as VPX keeps them, which the test reads: before a newer VPX's first start, those
-    // it brings in
     if let Some(vpx) = vpi_settings::vpx_settings_source() {
         command.env("VPI_SETTINGS", vpx);
     }
@@ -34,7 +31,20 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         // CREATE_NO_WINDOW: the player is a console program; no console shows
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command.spawn().map_err(|e| format!("The player's input test didn't start: {e}"))?;
+    Ok(command)
+}
+
+/// A controller plugged in, from the test's line for it.
+fn controller_of(line: &serde_json::Value) -> Option<::library::input_boards::Controller> {
+    (line["t"] == "device" && line["on"] == true).then(|| ::library::input_boards::Controller { id: line["id"].as_str().unwrap_or("").to_string(), name: line["name"].as_str().unwrap_or("").to_string() }).filter(|c| !c.id.is_empty())
+}
+
+/// The player's input test started (one already running stopped first), each line it says handed
+/// to the page. A board VPX names no layout for, plugged in and not set up yet, is given its nudge
+/// and plunger (`input_boards::seen`), and the test started again, reading them.
+pub fn start(app: &AppHandle) -> Result<(), String> {
+    stop(app);
+    let mut child = input_test()?.spawn().map_err(|e| format!("The player's input test didn't start: {e}"))?;
     let out = child.stdout.take().ok_or("no output from the input test")?;
     *app.state::<Testing>().0.lock().unwrap() = Some(child);
     let app = app.clone();
@@ -44,12 +54,71 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 // its own lines are JSON; the player's notes (`controller: …`) aren't
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                    let _ = app.emit_to("main", "input-test", v);
+                    let _ = app.emit_to("main", "input-test", &v);
+                    if let Some(board) = controller_of(&v)
+                        && crate::input_boards::seen(&[board])
+                    {
+                        // the test read again, the board's sensors in it
+                        if let Err(e) = start(&app) {
+                            eprintln!("{e}");
+                        }
+                        return;
+                    }
                 }
             }
         })
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// The controllers plugged in now, as the player's input test lists them.
+pub struct Listing {
+    pub devices: Vec<::library::input_boards::Controller>,
+}
+
+/// The controllers plugged in now: the player's input test run for a moment, unseen — until a
+/// moment after it lists the actions and the controllers it finds as it starts.
+pub fn controllers_now() -> Result<Listing, String> {
+    use std::time::{Duration, Instant};
+    let mut child = input_test()?.spawn().map_err(|e| format!("The player's input test didn't start: {e}"))?;
+    let out = child.stdout.take().ok_or("no output from the input test")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let started = Instant::now();
+    let last = started + Duration::from_millis(2500);
+    let mut until = last;
+    let mut listing = Listing { devices: Vec::new() };
+    let mut listed = false;
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        let Ok(line) = rx.recv_timeout(left) else { break };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        if v["t"] == "actions" && !listed {
+            listed = true;
+            // SDL tells the controllers plugged in as it starts within a few hundredths of a second
+            until = until.min(Instant::now() + Duration::from_millis(500));
+        } else if let Some(c) = controller_of(&v) {
+            listing.devices.push(c);
+            until = last.min(Instant::now() + Duration::from_millis(300));
+        }
+    }
+    // its input closed, which ends it, then made sure of
+    drop(child.stdin.take());
+    for _ in 0..20 {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    eprintln!("controllers read in {} ms: {}", started.elapsed().as_millis(), listing.devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>().join(", "));
+    Ok(listing)
 }
 
 /// The input test stopped: its input closed, which ends it, then made sure of.

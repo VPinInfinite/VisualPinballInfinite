@@ -96,6 +96,9 @@ pub struct Table {
     pub kept: BTreeMap<&'static str, usize>,
     /// A page made for its game before its table file (`User::waiting`): `path` the file it waits for.
     pub waiting: bool,
+    /// One of Pinball FX's tables the player added (`User::fx_tables`): its number, which Steam starts
+    /// it by; `path` a name of its own, no file.
+    pub fx: Option<u32>,
 }
 
 /// The user's own: kept in `Library\library.json` in the player's data folder.
@@ -199,6 +202,23 @@ pub struct User {
     /// The pages made for games VPS knows before their table files came, files dropped for them
     /// named for the game (`library::waiting`), by the table file each waits for (its key).
     pub waiting: BTreeMap<String, Waiting>,
+    /// Pinball FX's tables the player added, by their numbers (`pinball_fx`).
+    pub fx_tables: BTreeMap<u32, FxTable>,
+}
+
+/// One of Pinball FX's tables the player added: its VPS game and its table file there, its number,
+/// which Steam starts it by, the game mode chosen for it (none, Classic), and when it was added.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FxTable {
+    pub game: String,
+    pub file: String,
+    pub number: u32,
+    /// Its name as VPS gives it, with its maker and year: the name it's shown by before VPS is read.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    pub added: i64,
 }
 
 /// A page made for a game before its table file: what its files are named for and found by.
@@ -336,6 +356,9 @@ pub fn test_path(layout: Option<&Layout>, path: &Path) -> Result<Tested, String>
 pub fn vpx_table(path: &Path, what: &str) -> Result<(), String> {
     if ::library::future_pinball::is_table(path) {
         return Err(format!("{what} is for VPX's tables, and this one plays in Future Pinball."));
+    }
+    if crate::pinball_fx::is_path(path) {
+        return Err(format!("{what} is for VPX's tables, and this one plays in Pinball FX."));
     }
     Ok(())
 }
@@ -534,7 +557,7 @@ fn load(app: &AppHandle) -> Result<(), String> {
     // shows (the test mode keeps the reference install's, for its pictures); `VPI_LAYOUT=<folder>`,
     // VPX's layout in that folder instead, for checks, the library's reads remembered there too
     let scratch = std::env::var_os("VPI_LAYOUT").map(PathBuf::from);
-    let layout = match scratch.as_deref() {
+    let mut layout = match scratch.as_deref() {
         // `VPI_LAYOUT_PER_GAME` set: kept in a folder for each game
         Some(root) => Layout { per_game: std::env::var_os("VPI_LAYOUT_PER_GAME").is_some(), ..Layout::under(root) },
         None => match vpi_settings::library_folders_now() {
@@ -561,9 +584,23 @@ fn load(app: &AppHandle) -> Result<(), String> {
         st.layout = Some(layout);
         st.status.phase = "starting";
     }
+    // where the classic VPinMAME plays the machines, a table's ROM found in its own ROM folders too:
+    // told once VPX's settings are followed, whose PinMAME add-on may play them instead
+    if scratch.is_none() {
+        layout.classic_roms = crate::classic_vpinmame::rom_folders_where_it_plays(&layout);
+        if let Some(l) = app.state::<Shared>().0.lock().unwrap().layout.as_mut() {
+            l.classic_roms = layout.classic_roms.clone();
+        }
+    }
     // screen settings naming a screen alone named again with its place, where VPX reads them so
     if let Err(e) = crate::screens::fit_screen_names(Some(&layout.tables)) {
         eprintln!("the screen settings couldn't be named for VPX: {e}");
+    }
+    // the tables' media kept as PinUP Popper keeps them where no front end keeps them, so media
+    // dropped on a table show as its wheel, its playfield and the rest
+    let made = ::library::frontends::keep_own_media(&layout);
+    if !made.is_empty() {
+        eprintln!("the library's own media folders made, as PinUP Popper keeps them: {}", made.len());
     }
     let vps_path = vps::default_path().ok_or("no APPDATA folder")?;
     let mut problem = None;
@@ -618,18 +655,23 @@ fn load(app: &AppHandle) -> Result<(), String> {
     let _ = app.emit("library-changed", ());
     // each table's music, for cabinet mode
     let tunes: HashMap<String, PathBuf> = tables.iter().filter_map(|t| Some((key(&t.path), crate::tunes::of(&t.holds)?))).collect();
-    // each table's PinUP pack checked, its layouts read, before the library's held
-    let pup_checks = tables
-        .iter()
-        .filter_map(|t| t.holds.pup_pack.as_ref())
-        .map(|p| {
-            let k = key(p);
-            let facts = crate::pup_packs::facts(p, chosen.get(&k).map(String::as_str));
-            (k, facts)
-        })
-        .collect();
+    // each table's PinUP pack checked, its layouts read, before the library's held, several at once
+    let packs: Vec<&PathBuf> = tables.iter().filter_map(|t| t.holds.pup_pack.as_ref()).collect();
+    let pup_checks = several_at_once(packs, |p| {
+        let k = key(p);
+        let facts = crate::pup_packs::facts(p, chosen.get(&k).map(String::as_str));
+        (k, facts)
+    })
+    .into_iter()
+    .collect();
     // each AltSound pack checked, as libaltsound reads it
-    let alt_checks = tables.iter().filter_map(|t| t.holds.altsound.as_ref()).map(|p| (key(p), ::library::altsound::check(p))).map(|(k, (look, text))| (k, (look.to_string(), text))).collect();
+    let packs: Vec<&PathBuf> = tables.iter().filter_map(|t| t.holds.altsound.as_ref()).collect();
+    let alt_checks = several_at_once(packs, |p| {
+        let (look, text) = ::library::altsound::check(p);
+        (key(p), (look.to_string(), text))
+    })
+    .into_iter()
+    .collect();
     let alt_made = tables.iter().filter_map(|t| t.holds.altsound.as_ref()).filter(|p| crate::altsound_make::made_from_rom(p)).map(|p| key(p)).collect();
     // what's checked handed to the library, its tables as they stand (a choice made on one since
     // they showed kept)
@@ -686,7 +728,12 @@ fn load(app: &AppHandle) -> Result<(), String> {
             let mut guard = shared.0.lock().unwrap();
             let st = &mut *guard;
             for t in &mut st.tables {
-                t.on_vps = match_of(Some(&fresh), &st.user, &t.path, &t.stem, &t.read);
+                // a page made for its game and one of Pinball FX's keep theirs, VPS's game their
+                // own; a Future Pinball table is matched among VPS's Future Pinball tables
+                if t.waiting || t.fx.is_some() {
+                    continue;
+                }
+                t.on_vps = if ::library::future_pinball::is_table(&t.path) { fp_match_of(Some(&fresh), &st.user, &t.path) } else { match_of(Some(&fresh), &st.user, &t.path, &t.stem, &t.read) };
             }
             st.vps_pictures = vps_pictures(&fresh);
             st.db = Some(fresh);
@@ -703,25 +750,43 @@ fn st_tables(app: &AppHandle) -> usize {
     app.state::<Shared>().0.lock().unwrap().tables.len()
 }
 
+/// `items` each made into what `one` makes of it, several at once on up to eight of the processor's
+/// threads, in their order.
+fn several_at_once<T: Send, U: Send>(items: Vec<T>, one: impl Fn(T) -> U + Sync) -> Vec<U> {
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).clamp(1, 8);
+    let size = items.len().div_ceil(threads).max(1);
+    let mut parts = Vec::new();
+    let mut rest = items;
+    while !rest.is_empty() {
+        let tail = rest.split_off(size.min(rest.len()));
+        parts.push(std::mem::replace(&mut rest, tail));
+    }
+    let one = &one;
+    std::thread::scope(|s| {
+        let handles: Vec<_> = parts.into_iter().map(|part| s.spawn(move || part.into_iter().map(one).collect::<Vec<U>>())).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
 fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Added, found: Vec<(PathBuf, Read)>) -> Vec<Table> {
     let aliases = installed::Aliases::load(&layout.vpinmame);
     let media = installed::media_folders(layout);
     let around = installed::Around::read(layout);
-    let mut tables: Vec<Table> = found
-        .into_iter()
-        .map(|(path, read)| {
-            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let on_vps = match_of(db, user, &path, &stem, &read);
-            let holds = installed::holds(layout, &aliases, &media, &around, &path, &read);
-            let added = std::fs::metadata(&path)
-                .and_then(|m| m.created())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(read.modified, |d| d.as_millis() as i64);
-            let other = record.tables.get(&key(&path)).map(|files| not_shown(&holds, &path, files)).unwrap_or_default();
-            Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other, kept: BTreeMap::new(), waiting: false }
-        })
-        .collect();
+    let one = |(path, read): (PathBuf, Read)| {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let on_vps = match_of(db, user, &path, &stem, &read);
+        let holds = installed::holds(layout, &aliases, &media, &around, &path, &read);
+        let added = std::fs::metadata(&path)
+            .and_then(|m| m.created())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(read.modified, |d| d.as_millis() as i64);
+        let other = record.tables.get(&key(&path)).map(|files| not_shown(&holds, &path, files)).unwrap_or_default();
+        Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other, kept: BTreeMap::new(), waiting: false, fx: None }
+    };
+    // several at once: VPS's match is most of a table's time, its name compared with every game
+    // VPS lists
+    let mut tables: Vec<Table> = several_at_once(found, one);
     // a pack there for a table but named so the player won't find it, that no other table finds
     let claimed: std::collections::HashSet<PathBuf> = tables.iter().filter_map(|t| t.holds.pup_pack.clone()).collect();
     for t in &mut tables {
@@ -732,22 +797,17 @@ fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Ad
     // Pinball, BAM, B2S and the front ends read for it (`installed::holds_future_pinball`)
     if let Some(install) = layout.future_pinball.as_deref().and_then(::library::future_pinball::Install::at) {
         let around = installed::AroundFuturePinball::read(layout, &install);
-        for path in ::library::future_pinball::tables(&install) {
+        let one = |path: PathBuf| {
             let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let meta = std::fs::metadata(&path).ok();
             let read = Read { size: meta.as_ref().map_or(0, |m| m.len()), modified: meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64), ..Default::default() };
-            let on_vps = match user.vps.get(&key(&path)) {
-                Some(choice) => choice.on_vps(),
-                None => db
-                    .and_then(|db| ::library::future_pinball::matched(db, &path))
-                    .map(|(g, f)| OnVps { game: Some(g.id.clone()), table_file: f.map(|f| f.id.clone()), found: Some("by its file's name, among VPS's Future Pinball tables"), sure: false })
-                    .unwrap_or_default(),
-            };
+            let on_vps = fp_match_of(db, user, &path);
             let added = std::fs::metadata(&path).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(read.modified, |d| d.as_millis() as i64);
             let holds = installed::holds_future_pinball(layout, &install, &around, &path);
             let other = record.tables.get(&key(&path)).map(|files| not_shown(&holds, &path, files)).unwrap_or_default();
-            tables.push(Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other, kept: BTreeMap::new(), waiting: false });
-        }
+            Table { id: id_of(&path), path, stem, read, on_vps, holds, added, other, kept: BTreeMap::new(), waiting: false, fx: None }
+        };
+        tables.extend(several_at_once(::library::future_pinball::tables(&install), one));
     }
     // the pages made for games before their table files (`User::waiting`): each as a table of its
     // game on VPS, holding what's named for it — its backglass, its media — and its ROM's packs;
@@ -761,13 +821,37 @@ fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Ad
         let on_vps = OnVps { game: Some(w.game.clone()), table_file: None, found: Some("its page, made for the game before its table"), sure: true };
         let holds = installed::holds(layout, &aliases, &media, &around, &w.path, &read);
         let other = record.tables.get(&key(&w.path)).map(|files| not_shown(&holds, &w.path, files)).unwrap_or_default();
-        tables.push(Table { id: id_of(&w.path), path: w.path.clone(), stem, read, on_vps, holds, added: w.added, other, kept: BTreeMap::new(), waiting: true });
+        tables.push(Table { id: id_of(&w.path), path: w.path.clone(), stem, read, on_vps, holds, added: w.added, other, kept: BTreeMap::new(), waiting: true, fx: None });
     }
+    // Pinball FX's tables the player added (`User::fx_tables`): each a table of its VPS game, holding
+    // nothing on this PC, played through Steam by its number
+    tables.extend(user.fx_tables.values().map(fx_table));
     // the versions kept of each one's packs and files
     for t in &mut tables {
         t.kept = crate::versions::kept_of(t, layout);
     }
     tables
+}
+
+/// A Future Pinball table's match on VPS: the user's own word on it, else among VPS's Future
+/// Pinball table files by its file's name.
+fn fp_match_of(db: Option<&Database>, user: &User, path: &Path) -> OnVps {
+    match user.vps.get(&key(path)) {
+        Some(choice) => choice.on_vps(),
+        None => db
+            .and_then(|db| ::library::future_pinball::matched(db, path))
+            .map(|(g, f)| OnVps { game: Some(g.id.clone()), table_file: f.map(|f| f.id.clone()), found: Some("by its file's name, among VPS's Future Pinball tables"), sure: false })
+            .unwrap_or_default(),
+    }
+}
+
+/// One of Pinball FX's tables the player added, as a table of the library: its VPS game, holding
+/// nothing on this PC, its path a name of its own (`pinball_fx::path_of`).
+pub fn fx_table(fx: &FxTable) -> Table {
+    let path = crate::pinball_fx::path_of(fx.number);
+    let read = Read { modified: fx.added, ..Default::default() };
+    let on_vps = OnVps { game: Some(fx.game.clone()), table_file: Some(fx.file.clone()).filter(|f| !f.is_empty()), found: Some("added from VPS's Pinball FX tables"), sure: true };
+    Table { id: id_of(&path), path, stem: fx.name.clone(), read, on_vps, holds: Holds::default(), added: fx.added, other: Vec::new(), kept: BTreeMap::new(), waiting: false, fx: Some(fx.number) }
 }
 
 /// What the drop window added for a table that none of its page's other rows shows — not the table,
@@ -966,13 +1050,25 @@ fn docs_of(t: &Table) -> Vec<Doc> {
     beside.chain(other).collect()
 }
 
+/// One of Pinball FX's tables, as its page shows it: its number and the game mode it starts in.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FxView {
+    pub number: u32,
+    pub mode: String,
+}
+
 /// What the screens show of a table.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableView<'a> {
     pub id: &'a str,
-    /// What plays it: `vpx`, or `fp` for a Future Pinball table, played in Future Pinball.
+    /// What plays it: `vpx`, `fp` for a Future Pinball table, played in Future Pinball, or `fx` for
+    /// one of Pinball FX's, played through Steam.
     pub format: &'static str,
+    /// One of Pinball FX's tables: its number, and the game mode it starts in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fx: Option<FxView>,
     /// Whether it plays through SPIKE 2 VPX, the Stern game's own program beside VPX, from the
     /// user's card (`library::spike2`): a table SPIKE 2 VPX has prepared.
     pub spike2: bool,
@@ -1227,7 +1323,16 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     let vps_picture = |id: &str| (st.vps_pictures.contains_key(id) && !hidden.is_some_and(|h| h.contains(id))).then(|| format!("{base}v/{id}"));
     // its own kind's table files on VPS: Future Pinball's for one of its tables, else VPX's
     let fp = ::library::future_pinball::is_table(&t.path);
-    let same_format = move |f: &&::library::vps::TableFile| if fp { f.table_format.as_deref() == Some(::library::future_pinball::FORMAT) } else { f.table_format.as_deref().is_none_or(|x| x == "VPX") };
+    let fx = t.fx.is_some();
+    let same_format = move |f: &&::library::vps::TableFile| {
+        if fx {
+            f.table_format.as_deref() == Some(::library::pinball_fx::FORMAT)
+        } else if fp {
+            f.table_format.as_deref() == Some(::library::future_pinball::FORMAT)
+        } else {
+            f.table_format.as_deref().is_none_or(|x| x == "VPX")
+        }
+    };
     let game_tables = |g: &Game| -> Option<String> { g.table_files.iter().filter(same_format).find_map(|f| vps_picture(&f.id)) };
     // the pictures our player made of it, each marked with when, so a new one shows at once
     let own = |kind: &str| crate::own_pictures::made(&t.id, kind).map(|(_, when)| format!("{base}o/{}/{kind}?v={when}", t.id));
@@ -1385,7 +1490,14 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     let group = crate::builds::group_of(st, t);
     TableView {
         id: &t.id,
-        format: if ::library::future_pinball::is_table(&t.path) { "fp" } else { "vpx" },
+        format: if t.fx.is_some() {
+            "fx"
+        } else if ::library::future_pinball::is_table(&t.path) {
+            "fp"
+        } else {
+            "vpx"
+        },
+        fx: t.fx.map(|number| FxView { number, mode: st.user.fx_tables.get(&number).and_then(|f| f.mode.clone()).unwrap_or_else(|| "Classic".into()) }),
         spike2: t.read.spike2,
         key: key.clone(),
         path: &t.path,
@@ -1489,6 +1601,12 @@ pub struct VpsFile {
     pub features: Vec<String>,
     /// Whether it's the table file the table matched.
     pub this_one: bool,
+    /// One of Pinball FX's tables: its number, which Steam starts it by (none: not one VPS numbers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fx: Option<u32>,
+    /// One of Pinball FX's tables the player has added: its table's ID in the library.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_library: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1569,6 +1687,12 @@ fn game_files(st: &State, game: &Game, file: Option<&TableFile>) -> Vec<VpsKind>
                 format: f.table_format.clone(),
                 features: f.features.clone(),
                 this_one: file.is_some_and(|m| m.id == f.id),
+                fx: (f.table_format.as_deref() == Some(::library::pinball_fx::FORMAT)).then(|| ::library::pinball_fx::number_in(f)).flatten(),
+                in_library: (f.table_format.as_deref() == Some(::library::pinball_fx::FORMAT))
+                    .then(|| ::library::pinball_fx::number_in(f))
+                    .flatten()
+                    .and_then(|n| st.tables.iter().find(|t| t.fx == Some(n)))
+                    .map(|t| t.id.clone()),
             })
             .collect(),
     }];
@@ -1610,6 +1734,8 @@ fn game_files(st: &State, game: &Game, file: Option<&TableFile>) -> Vec<VpsKind>
                     format: a.kind.clone(),
                     features: Vec::new(),
                     this_one: false,
+                    fx: None,
+                    in_library: None,
                 }
             })
             .collect();
@@ -1765,7 +1891,7 @@ pub fn layout_tables(st: &State) -> Vec<(PathBuf, Holds, String)> {
         .iter()
         // a table SPIKE 2 VPX has prepared stays: it pairs the table with its card by its place, and
         // keeps its system script beside it
-        .filter(|t| !t.read.spike2)
+        .filter(|t| !t.read.spike2 && t.fx.is_none())
         .map(|t| {
             let folder = t.on_vps.game.as_deref().and_then(|g| vps_file_name(st, g).ok()).unwrap_or_else(|| t.stem.clone());
             (t.path.clone(), t.holds.clone(), folder)
@@ -1803,6 +1929,9 @@ pub fn vps_names(st: &State, id: &str, game: &str) -> Result<Renames, String> {
         return Ok(Renames { name, files: Vec::new(), popper: None, blocked: None });
     }
     // the rename follows VPX's files and the front ends' VPX lists
+    if t.fx.is_some() {
+        return Ok(Renames { name, files: Vec::new(), popper: None, blocked: Some("One of Pinball FX's tables has no file of its own here to rename.".into()) });
+    }
     if ::library::future_pinball::is_table(&t.path) {
         return Ok(Renames { name, files: Vec::new(), popper: None, blocked: Some("A Future Pinball table keeps its file's name: renaming for every program is for VPX's tables.".into()) });
     }
@@ -2632,14 +2761,33 @@ mod tests {
         let mut remembered = Remembered::load(&Remembered::default_path().expect("APPDATA"));
         let found = installed::scan(&layout.tables, &mut remembered, |_, _, _| {}).expect("the tables");
         println!("{} table files read (remembered): {:?}", found.len(), step.elapsed());
+        // the build's parts, each over every table one at a time: VPS's match, what it holds (the
+        // build itself takes them several tables at once)
+        let step = Instant::now();
+        let chosen = found.iter().filter(|(p, _)| user.vps.contains_key(&key(p))).count();
+        for (path, read) in &found {
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let _ = match_of(db.as_deref(), &user, path, &stem, read);
+        }
+        println!("  VPS's matches ({chosen} chosen by the user, the rest matched): {:?}", step.elapsed());
+        let step = Instant::now();
+        let aliases = installed::Aliases::load(&layout.vpinmame);
+        let media = installed::media_folders(&layout);
+        let around = installed::Around::read(&layout);
+        println!("  the aliases, media folders and front ends' lists: {:?}", step.elapsed());
+        let step = Instant::now();
+        for (path, read) in &found {
+            let _ = installed::holds(&layout, &aliases, &media, &around, path, read);
+        }
+        println!("  what each holds: {:?}", step.elapsed());
         let step = Instant::now();
         let tables = build(&layout, db.as_deref(), &user, &added::load(), found);
         println!("{} tables built: {:?}", tables.len(), step.elapsed());
         let step = Instant::now();
-        let pup_checks: HashMap<String, crate::pup_packs::Facts> = tables.iter().filter_map(|t| t.holds.pup_pack.as_ref()).map(|p| (key(p), crate::pup_packs::facts(p, None))).collect();
+        let pup_checks: HashMap<String, crate::pup_packs::Facts> = several_at_once(tables.iter().filter_map(|t| t.holds.pup_pack.as_ref()).collect(), |p| (key(p), crate::pup_packs::facts(p, None))).into_iter().collect();
         println!("{} PinUP packs checked: {:?}", pup_checks.len(), step.elapsed());
         let step = Instant::now();
-        let alt: usize = tables.iter().filter_map(|t| t.holds.altsound.as_ref()).map(|p| ::library::altsound::check(p)).count();
+        let alt: usize = several_at_once(tables.iter().filter_map(|t| t.holds.altsound.as_ref()).collect(), |p: &PathBuf| ::library::altsound::check(p)).len();
         println!("{alt} AltSound packs checked: {:?}", step.elapsed());
         let step = Instant::now();
         let around = ::library::installed::Around::read(&layout);
@@ -2885,6 +3033,7 @@ mod tests {
             other: Vec::new(),
             kept: Default::default(),
             waiting: false,
+            fx: None,
         };
         // a second table playing the same set keeps its PinUP pack; the coloring is the first's alone
         let st = State { layout: Some(layout), tables: vec![table("a", "Medieval Madness", true), table("b", "Medieval Madness (mod)", false)], ..State::default() };
@@ -2956,6 +3105,7 @@ mod tests {
             other: Vec::new(),
             kept: Default::default(),
             waiting: false,
+            fx: None,
         };
         let mut st = State { layout: Some(layout.clone()), ..Default::default() };
         st.tables = vec![table("A.vpx", Some("g1"), Some("f1"), true), table("B.vpx", Some("g9"), None, false), table(r"C\C.vpx", Some("g2"), None, true)];

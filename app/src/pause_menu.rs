@@ -287,7 +287,7 @@ pub fn start_future_pinball(app: &AppHandle, table_id: &str, table: &Path) {
     *app.state::<PauseLink>().0.lock().unwrap() = Some(Link {
         table_id: table_id.to_string(),
         stream: None,
-        older: Some(Older { own_menu: Some(::library::future_pinball::BAM_MENU_KEY), quit: vec![::library::future_pinball::EXIT_KEY], controls: newer, future_pinball: true }),
+        older: Some(Older { own_menu: Some(crate::future_pinball::bam_menu_key()), quit: vec![::library::future_pinball::EXIT_KEY], controls: newer, future_pinball: true }),
         summary: None,
         lines: serde_json::Value::Array(Vec::new()),
         ended: ended.clone(),
@@ -1847,6 +1847,18 @@ fn bring_forward(hwnd: isize) {
 
 #[cfg(not(windows))]
 fn bring_vpx_forward() {}
+
+/// Future Pinball's playfield window brought to the front with the keyboard's focus, from any
+/// program in front: whether it showed to be brought.
+#[cfg(windows)]
+pub(crate) fn bring_future_pinball_forward() -> bool {
+    future_pinball_window().map(|(hwnd, ..)| bring_forward(hwnd)).is_some()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn bring_future_pinball_forward() -> bool {
+    false
+}
 
 
 /// VPX's playfield window given the focus (the menu's window had it, so Windows lets it).

@@ -1,4 +1,4 @@
-// A controller in the app: its pad or left stick moves between what can be pressed on the page —
+// A controller in the app, one in the standard layout: its pad or left stick moves between what can be pressed on the page —
 // the tiles, a list's rows, the side's groups, a page's buttons — to the nearest the way pressed;
 // A presses it (a list of choices goes to its next), B goes back as Esc does (a window or menu
 // closed, a table's page back to the library), Start plays the table pointed at or shown, and the
@@ -44,7 +44,9 @@ export function startPad({ pads: own = null } = {}) {
       direction = null;
       return;
     }
-    const pads = mine.length ? mine : navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+    // only controllers in the standard layout: a cabinet board's (a PinOne's, its accelerometer on
+    // the axes a stick would have) is read as VPX maps it, in cabinet mode and in games
+    const pads = mine.length ? mine : navigator.getGamepads ? [...navigator.getGamepads()].filter((p) => p?.mapping === 'standard') : [];
     if (!pads.length) return;
     const down = new Set();
     let [x, y, sy] = [0, 0, 0];

@@ -171,6 +171,17 @@
     if (browser.web?.from === 'fp') closeWeb();
   });
 
+  // Pinball FX as the app finds it, through Steam — Steam's own record of itself, its libraries, the
+  // game's install there — its tables added by the player, each played through Steam; where it isn't
+  // found, its store page in the user's browser, looked for again once it's installed
+  const FX_STORE = 'https://store.steampowered.com/app/2328760/';
+  let fx = $state(null);
+  async function readFx() {
+    fx = await invoke('fx_state').catch(() => ({ steam: null, folder: null }));
+  }
+  onMount(readFx);
+  const fxCount = $derived(app.tables.filter((t) => t.format === 'fx').length);
+
   // SPIKE 2 VPX as the app finds it — where its installer put it — and the library's tables it has
   // prepared; where it isn't found, its releases' page in the user's browser, looked for again once
   // it's installed
@@ -205,6 +216,39 @@
       notice(String(e), { kind: 'problem' });
     }
   }
+  // BAM's keys and screenshot folders, as its own settings file has them: a key changed by pressing
+  // it (Esc leaves it as it was), a folder chosen in Windows' picker
+  let bam = $state(null);
+  let capturing = $state(null);
+  const readBam = () => invoke('bam_settings').then((s) => (bam = s)).catch(() => (bam = null));
+  $effect(() => {
+    if (fp?.bam && bam === null) readBam();
+  });
+  async function setBam(name, key, folder = null) {
+    try {
+      bam = await invoke('bam_set', { name, key, folder });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+  // the key pressed while one is being changed: its Windows key code, left and right told apart for
+  // Shift, Ctrl and Alt; Print Screen comes only as it's let go
+  const SIDES = { ShiftLeft: 160, ShiftRight: 161, ControlLeft: 162, ControlRight: 163, AltLeft: 164, AltRight: 165 };
+  function pressed(e) {
+    if (!capturing) return;
+    if (e.type === 'keyup' && e.keyCode !== 44) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const name = capturing;
+    capturing = null;
+    if (e.key === 'Escape') return;
+    setBam(name, SIDES[e.code] ?? e.keyCode);
+  }
+  async function chooseBamFolder(f) {
+    const folder = await invoke('pick_folder', { title: f.label, start: f.shown ?? null }).catch((e) => notice(String(e), { kind: 'problem' }));
+    if (folder) setBam(f.name, null, folder);
+  }
+
   let innerWidth = $state(1600);
   const drawer = $derived(Math.round(Math.min(760, Math.max(420, innerWidth * 0.45))));
 </script>
@@ -329,6 +373,55 @@
         {/if}
       </div>
     {/if}
+    {#if fp?.folder && fp.bam && bam?.keys?.length}
+      <div class="block">
+        <h3 class="section-title">BAM’s keys</h3>
+        <p class="what">The keys BAM listens for during a game, kept in its own settings file, which its menu’s Redefine keys changes too. Change, then press the key you want (Esc leaves it as it was). Future Pinball reads them as it starts. Its other settings — the view, lights, physics — are set in BAM’s menu during a game, kept in files of its own.</p>
+        <div class="bamkeys">
+          {#each bam.keys as k (k.name)}
+            <div class="bamkey" class:waiting={capturing === k.name}>
+              <span class="bname">{k.label}</span>
+              <span class="kcap" class:nokey={!k.key} title={!k.key && k.own ? 'BAM’s own, with no key set' : undefined}>{capturing === k.name ? 'Press a key…' : (k.shown ?? k.own ?? 'None')}</span>
+              <button type="button" class="btn small ghost" onclick={() => (capturing = capturing === k.name ? null : k.name)}>{capturing === k.name ? 'Cancel' : 'Change'}</button>
+              <button type="button" class="btn small ghost" disabled={!k.key} title={k.own ? `BAM’s own: ${k.own}` : 'No key for it'} onclick={() => setBam(k.name, null)}>{k.own ? 'BAM’s own' : 'None'}</button>
+            </div>
+          {/each}
+        </div>
+        <h3 class="section-title">BAM’s screenshots</h3>
+        {#each bam.folders as f (f.name)}
+          <div class="folder">
+            <span class="flabel">{f.label}</span>
+            <span class="fpath" title={f.shown ?? ''}>{f.shown ?? 'Where BAM puts them'}</span>
+            <button type="button" class="btn small ghost" onclick={() => chooseBamFolder(f)}>Choose…</button>
+            {#if f.shown}<button type="button" class="btn small ghost" onclick={() => setBam(f.name, null, '')}>BAM’s own</button>{/if}
+          </div>
+        {/each}
+        <p class="what">BAM’s screenshot key saves a picture of the playfield and one of the backbox into these. Keep them in two folders: in the same one, the backbox’s pictures take the playfield’s place.</p>
+      </div>
+    {/if}
+  </section>
+
+  <section class="part" aria-labelledby="lib-fx">
+    <h2 id="lib-fx" class="partname">Pinball FX</h2>
+    <div class="block">
+      <h3 class="section-title">Where it is</h3>
+      {#if !fx}
+        <p class="what" data-loading>Looking…</p>
+      {:else if fx.folder}
+        <div class="folder">
+          <span class="flabel">Pinball FX</span>
+          <span class="fpath" title={fx.folder}>{fx.folder}</span>
+          <span class="ok">Through Steam</span>
+        </div>
+        <p class="what">{fxCount ? `${fxCount === 1 ? 'Its table you added is' : `The ${fxCount} tables you added are`} in your library, tagged FX` : 'None of its tables is in your library yet'}: Steam starts each one by its number, signed in as you. Steam’s copy holds every table, owned or not, so add the ones you own: Add tables, at the top, finds them, as does the VPS browser with Pinball FX tables chosen. Quit a game from Pinball FX’s own menu to come back.</p>
+      {:else}
+        <p class="what">{fx.steam ? 'Steam is on this PC, but Pinball FX isn’t installed in it.' : 'Steam isn’t found on this PC.'} Pinball FX’s tables play in Pinball FX itself, through Steam, the app their front end; it isn’t part of the app.</p>
+        <div class="row">
+          <button type="button" class="btn small" onclick={() => openLink(FX_STORE)}><Icon name="ext" size={14} />Pinball FX on Steam</button>
+          <button type="button" class="btn small ghost" onclick={readFx}><Icon name="refresh" size={14} />Look again</button>
+        </div>
+      {/if}
+    </div>
   </section>
 
   <section class="part" aria-labelledby="lib-spike2">
@@ -527,7 +620,7 @@
   </section>
 </div>
 
-<svelte:window bind:innerWidth />
+<svelte:window bind:innerWidth onkeydowncapture={pressed} onkeyupcapture={pressed} />
 {#if browser.web?.from === 'fp'}
   <aside class="webdrawer" style="width: {drawer}px" aria-label="Future Pinball’s download">
     <WebPanel back="Close" onback={() => { closeWeb(); readFp(); }} edge={drawer} />
@@ -542,6 +635,13 @@
   .fpcheck { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--fg-soft); max-width: 760px; cursor: pointer; }
   .fpcheck input { margin-top: 3px; }
   .fpcheck > span { display: flex; flex-direction: column; gap: 3px; }
+  /* BAM's keys: each its name, its key as a keyboard shows it, Change and None */
+  .bamkeys { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px 18px; max-width: 980px; }
+  .bamkey { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 8px; }
+  .bamkey.waiting { background: var(--accent-bg); }
+  .bname { flex: 1; min-width: 0; font-size: 14px; color: var(--fg-soft); }
+  .kcap { min-width: 92px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); color: var(--fg); font-size: 13px; text-align: center; }
+  .kcap.nokey { color: var(--faint); }
   .page { padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 26px; max-width: 1240px; }
   header h1 { font-size: 38px; line-height: 1; }
   header p { margin: 8px 0 0; color: var(--muted); max-width: 680px; }

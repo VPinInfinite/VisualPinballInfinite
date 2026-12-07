@@ -876,6 +876,13 @@
       "what": "1: before each SPIKE 2 VPX game, Stern's screen set in SPIKE 2 VPX's own settings where Settings › Screens puts the score display in a window of its own; 0, left where SPIKE 2 VPX places it."
     },
     {
+      "key": "InputBoardsSetUp",
+      "label": "Cabinet boards given their nudge and plunger",
+      "kind": "string",
+      "def": "",
+      "what": "The cabinet input boards (CSD's PinOne boards) already given their nudge and plunger sensors in VPX's settings, by VPX's names for them, separated by ;. A board is set up once, the first time a game starts with it plugged in, and left as the player changes it after; take one out of the list to have it set up again."
+    },
+    {
       "key": "VrProgram",
       "label": "The VR program VPX plays with",
       "kind": "string",
@@ -929,6 +936,62 @@
       "min": 0.1,
       "max": 10,
       "what": "VPX's [PlayerVR] ResFactor while it plays VR through any other VR program: each eye drawn at the size it recommends times this, past 0.1 and up to 10; empty, its own size. Settings › VR keeps one for each VR program."
+    },
+    {
+      "key": "VrLighter.<kind>",
+      "label": "A lighter picture in VR",
+      "kind": "bool",
+      "def": "0",
+      "what": "1: games in VR through that kind of VR program (meta, steamvr, virtual-desktop, pimax, varjo, other) draw with the lighter picture below, set in their copy of VPX's settings alone; games on the screens keep VPX's own. Settings › VR keeps one for each VR program."
+    },
+    {
+      "key": "VrReflections.<kind>",
+      "label": "Reflections in the lighter VR picture",
+      "kind": "int",
+      "def": "1",
+      "what": "VPX's [Player] PFReflection for a game in VR with the lighter picture on: 0 none, 1 the balls alone (empty), 5 everything."
+    },
+    {
+      "key": "VrShadows.<kind>",
+      "label": "Soft shadows in the lighter VR picture",
+      "kind": "int",
+      "def": "0",
+      "what": "VPX's ambient occlusion for a game in VR with the lighter picture on: 0 none (empty, [Player] DisableAO), 1 on still parts alone, 2 everything ([Player] DynamicAO)."
+    },
+    {
+      "key": "VrGlow.<kind>",
+      "label": "Glow in the lighter VR picture",
+      "kind": "bool",
+      "def": "0",
+      "what": "1: VPX's bloom around bright lights in a game in VR with the lighter picture on; empty, none ([Player] ForceBloomOff)."
+    },
+    {
+      "key": "VrFilter.<kind>",
+      "label": "The smoothing filter in the lighter VR picture",
+      "kind": "int",
+      "def": "1",
+      "what": "VPX's [Player] FXAA for a game in VR with the lighter picture on: 0 off, 1 its fast FXAA (empty), 7 FAAA."
+    },
+    {
+      "key": "VrMultisampling.<kind>",
+      "label": "Multisampling in the lighter VR picture",
+      "kind": "int",
+      "def": "0",
+      "what": "VPX's [Player] MSAASamples for a game in VR with the lighter picture on: 0 off (empty), 1 four samples, 3 eight."
+    },
+    {
+      "key": "MetaAswOff",
+      "label": "Meta's made-up frames off during games",
+      "kind": "bool",
+      "def": "0",
+      "what": "1: Meta Horizon Link's made-up frames (ASW), which smear a fast ball, turned off through Meta's Debug Tool before a game in VR through Link and put back to automatic after it; empty, as Meta has them."
+    },
+    {
+      "key": "PlayerHeight",
+      "label": "Your height, for the lockbar",
+      "kind": "int",
+      "def": "",
+      "what": "In centimetres: Settings › VR sets the lockbar's height ([Player] LockbarHeight) to 0.52 of it, as a real cabinet's lockbar meets a player."
     },
     {
       "key": "PlayWith",

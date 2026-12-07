@@ -79,6 +79,9 @@
   // table — its settings file, its script, a test, the pictures our player draws, its high scores,
   // achievements — isn't offered on its page
   const fp = $derived(t?.format === 'fp');
+  // one of Pinball FX's tables: played in Pinball FX through Steam, no file of it here, so neither
+  // what VPX alone does for a table nor its files are offered on its page
+  const fx = $derived(t?.format === 'fx');
   // a page made for its game before its table file: its files here, the table file not yet
   const waiting = $derived(!!t?.waiting);
   // the front ends a picture can be from, in words
@@ -249,6 +252,15 @@
       notice(String(e), { kind: 'problem' });
     }
   }
+  async function useDirect3d11(n) {
+    try {
+      await invoke('use_direct3d11', { id: t.id });
+      dropNote(n);
+      notice('VPX draws with Direct3D 11 from the next game. Settings › Advanced’s Graphics Backend changes it back.', { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
   async function supersamplingOff(n) {
     try {
       await invoke('supersampling_off', { id: t.id });
@@ -312,7 +324,7 @@
     const pack = tableById(id)?.holds.pupPack;
     pupOn = null;
     // switched on or off in a VPX table's own settings file
-    if (pack && tableById(id)?.format !== 'fp') invoke('table_pup', { id }).then(([on, usual]) => app.tableId === id && (pupOn = { on, usual })).catch(() => {});
+    if (pack && tableById(id)?.format === 'vpx') invoke('table_pup', { id }).then(([on, usual]) => app.tableId === id && (pupOn = { on, usual })).catch(() => {});
   });
 
   // a table SPIKE 2 VPX has prepared: where SPIKE 2 VPX is, and the card it pairs with this table,
@@ -514,7 +526,8 @@
     else if (e.key === 'Escape') goLibrary();
   }
 
-  // a controller's shoulder buttons (LB, RB), read while this page shows and the window has focus
+  // a controller's shoulder buttons (LB, RB), read while this page shows and the window has focus;
+  // one in the standard layout alone, as a cabinet board's buttons are VPX's actions
   $effect(() => {
     let frame = 0;
     let held = { lb: true, rb: true };
@@ -523,7 +536,7 @@
       let lb = false;
       let rb = false;
       for (const p of pads) {
-        if (!p) continue;
+        if (p?.mapping !== 'standard') continue;
         lb ||= p.buttons[4]?.pressed;
         rb ||= p.buttons[5]?.pressed;
       }
@@ -553,6 +566,11 @@
     const h = t.holds;
     const out = [];
     const match = t.guess ? ['VPS match to confirm', 'warn'] : t.onVps.game ? ['Matched on VPS', 'good'] : ['Not on VPS', 'none'];
+    // one of Pinball FX's tables: nothing of it here, Steam starting it by its number
+    if (t.format === 'fx') {
+      out.push({ icon: 'file', kind: 'Table', detail: `Pinball FX’s table ${t.fx?.number ?? ''}`, note: 'Played in Pinball FX through Steam: its files are Pinball FX’s own', state: 'Added from VPS', look: 'good', actions: [] });
+      return out;
+    }
     if (t.waiting) out.push({ icon: 'file', kind: 'Table', detail: 'Not here yet', note: 'Get one from Table files on VPS, or drop yours onto this page', state: 'Missing', look: 'warn', actions: [['Get it…', () => find('tables')]] });
     else out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : t.spike2 ? 'Prepared by SPIKE 2 VPX, and played through it' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
     // a Future Pinball table: its backglass, BAM's settings for it, its saved games and its PinUP
@@ -912,7 +930,7 @@
               <img class="behind" src={hero.url} alt="" aria-hidden="true" />
               <img class="front" class:contain={hero.contain} class:turned={hero.turn === 90 || hero.turn === 270} class:ccw={hero.turn === 270} class:upside={hero.turn === 180} src={hero.url} alt="{hero.label} of {t.name}" onerror={() => (failed = { ...failed, [hero.url]: true })} />
             {/if}
-            <span class="label">{hero.label}{(hero.copy || hero.from) === 'ours' ? ' · drawn by the app' : !hero.copy && FRONT_END[hero.from] ? ` · from ${FRONT_END[hero.from]}` : ''}</span>
+            <span class="label">{hero.label}{(hero.copy || hero.from) === 'ours' ? ' · drawn by the app' : !hero.copy && hero.from === 'Popper' && app.ownMedia ? ' · added by you' : !hero.copy && FRONT_END[hero.from] ? ` · from ${FRONT_END[hero.from]}` : ''}</span>
             {#if ordered.length > 1}
               <button type="button" class="step prev" aria-label="The picture before" onclick={() => step(-1)}><Icon name="chevL" size={24} /></button>
               <button type="button" class="step next" aria-label="The next picture" onclick={() => step(1)}><Icon name="chevR" size={24} /></button>
@@ -923,6 +941,8 @@
               <span class="display">{t.name}</span>
               {#if app.makingIds.includes(t.id)}
                 <span class="making">The app is drawing it, with no window: about half a minute, with a preview video…</span>
+              {:else if fx}
+                <span class="making">VPS has no pictures of it yet.</span>
               {:else if fp}
                 <!-- our player draws VPX's tables: a Future Pinball table's media recorded from the game -->
                 <button type="button" class="btn" onclick={() => (mediaOpen = true)}><Icon name="image" size={16} />Make its media…</button>
@@ -1027,15 +1047,15 @@
           {/if}
           <button type="button" class="btn square" class:fav={isFavourite(t)} aria-pressed={isFavourite(t)} aria-label={isFavourite(t) ? 'A favourite: take it off' : 'Make it a favourite'} title="Favourite" onclick={() => setFavourite(t, !isFavourite(t))}><Icon name="heart" size={19} fill={isFavourite(t)} /></button>
           <button type="button" class="btn square" aria-label="Edit its details" title="Edit its details" onclick={() => (detailsOpen = true)}><Icon name="edit" size={19} /></button>
-          {#if t.format !== 'fp' && !waiting}
+          {#if t.format === 'vpx' && !waiting}
           <button type="button" class="btn square" aria-label="Table settings" title="Table settings" onclick={() => (settingsOpen = true)}><Icon name="sliders" size={19} /></button>
           <button type="button" class="btn square" aria-label="Edit its script" title="Edit its script" onclick={() => (scriptOpen = true)}><Icon name="code" size={19} /></button>
           {/if}
-          {#if !waiting}
+          {#if !waiting && !fx}
           <button type="button" class="btn square" aria-label="Show its files" title="Show its files" onclick={() => showFile(t, 'table')}><Icon name="folder" size={19} /></button>
           <button type="button" class="btn square" aria-label="Make media" title={app.makingIds.includes(t.id) ? 'Making its media…' : 'Make media'} disabled={app.makingIds.includes(t.id)} onclick={() => (mediaOpen = true)}><Icon name="film" size={19} /></button>
           {/if}
-          {#if t.format !== 'fp' && !waiting}
+          {#if t.format === 'vpx' && !waiting}
           <button type="button" class="btn square" aria-label="Its achievements" title="Its achievements" onclick={() => { app.prefs.scoreCard = 'achievements'; savePrefs(); tick().then(() => document.getElementById('achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}><Icon name="trophy" size={19} /></button>
           {/if}
           <div class="morebox" bind:this={moreBox}>
@@ -1058,14 +1078,14 @@
                 <button type="button" role="menuitem" onclick={() => (plMenu = true)}>Add to a playlist…</button>
                 {#if t.vpsLink}<button type="button" role="menuitem" onclick={() => { more = false; openLink(t.vpsLink); }}>Open on VPS’s site</button>{/if}
                 <!-- in a VR headset, this game alone: VPX 10.8.1 or newer's BGFX program, or BAM's VR -->
-                {#if !waiting && !t.spike2 && (fp || (!app.vpxOlder && t.playWith !== '10.8.0'))}<button type="button" role="menuitem" onclick={() => { more = false; play(t, null, 'vr'); }}>Play it in VR</button>{/if}
-                {#if !fp && !waiting}
+                {#if !waiting && !t.spike2 && !fx && (fp || (!app.vpxOlder && t.playWith !== '10.8.0'))}<button type="button" role="menuitem" onclick={() => { more = false; play(t, null, 'vr'); }}>Play it in VR</button>{/if}
+                {#if !fp && !fx && !waiting}
                   <!-- VPX's own: a Future Pinball table is read and played by Future Pinball -->
                   <button type="button" role="menuitem" onclick={() => { more = false; inspect(t.id); }}>Open in the table inspector</button>
                   <button type="button" role="menuitem" onclick={() => { more = false; invoke('show_player_log').catch((e) => notice(String(e), { kind: 'problem' })); }}>Show VPX’s last log</button>
                 {/if}
                 <button type="button" role="menuitem" onclick={() => { more = false; app.report = { table: t }; }}>Report a problem with it…</button>
-                {#if !waiting}<button type="button" role="menuitem" onclick={() => { more = false; navigator.clipboard.writeText(t.path).then(() => notice('Its file’s place is copied.', { kind: 'done' })); }}>Copy where its file is</button>{/if}
+                {#if !waiting && !fx}<button type="button" role="menuitem" onclick={() => { more = false; navigator.clipboard.writeText(t.path).then(() => notice('Its file’s place is copied.', { kind: 'done' })); }}>Copy where its file is</button>{/if}
                 <button type="button" role="menuitem" class="bad" onclick={() => { more = false; app.removing = t; }}>Remove from library…</button>
                 {/if}
               </div>
@@ -1075,6 +1095,10 @@
         {#if waiting}
           <!-- a page made for its game before its table file: its files here, waiting for it -->
           <div class="match warn"><Icon name="alert" size={18} /><span><b>No table file yet.</b> Its files are here, waiting for it. Get one of VPS’s table files below, or drop yours onto this page: it joins this page, and these files take its name.</span></div>
+        {/if}
+        {#if fx}
+          <!-- what plays it, and what of the app's is VPX's alone -->
+          <div class="match none"><Icon name="help" size={18} /><span>One of Pinball FX’s tables, played in Pinball FX through Steam: PLAY starts table {t.fx?.number} in the game mode chosen below. Quit from Pinball FX’s own menu to come back. What the app does for VPX’s tables alone isn’t here: its files, settings, tests and achievements.</span></div>
         {/if}
         {#if fp}
           <!-- what plays it, where its own options are, and what of the app's is VPX's alone -->
@@ -1119,7 +1143,19 @@
               <button type="button" class="link" onclick={() => (app.lastNotes = null)}>Dismiss</button>
             </div>
             {#each lastNotes as n, i (i)}
-              {#if n.kind === 'memory'}
+              {#if n.kind === 'crash'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>VPX crashed during the game</b>
+                    <span>VPX itself stopped{n.part ? `, in its ${n.part} add-on${n.part === 'PinMAME' ? ', which runs the machine' : ''}` : ''}: {n.what} (Windows’ code {n.code}). That happened inside VPX, not the app. Playing again often works; if it happens again with this table, report it, and VPX’s log goes with the report.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'memory'}
                 <div class="note warnbox">
                   <Icon name="alert" size={18} />
                   <div class="note-body">
@@ -1143,6 +1179,54 @@
                     </span>
                   </div>
                 </div>
+              {:else if n.kind === 'vr' && n.why === 'headset'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>No headset answered VPX, so it played on your screens</b>
+                    <span>{n.runtime ? `${n.runtime} answered` : 'Your VR program answered'}, but without a headset: it was off, asleep, or not connected to the PC. Put it on and connect it (Link, Air Link or Virtual Desktop) before you play. Not playing in VR? Turn VR off.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
+                      <button type="button" class="btn small ghost" onclick={() => vrOff(n)}>Turn VR off</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'vr' && n.why === 'program'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>The VR program didn’t answer VPX</b>
+                    <span>VPX’s Enable VR setting is on, and the VR program it asked for didn’t start or answer, so VPX couldn’t play the table in the headset. Start it (Meta Horizon Link, SteamVR or Virtual Desktop) with the headset connected, then play again. Not playing in VR? Turn VR off.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small" onclick={() => vrOff(n)}>Turn VR off</button>
+                      <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'vr' && n.why === 'lost'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>VR stopped during the game</b>
+                    <span>{n.runtime || 'The VR program'} stopped answering during the game, so VPX ended it: the headset may have gone to sleep or lost its connection.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
+                      <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'vrSlow'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>The headset was drawn too slowly to play</b>
+                    <span>VPX drew about {n.fps} {n.fps === 1 ? 'frame' : 'frames'} a second in the headset, where it needs 72 or more to play smoothly. On Settings › VR, turn on A lighter picture in VR, or lower Sharpness in the headset, then play again.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small" onclick={() => { dropNote(n); openSettings('vr'); }}>Open Settings › VR</button>
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
+                    </span>
+                  </div>
+                </div>
               {:else if n.kind === 'vr'}
                 <div class="note warnbox">
                   <Icon name="alert" size={18} />
@@ -1151,6 +1235,18 @@
                     <span>VPX’s Enable VR setting is on{n.runtime ? `, and it found ${n.runtime} on this PC` : ''}, so it started the table for a VR headset. That didn’t work, so the table never played. Not playing in VR? Turn VR off and tables play on your screens.</span>
                     <span class="note-buttons">
                       <button type="button" class="btn small" onclick={() => vrOff(n)}>Turn VR off</button>
+                      <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'graphics'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>VPX couldn’t draw the table with Direct3D 12</b>
+                    <span>VPX chose Direct3D 12 by itself, and this PC’s graphics couldn’t do one of its drawing steps{n.said ? ` (“${n.said}”)` : ''}, so VPX stopped and the table never played. VPX can draw with Direct3D 11 instead, which older graphics handle better.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small" onclick={() => useDirect3d11(n)}>Use Direct3D 11</button>
                       <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
                     </span>
                   </div>
@@ -1200,11 +1296,11 @@
           </section>
         {/if}
         {#if matchLine && !waiting}
-          <div class="match {matchLine[2]}"><Icon name={matchLine[0]} size={18} width={2.4} /><span>{matchLine[1]} <button type="button" class="link change" onclick={() => (pickOpen = true)}>{t.onVps.game ? 'Not the right one?' : 'Find it on VPS'}</button></span></div>
+          <div class="match {matchLine[2]}"><Icon name={matchLine[0]} size={18} width={2.4} /><span>{matchLine[1]} {#if !fx}<button type="button" class="link change" onclick={() => (pickOpen = true)}>{t.onVps.game ? 'Not the right one?' : 'Find it on VPS'}</button>{/if}</span></div>
         {/if}
         <div class="tested">
-          {#if t.format === 'fp' || waiting}
-            <!-- a Future Pinball table: tested in VPX it isn't -->
+          {#if t.format !== 'vpx' || waiting}
+            <!-- a Future Pinball table or one of Pinball FX's: tested in VPX it isn't -->
           {:else if app.testingIds.includes(t.id)}
             <div class="match none"><Icon name="clock" size={18} /><span>Testing: running it in VPX for about 10 seconds, unseen and unheard…</span></div>
           {:else if t.tested && !t.tested.by}
@@ -1259,7 +1355,7 @@
       </div>
 
       <div class="scores-cell">
-        {#if !waiting}<HighScores {t} />{/if}
+        {#if !waiting && !fx}<HighScores {t} />{/if}
       </div>
     </div>
 
@@ -1294,7 +1390,7 @@
         {/each}
         <!-- its achievement packs, each on a line of its own with a bin: games in VPX alone, none
              before its table file -->
-        {#if !fp}
+        {#if !fp && !fx}
         {#if !waiting}
         {#each achPacks as p, i (p.id)}
           {@const earned = p.achievements.filter((a) => a.earned).length}
@@ -1344,7 +1440,9 @@
         {/each}
         {/if}
         </div>
-        {#if fp}
+        {#if fx}
+          <p class="drop">Pinball FX keeps its tables’ files itself: nothing to add here.</p>
+        {:else if fp}
           <p class="drop">To add files for {t.short} — a backglass, BAM’s settings for it, its PinUP pack, a library (.fpl), its front-end media — drop them anywhere on this page. Each goes where Future Pinball, BAM, PinUP and your front end read it, and you see where before anything is copied.</p>
         {:else}
           <p class="drop">To add files for {t.short} — a backglass, a ROM, a pack, a POV, music — drop them anywhere on this page. Each goes where it belongs, and you see where before anything is copied.</p>

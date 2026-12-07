@@ -755,6 +755,40 @@ pub fn read_all_future_pinball(layout: &Layout, tables: &Path) -> Vec<Found> {
     find_future_pinball(layout, tables).iter().map(FrontEnd::read).collect()
 }
 
+/// The systems whose media a library keeps of its own (`keep_own_media`), as PinUP Popper names
+/// their folders.
+const OWN_SYSTEMS: [&str; 2] = ["Visual Pinball X", "Future Pinball"];
+
+/// Whether the library's media folders in PinUP Popper's layout (`POPMedia` beside its PinUP
+/// packs) are the app's own (`keep_own_media`): there, with no PinUP Popper's game list beside them.
+pub fn own_media(layout: &Layout) -> bool {
+    crate::installed::pop_media(layout).is_some() && crate::popper::database(layout).is_none()
+}
+
+/// The library's tables' media kept as PinUP Popper keeps them where no front end keeps them — no
+/// PinUP Popper's folders, and no PinballX or PinballY playing its tables — so a picture or video
+/// dropped on a table goes in its kind's folder, named for the table, and shows as its wheel, its
+/// playfield and the rest, as on a PC with Popper: `POPMedia\Visual Pinball X\<kind>` beside its
+/// PinUP packs' folder, where that folder is there, and `POPMedia\Future Pinball\<kind>` where
+/// Future Pinball is found. Each kind's folder made where it isn't there: the folders made.
+pub fn keep_own_media(layout: &Layout) -> Vec<PathBuf> {
+    if !(own_media(layout) || media_target(layout).is_none()) || !layout.pup_videos.is_dir() {
+        return Vec::new();
+    }
+    let Some(root) = layout.pup_videos.parent().map(|p| p.join("POPMedia")) else { return Vec::new() };
+    let systems = OWN_SYSTEMS.iter().filter(|s| **s != "Future Pinball" || layout.future_pinball.is_some());
+    let mut made = Vec::new();
+    for system in systems {
+        for (_, _, folder) in crate::plan::MEDIA_FOLDERS {
+            let dir = root.join(system).join(folder);
+            if !dir.is_dir() && std::fs::create_dir_all(&dir).is_ok() {
+                made.push(dir);
+            }
+        }
+    }
+    made
+}
+
 /// The front end a drop's media go in: the one the user chose, while it's there; else PinUP
 /// Popper's folders where they're there, else PinballX's, else PinballY's. None: none is there.
 pub fn media_target(layout: &Layout) -> Option<Target> {
@@ -971,6 +1005,31 @@ pub fn stars_of(value: f64) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_with_no_front_end_keeps_its_media_as_popper_does() {
+        let dir = std::env::temp_dir().join(format!("vpi-own-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut layout = Layout::under(&dir);
+        // no PinUP packs' folder: nothing made beside it
+        assert!(keep_own_media(&layout).is_empty());
+        std::fs::create_dir_all(&layout.pup_videos).unwrap();
+        assert!(media_target(&layout).is_none() && !own_media(&layout));
+        // a folder for each screen of VPX's tables, then of Future Pinball's once it's found
+        assert_eq!(keep_own_media(&layout).len(), crate::plan::MEDIA_FOLDERS.len());
+        assert!(dir.join("POPMedia").join("Visual Pinball X").join("Wheel").is_dir());
+        assert!(own_media(&layout) && matches!(media_target(&layout), Some(Target::Popper(_))));
+        layout.future_pinball = Some(dir.join("Future Pinball"));
+        assert_eq!(keep_own_media(&layout).len(), crate::plan::MEDIA_FOLDERS.len());
+        assert!(dir.join("POPMedia").join("Future Pinball").join("PlayField").is_dir());
+        assert!(keep_own_media(&layout).is_empty());
+        // PinUP Popper's own beside them: its, and left as they are
+        std::fs::write(dir.join("PUPDatabase.db"), b"").unwrap();
+        std::fs::remove_dir_all(dir.join("POPMedia").join("Future Pinball")).unwrap();
+        assert!(!own_media(&layout));
+        assert!(keep_own_media(&layout).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_chosen_put_in_front_their_own_kept_numbered_as_they_number_them() {

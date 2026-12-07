@@ -117,25 +117,28 @@ fn names_a_screen(value: &str, screens: &[Screen]) -> bool {
 /// `tables` (`<table>.ini`, where VPX's menu keeps what's changed for one table) and the screen
 /// presets. How many were named again.
 pub fn fit_screen_names(tables: Option<&std::path::Path>) -> Result<usize, String> {
-    fit_screen_names_with(None, tables)
+    fit_screen_names_with(None, tables, false)
 }
 
-/// As `fit_screen_names`, the screens listed by the player at `player` where one is given.
-pub(crate) fn fit_screen_names_with(player: Option<&std::path::Path>, tables: Option<&std::path::Path>) -> Result<usize, String> {
+/// As `fit_screen_names`, the screens listed by the player at `player` where one is given; and,
+/// `moved`, those named by a place where no screen of that name is now named again where the one of
+/// that name is (`vpi_settings::moved_display_ids_for`).
+pub(crate) fn fit_screen_names_with(player: Option<&std::path::Path>, tables: Option<&std::path::Path>, moved: bool) -> Result<usize, String> {
     if !NAMES_PLACES.load(Ordering::Relaxed) {
         return Ok(0);
     }
     let entries = vpi_settings::read_all();
-    // the other files, those naming a screen alone
+    let to_fit = |e: &[(String, String, String)]| names_a_screen_alone(e) || (moved && names_a_screen_by_place(e));
+    // the other files, those naming a screen alone (or by a place, `moved`)
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     for file in tables.map(table_settings_files).unwrap_or_default().into_iter().chain(preset_files()) {
         if let Some(text) = std::fs::read(&file).ok().and_then(|b| String::from_utf8(b).ok())
-            && names_a_screen_alone(&vpi_settings::parse_ini(&text))
+            && to_fit(&vpi_settings::parse_ini(&text))
         {
             files.push((file, text));
         }
     }
-    if !names_a_screen_alone(&entries) && files.is_empty() {
+    if !to_fit(&entries) && files.is_empty() {
         return Ok(0);
     }
     let screens = match player {
@@ -143,13 +146,23 @@ pub(crate) fn fit_screen_names_with(player: Option<&std::path::Path>, tables: Op
         None => screens()?,
     };
     let displays: Vec<Display> = screens.iter().map(|s| Display { name: own_name(s, &screens), ..s.display() }).collect();
-    let changes = vpi_settings::display_ids_for(&entries, &displays);
+    let changes = fitted_names(&entries, &displays, moved);
     vpi_settings::save(&changes)?;
     let mut count = changes.len();
     for (file, text) in files {
-        count += fit_names_in(&file, &text, &displays)?;
+        count += fit_names_in(&file, &text, &displays, moved)?;
     }
     Ok(count)
+}
+
+/// The changes naming a settings file's screens as the VPX found names them: each named alone given
+/// its place, and, `moved`, each named by a place it's no longer at given the place it's at now.
+fn fitted_names(entries: &[(String, String, String)], displays: &[Display], moved: bool) -> Vec<Change> {
+    let mut changes = vpi_settings::display_ids_for(entries, displays);
+    if moved {
+        changes.extend(vpi_settings::moved_display_ids_for(entries, displays));
+    }
+    changes
 }
 
 /// Whether settings name a screen alone, as VPX wrote them before build 5515.
@@ -158,13 +171,68 @@ fn names_a_screen_alone(entries: &[(String, String, String)]) -> bool {
     vpi_settings::DISPLAY_SETTINGS.iter().any(|(s, k)| vpi_settings::get(entries, s, k).is_some_and(alone))
 }
 
-/// A settings file's screens named with their place, everything else in it as it was. How many.
-fn fit_names_in(file: &std::path::Path, text: &str, displays: &[Display]) -> Result<usize, String> {
-    let changes = vpi_settings::display_ids_for(&vpi_settings::parse_ini(text), displays);
+/// The places settings name screens by, as VPX's later builds name them (`<name> [x, y]`).
+fn places_named(entries: &[(String, String, String)]) -> Vec<(i32, i32)> {
+    vpi_settings::DISPLAY_SETTINGS.iter().filter_map(|(s, k)| vpi_settings::get(entries, s, k)).filter_map(|v| vpi_settings::split_display_id(v.trim())).map(|(_, x, y)| (x, y)).collect()
+}
+
+/// Whether settings name a screen by its place, as VPX's later builds do.
+fn names_a_screen_by_place(entries: &[(String, String, String)]) -> bool {
+    !places_named(entries).is_empty()
+}
+
+/// A settings file's screens named as the VPX found names them, everything else in it as it was.
+/// How many.
+fn fit_names_in(file: &std::path::Path, text: &str, displays: &[Display], moved: bool) -> Result<usize, String> {
+    let changes = fitted_names(&vpi_settings::parse_ini(text), displays, moved);
     if !changes.is_empty() {
         std::fs::write(file, vpi_settings::edit(text, &changes)).map_err(|e| format!("{}: {e}", file.display()))?;
     }
     Ok(changes.len())
+}
+
+/// Before a game: a screen the settings VPX reads for it name by a place where no screen is now —
+/// moved when another screen was taken away, or the screens arranged anew — named again where the
+/// one screen of that name is now, in every file naming it (`fit_screen_names_with`'s `moved`): VPX
+/// finds a screen by its name and place exactly, else opens the window on the main screen, over
+/// the table. Windows' own list of where its screens are is looked at first (`screen_places`), so
+/// the player lists the screens by name only where a place named has none. The settings: VPX's
+/// main ones, the table's own (`table`'s `<table>.ini`) and the screen preset it plays with
+/// (`preset`, else the one its settings choose). How many were named again.
+pub fn fit_moved_before_play(table: &std::path::Path, tables: &std::path::Path, preset: Option<&str>) -> usize {
+    if !NAMES_PLACES.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let main = vpi_settings::read_all();
+    let own = std::fs::read(table.with_extension("ini")).map(|b| vpi_settings::parse_ini(&String::from_utf8_lossy(&b))).unwrap_or_default();
+    let preset = match preset.filter(|p| !p.trim().is_empty()) {
+        Some(name) => vpi_settings::preset_path(name).and_then(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()),
+        None => vpi_settings::preset_named(&own, &main).map(|(_, text)| text),
+    }
+    .map(|text| vpi_settings::parse_ini(&text))
+    .unwrap_or_default();
+    let here = screen_places();
+    let away = [&main[..], &own[..], &preset[..]].iter().flat_map(|e| places_named(e)).any(|place| !here.contains(&place));
+    if here.is_empty() || !away {
+        return 0;
+    }
+    match fit_screen_names_with(None, Some(tables), true) {
+        Ok(n) => {
+            if n > 0 {
+                eprintln!("a screen the settings name where it no longer is named again where it is now, in {n} setting(s)");
+            }
+            n
+        }
+        Err(e) => {
+            eprintln!("the screens couldn't be looked at before the game: {e}");
+            0
+        }
+    }
+}
+
+/// Where Windows has each screen now: its top left corner on the desktop, in pixels.
+fn screen_places() -> Vec<(i32, i32)> {
+    crate::b2s_screen::screens().into_iter().map(|(place, _, _)| place).collect()
 }
 
 /// Every table's own settings file in `tables`: `<table>.ini` beside each table file there.
@@ -236,6 +304,25 @@ pub struct WindowPlace {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// How far what it shows is turned, clockwise, in degrees (0, 90, 180 or 270): the playfield's,
+    /// VPX's view's rotation for the view the screens use (`[TableOverride]` `ViewDTRotation` and
+    /// `ViewFSSRotation`, or `ViewCabRotation`), every table's unless its own settings say
+    /// otherwise; another window's, VPX's own for it, in its own window (`<window>Rotation`), for a
+    /// screen mounted turned that Windows isn't told of.
+    #[serde(default)]
+    pub rotation: u16,
+}
+
+/// A rotation in degrees as one of the four VPX turns a window by.
+fn quarter_turns(degrees: f32) -> u16 {
+    ((degrees / 90.0).round() as i32).rem_euclid(4) as u16 * 90
+}
+
+/// The settings VPX reads the playfield's rotation from for a view (`desktop`, `desktopOnly` or
+/// `cabinet`): the desktop view's and, where a table turns its full single screen view on, that
+/// one's, else the cabinet view's.
+fn playfield_rotations(view: &str) -> &'static [&'static str] {
+    if view == "cabinet" { &["ViewCabRotation"] } else { &["ViewDTRotation", "ViewFSSRotation"] }
 }
 
 /// The page's settings: the windows, and the rest of what decides what shows where.
@@ -348,11 +435,25 @@ pub fn load() -> Result<ScreensView, String> {
 /// What the settings say, by the player's own rules, its defaults for what they leave out.
 pub(crate) fn settings_of(entries: &[(String, String, String)], screens: &[Screen]) -> ScreenSettings {
     let displays: Vec<Display> = screens.iter().map(Screen::display).collect();
+    let view = match vpi_settings::int(entries, "Player", "BGSet", 0, 2) {
+        Some(1) => "cabinet",
+        Some(2) => "desktopOnly",
+        _ => "desktop",
+    };
+    // how far each window is turned: the playfield's as its view's rotation, the others' their own
+    let rotation = |id: WindowId| {
+        if id == WindowId::Playfield {
+            vpi_settings::get(entries, "TableOverride", playfield_rotations(view)[0]).and_then(vpi_settings::vpx_float).map_or(0, quarter_turns)
+        } else {
+            let (section, prefix) = id.names();
+            vpi_settings::int(entries, section, &format!("{prefix}Rotation"), 0, 3).map_or(0, |q| q as u16 * 90)
+        }
+    };
     let mut windows: Vec<WindowPlace> = Vec::new();
     for id in WindowId::ALL {
         let ws = vpi_settings::window(entries, id);
         // drawn inside the playfield's window: its place in that window's pixels, as VPX
-        // takes it (its embedded output), held inside the window
+        // takes it (its embedded output), held inside the window, turned with it
         if ws.output == Output::Embedded
             && let Some(pf) = windows.first().cloned()
         {
@@ -367,6 +468,7 @@ pub(crate) fn settings_of(entries: &[(String, String, String)], screens: &[Scree
                 y: ws.y.unwrap_or(0).clamp(0, pf.height - height),
                 width,
                 height,
+                rotation: 0,
             });
             continue;
         }
@@ -388,6 +490,7 @@ pub(crate) fn settings_of(entries: &[(String, String, String)], screens: &[Scree
             y: px(p.y - d.y),
             width: px(p.width),
             height: px(p.height),
+            rotation: rotation(id),
         });
     }
     let get = |s: &str, n: &str| vpi_settings::get(entries, s, n);
@@ -396,12 +499,7 @@ pub(crate) fn settings_of(entries: &[(String, String, String)], screens: &[Scree
         popup_on,
         popup_size,
         windows,
-        view: match vpi_settings::int(entries, "Player", "BGSet", 0, 2) {
-            Some(1) => "cabinet",
-            Some(2) => "desktopOnly",
-            _ => "desktop",
-        }
-        .into(),
+        view: view.into(),
         backglass_dmd: overlay(entries, "Backglass"),
         score_panel_dmd: overlay(entries, "ScoreView"),
         show_grill: get("Plugin.B2S", "ShowGrill").and_then(vpi_settings::vpx_bool).or_else(|| get("Plugin.B2SLegacy", "B2SHideGrill").and_then(vpi_settings::vpx_bool).map(|hide| !hide)).unwrap_or(false),
@@ -468,6 +566,24 @@ fn changes(entries: &[(String, String, String)], base: &[(String, String, String
         put("WndY", y.to_string(), None);
         put("Width", width.to_string(), Some("16384"));
         put("Height", height.to_string(), Some("16384"));
+        // turned in its own window, by quarter turns; the playfield turns with its view, below
+        if id != WindowId::Playfield {
+            put("Rotation", (w.rotation / 90 % 4).to_string(), Some("0"));
+        }
+    }
+    // the playfield turned as its view is, for the view the screens use: written where it differs
+    // from what the file, or what it stands on, says — unset, the table's own, no turn for most —
+    // and in a preset only where it turns
+    let turned = |s: &ScreenSettings| s.windows.iter().find(|w| w.id == "playfield").map(|w| w.rotation % 360);
+    if let Some(degrees) = turned(after)
+        && (full || after.view != before.view || turned(before) != Some(degrees))
+    {
+        for &name in playfield_rotations(&after.view) {
+            let now = vpi_settings::get(entries, "TableOverride", name).or_else(|| vpi_settings::get(base, "TableOverride", name)).and_then(vpi_settings::vpx_float).map(quarter_turns);
+            if if full { degrees != 0 } else { now.unwrap_or(0) != degrees } {
+                out.push(Change::set("TableOverride", name, degrees));
+            }
+        }
     }
     if full || after.view != before.view {
         let view = match after.view.as_str() {
@@ -945,13 +1061,37 @@ mod tests {
         let screen = |name: &str, x| Display { name: name.into(), x, y: 0, width: 100, height: 100, density: 1.0, primary: x == 0, size_cm: None };
         let displays = [screen("Main Screen", 0), screen("Wide Screen", -3440)];
         assert!(names_a_screen_alone(&vpi_settings::parse_ini(text)));
-        assert_eq!(fit_names_in(&file, text, &displays).unwrap(), 1);
+        assert_eq!(fit_names_in(&file, text, &displays, false).unwrap(), 1);
         let now = std::fs::read_to_string(&file).unwrap();
         assert_eq!(now, text.replace("BackglassDisplay = Wide Screen\r\n", "BackglassDisplay = Wide Screen [-3440, 0]\r\n"));
         // named so already, or a screen not connected: left as it is
         assert!(!names_a_screen_alone(&vpi_settings::parse_ini(&now)));
-        assert_eq!(fit_names_in(&file, "[Topper]\r\nTopperDisplay = Gone\r\n", &displays).unwrap(), 0);
+        assert_eq!(fit_names_in(&file, "[Topper]\r\nTopperDisplay = Gone\r\n", &displays, false).unwrap(), 0);
+        // the screen since moved, another taken away from between them: named where it is now, only
+        // where it's asked for
+        let moved = now.replace("Wide Screen [-3440, 0]", "Wide Screen [-5360, 0]");
+        std::fs::write(&file, &moved).unwrap();
+        assert_eq!(fit_names_in(&file, &moved, &displays, false).unwrap(), 0);
+        assert_eq!(fit_names_in(&file, &moved, &displays, true).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
+        assert_eq!(places_named(&vpi_settings::parse_ini(&moved)), [(-5360, 0)]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Where Windows has the screens now, as the check before a game reads them: `cargo test -p app
+    /// screen_places_on_this_pc -- --ignored --nocapture`. Nothing written.
+    #[test]
+    #[ignore]
+    fn screen_places_on_this_pc() {
+        let places = screen_places();
+        println!("{places:?}");
+        assert!(!places.is_empty());
+        let player = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("target").join("release").join("vpi-player.exe");
+        let listed = screens_from(&player).unwrap();
+        for s in &listed {
+            println!("{} at {}, {}: {}", s.name, s.x, s.y, if places.contains(&(s.x, s.y)) { "the same place" } else { "NOT where Windows has a screen" });
+        }
+        assert!(listed.iter().all(|s| places.contains(&(s.x, s.y))));
     }
 
     fn desk() -> Vec<Screen> {
@@ -983,6 +1123,7 @@ mod tests {
             y,
             width,
             height,
+            rotation: 0,
         };
         let settings = ScreenSettings {
             windows: vec![
@@ -1034,6 +1175,36 @@ mod tests {
         assert_eq!(out, file.replace("ScoreViewWndY = 506", "ScoreViewWndY = 0"));
     }
 
+    /// The windows turned: the playfield as its view is (the cabinet view's alone, or the desktop's
+    /// with the full single screen view's), read back for the view the file says; another window
+    /// in its own setting, by quarter turns; nothing written while none is turned.
+    #[test]
+    fn the_windows_turned_as_vpx_turns_them() {
+        let file = "[Player]\nPlayfieldDisplay = Big Screen\nPlayfieldFullScreen = 1\nBGSet = 1\n\n[Backglass]\nBackglassOutput = 1\nBackglassDisplay = Wide Screen\n";
+        let entries = vpi_settings::parse_ini(file);
+        let before = settings_of(&entries, &desk());
+        assert!(before.windows.iter().all(|w| w.rotation == 0));
+        assert!(changes(&entries, &[], &before, &before, &desk(), false).unwrap().is_empty());
+        let mut after = before.clone();
+        after.windows.iter_mut().find(|w| w.id == "playfield").unwrap().rotation = 270;
+        after.windows.iter_mut().find(|w| w.id == "backglass").unwrap().rotation = 90;
+        let out = vpi_settings::parse_ini(&vpi_settings::edit(file, &changes(&entries, &[], &before, &after, &desk(), false).unwrap()));
+        assert_eq!(vpi_settings::get(&out, "TableOverride", "ViewCabRotation"), Some("270"));
+        assert_eq!(vpi_settings::get(&out, "TableOverride", "ViewDTRotation"), None);
+        assert_eq!(vpi_settings::get(&out, "Backglass", "BackglassRotation"), Some("1"));
+        assert_eq!(vpi_settings::get(&out, "Player", "PlayfieldRotation"), None);
+        let read = settings_of(&out, &desk());
+        assert_eq!(read.windows.iter().map(|w| (w.id.as_str(), w.rotation)).collect::<Vec<_>>()[..2], [("playfield", 270), ("backglass", 90)]);
+        // the desktop view: its own rotation and the full single screen view's
+        let mut desktop = read.clone();
+        desktop.view = "desktop".into();
+        desktop.windows[0].rotation = 90;
+        let out = vpi_settings::parse_ini(&vpi_settings::edit("", &changes(&out, &[], &read, &desktop, &desk(), false).unwrap()));
+        assert_eq!((vpi_settings::get(&out, "TableOverride", "ViewDTRotation"), vpi_settings::get(&out, "TableOverride", "ViewFSSRotation")), (Some("90"), Some("90")));
+        assert_eq!(quarter_turns(269.0), 270);
+        assert_eq!(quarter_turns(-90.0), 270);
+    }
+
     #[test]
     fn a_preset_says_everything_a_tables_own_only_what_differs() {
         let main = "[Player]\nPlayfieldDisplay = Big Screen\nPlayfieldFullScreen = 1\n\n[Topper]\nTopperOutput = 1\nTopperDisplay = Wide Screen\nTopperWidth = 760\nTopperHeight = 428\n";
@@ -1058,7 +1229,7 @@ mod tests {
     fn a_stand_in_keeping_its_shape_is_moved_to_edges_not_sized() {
         let screens = desk();
         let wide = &screens[1];
-        let w = WindowPlace { id: "backglass".into(), output: "window".into(), screen: "Wide Screen".into(), fullscreen: false, x: 0, y: 0, width: 1, height: 1 };
+        let w = WindowPlace { id: "backglass".into(), output: "window".into(), screen: "Wide Screen".into(), fullscreen: false, x: 0, y: 0, width: 1, height: 1, rotation: 0 };
         // 4:3, left 10 pixels from the top and 12 from the right: taken to both, still 4:3
         let k = kept_in(&w, wide, 3440 - 1200 - 12, 10, 1200, 900);
         assert_eq!((k.x, k.y, k.width, k.height, k.fullscreen), (3440 - 1200, 0, 1200, 900, false));

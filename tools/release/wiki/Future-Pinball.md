@@ -39,6 +39,8 @@ Where Future Pinball is installed, each settings page and part says which tables
 
 A table's own options (its physics, lights and camera) are in BAM's menu during a game: press **Q** or **~**.
 
+**BAM's keys**, in Settings › Library › Future Pinball: each of BAM's keys during a game — its menu (two keys), moving and choosing in it, screenshots, the camera, stereo 3D, head tracking, the room, the overlay, ball shadows and the rest — with **Change** (then press the key you want; Esc leaves it as it was) and **None**. Its menu's own keys show BAM's arrows and Enter where none is set. Below them, the folders BAM's screenshots of the playfield and the backbox go in. They're kept in BAM's own settings file, which its menu's Redefine keys changes too, and Future Pinball reads them as it starts. The app's pause menu opens BAM's menu with whichever key is set.
+
 ## The pause menu
 
 **F12**, or a controller's menu button, opens the app's pause menu over the table once it has loaded, and Future Pinball pauses. It holds **Resume**, **Rules**, **Guide** (where VPS links one for its game), **Controls**, **BAM's menu** (the table's physics, lights, camera and backbox, kept for it) and **Quit the game**. There's no volume, no levels and no achievements in it for Future Pinball's games. See [Playing](Playing#the-pause-menu).

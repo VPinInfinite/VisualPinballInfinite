@@ -34,6 +34,10 @@ pub struct Layout {
     /// Future Pinball's folder, where it's found (`future_pinball::find`): its tables and libraries
     /// go there.
     pub future_pinball: Option<PathBuf>,
+    /// The folders the classic VPinMAME reads ROMs from, beside the library's, where it plays the
+    /// tables' machines (VPX 10.8.0, or a newer VPX with its own PinMAME off): a table's ROM is
+    /// there too where it's in one of them.
+    pub classic_roms: Vec<PathBuf>,
 }
 
 impl Layout {
@@ -53,6 +57,7 @@ impl Layout {
             vpx_folder: None,
             play_with: None,
             future_pinball: None,
+            classic_roms: Vec::new(),
         }
     }
 
@@ -73,6 +78,7 @@ impl Layout {
             vpx_folder: f.vpx.clone(),
             play_with: f.play_with.clone(),
             future_pinball: crate::future_pinball::find(f.future_pinball.as_deref(), Some(f.vpx.as_deref().unwrap_or(&root))).map(|i| i.folder),
+            classic_roms: Vec::new(),
         }
     }
 
@@ -90,6 +96,7 @@ impl Layout {
             vpx_folder: None,
             play_with: None,
             future_pinball: None,
+            classic_roms: Vec::new(),
         }
     }
 }
@@ -256,6 +263,7 @@ pub fn plan(contents: &Contents, source: &Source, table: Option<&str>, rom: Opti
     };
     // the front end a drop's media go in, and the name they go under in PinballX's or PinballY's
     let target = if contents.files.iter().any(|(_, k)| *k == Kind::Media) { crate::frontends::media_target(layout) } else { None };
+    let own_media = target.is_some() && crate::frontends::own_media(layout);
     let other_name = match (&target, table) {
         (Some(crate::frontends::Target::Other(fe)), Some(t)) => Some(fe.media_names().get(&t.to_lowercase()).cloned().unwrap_or_else(|| t.to_string())),
         _ => None,
@@ -437,7 +445,9 @@ pub fn plan(contents: &Contents, source: &Source, table: Option<&str>, rom: Opti
                     let t = crate::popper::media_name(layout, t);
                     let n = media_number.get(p).copied().unwrap_or(0);
                     let name = if n == 0 { format!("{t}.{}", ext(p)) } else { format!("{t}{n:02}.{}", ext(p)) };
-                    (Some(root.join(folder).join(name)), Some(format!("PinUP Popper's {} media, named for its table", media_label(folder))))
+                    // the library's own folders where there's no PinUP Popper (`frontends::own_media`)
+                    let whose = if own_media { "the table's own" } else { "PinUP Popper's" };
+                    (Some(root.join(folder).join(name)), Some(format!("{whose} {} media, named for its table", media_label(folder))))
                 }
                 (Some(t), Some(crate::frontends::Target::Other(fe)), Some(folder)) => {
                     let video = crate::frontends::VIDEOS.contains(&ext(p).to_lowercase().as_str());

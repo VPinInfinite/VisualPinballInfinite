@@ -21,7 +21,8 @@
   let asking = $state(null);
   let putting = $state(false);
 
-  const FROM = { VPS: 'From VPS', Popper: 'From PinUP Popper', PinballX: 'From PinballX', PinballY: 'From PinballY', ours: 'Made by the app' };
+  // the library's own media folders where there's no PinUP Popper: what's in them is the user's own
+  const FROM = $derived({ VPS: 'From VPS', Popper: app.ownMedia ? 'Added by you' : 'From PinUP Popper', PinballX: 'From PinballX', PinballY: 'From PinballY', ours: 'Made by the app' });
   // a front end's own, by its name in words
   const FRONT = { Popper: 'PinUP Popper', PinballX: 'PinballX', PinballY: 'PinballY' };
   // where one is from: a copy the app put in a front end's folder said as what it copies, and in
@@ -103,7 +104,7 @@
 
 <!-- a front end's part: the one it shows, or the one used put in PinUP Popper's folder on a word -->
 {#snippet popper(m)}
-  {#if m.front}
+  {#if m.front && !app.ownMedia}
     <span class="popper" title="In {FRONT[m.from]}’s folder for it, under the name {FRONT[m.from]} gives the game">{FRONT[m.from]} shows this one</span>
   {:else if m.chosen && app.popper}
     <button type="button" class="btn small ghost" disabled={putting} onclick={putInPopper} title="Copied into PinUP Popper’s folder for it, named as Popper names the game; Popper’s own one it shows now is kept beside it, numbered, and a copy put in before goes to the Recycle Bin">{putting ? 'Putting it in…' : 'Put it in PinUP Popper’s folder'}</button>
@@ -168,7 +169,7 @@
                 <button type="button" class="btn small ghost" onclick={() => use(m)}>Show this one</button>
               {/if}
             </div>
-            {#if m.front || (m.chosen && app.popper)}<div class="under">{@render popper(m)}</div>{/if}
+            {#if (m.front && !app.ownMedia) || (m.chosen && app.popper)}<div class="under">{@render popper(m)}</div>{/if}
           </div>
         {/each}
       </div>

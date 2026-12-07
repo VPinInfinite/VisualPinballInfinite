@@ -34,7 +34,8 @@ It's the same for every table: a table's own screens and presets leave it as it 
 - **For each window,** its card (click it to open it):
   - what it **Shows**: **In its own window**, **Inside the table's window** (drawn into the table's picture, as VPX does on one screen) or **Not at all**;
   - its **Screen**, and **Fill the screen**; or where it sits there, in pixels: **Across**, **Down**, **Width** and **Height**;
-  - its **Shape**: while **Keep its shape** is ticked, it keeps its shape as you size it, and **Reset its shape** puts back the one it had.
+  - its **Shape**: while **Keep its shape** is ticked, it keeps its shape as you size it, and **Reset its shape** puts back the one it had;
+  - its **Rotation**, clockwise: **0°**, **90°**, **180°** or **270°**. The table's turns every table in the view your screens use, unless a table has been turned in VPX's own menu (Point Of View), which keeps its own. Another window's turns its picture inside its window, for a screen mounted on its side that Windows still shows the usual way round.
 - **The score display over the backglass:** the backglass's card holds **The score display in it** and **Show the backglass picture's speaker panel**, and the score display's card holds **Over a score panel**. See [Score displays](Score-displays#over-the-backglass).
 - **Save** writes only what changed; **Undo changes** puts the page back. The file before is kept as `VPinballX.previous.ini`, and **Show the file** shows VPX's settings file in Explorer.
 
@@ -63,5 +64,6 @@ How frames reach the screen is on Settings › Picture, under **Display timing**
 
 - **Identify screens** shows which screen is which; then move the window on the map, or with **Arrange on your screens**.
 - The page warns of a window set for a screen that isn't connected (VPX puts it on the main screen meanwhile, as the map shows), and, where your VPX is older than 10.8.1's build 5515, of a window set for one of two screens with the same name, which that VPX can't tell apart: newer builds tell them apart by their place.
+- A screen that has moved, because another was unplugged or the screens were arranged anew in Windows, keeps its windows: before each game the app points VPX at where that screen is now, as VPX looks for a screen by its name and its place on the desktop. Where two screens share a name, it can't tell which one moved, and leaves them for you to set here.
 - After a game, a table's page says when VPX couldn't find a screen your settings name and which one it used instead, with **Open Settings › Screens**.
 - A table with its own screens, or a preset, uses those: check its settings and its page.

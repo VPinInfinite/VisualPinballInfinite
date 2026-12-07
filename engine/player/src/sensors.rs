@@ -349,21 +349,37 @@ pub fn layout_plunger(slot: usize) -> Option<PlungerSensor> {
 
 /// What the app's Controls page shows of the sensors (`vpi-player --input-test`): the nudge's two
 /// values — a stick's position, or a cabinet board's acceleration — and the plunger's position,
-/// each through its mapping, the settings' sensors first, else a default layout's; None for none.
+/// each through its mapping and shown as a share of its axis's travel (an accelerometer's mapping
+/// scales it to m/s²), the settings' sensors first — of those, the first whose controller has said
+/// anything, as one unplugged says nothing — else a default layout's; None for none.
 pub fn live(sensors: &Sensors) -> (Option<[f32; 2]>, Option<f32>) {
-    let value = |a: Option<Axis>| a.map_or(0.0, |a| a.reading().1);
-    let nudge = sensors
+    let shown = |a: Option<Axis>| {
+        a.map_or(0.0, |a| {
+            let (v, scale) = (a.reading().1, a.mapping.scale.abs());
+            if scale > 0.0 { v / scale } else { v }
+        })
+    };
+    let heard = |a: Option<Axis>| a.is_some_and(|a| a.reading().0 > 0);
+    let nudges: Vec<([f32; 2], bool)> = sensors
         .nudge
         .iter()
-        .find_map(|n| match *n {
-            NudgeSensor::Gamepad { x, y, .. } => (x.is_some() || y.is_some()).then(|| [value(x), value(y)]),
-            NudgeSensor::Cabinet { acceleration, .. } => acceleration.iter().any(Option::is_some).then(|| [value(acceleration[0]), value(acceleration[1])]),
+        .filter_map(|n| match *n {
+            NudgeSensor::Gamepad { x, y, .. } => (x.is_some() || y.is_some()).then(|| ([shown(x), shown(y)], heard(x) || heard(y))),
+            NudgeSensor::Cabinet { acceleration: [x, y], .. } => (x.is_some() || y.is_some()).then(|| ([shown(x), shown(y)], heard(x) || heard(y))),
         })
-        .or_else(|| LAYOUT_NUDGE.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten().next().map(|[x, y]| [x.reading().1, y.reading().1]));
-    let plunger = sensors
-        .plunger
+        .collect();
+    let nudge = nudges
         .iter()
-        .find_map(|p| p.position.map(|a| a.reading().1))
+        .find(|n| n.1)
+        .or(nudges.first())
+        .map(|n| n.0)
+        .or_else(|| LAYOUT_NUDGE.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten().next().map(|[x, y]| [x.reading().1, y.reading().1]));
+    let plungers: Vec<(f32, bool)> = sensors.plunger.iter().filter_map(|p| p.position.map(|a| (shown(Some(a)), heard(Some(a))))).collect();
+    let plunger = plungers
+        .iter()
+        .find(|p| p.1)
+        .or(plungers.first())
+        .map(|p| p.0)
         .or_else(|| LAYOUT_PLUNGER.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten().find_map(|p| p.position.map(|a| a.reading().1)));
     (nudge, plunger)
 }

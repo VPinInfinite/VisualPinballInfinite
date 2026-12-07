@@ -10,17 +10,24 @@
 
   let { t, onclose } = $props();
 
+  // one of Pinball FX's tables: nothing of it on the PC, so it's only taken out of the library
+  const fx = $derived(t.format === 'fx');
+
   let items = $state(null);
   let ticked = $state({});
   let busy = $state(false);
   let problem = $state('');
 
-  invoke('remove_plan', { id: t.id })
-    .then((list) => {
-      items = list;
-      ticked = Object.fromEntries(list.map((i) => [i.key, i.ticked]));
-    })
-    .catch((e) => (problem = String(e)));
+  // what it holds, ticked or not as the engine's plan says: none for one of Pinball FX's
+  $effect(() => {
+    if (fx) return;
+    invoke('remove_plan', { id: t.id })
+      .then((list) => {
+        items = list;
+        ticked = Object.fromEntries(list.map((i) => [i.key, i.ticked]));
+      })
+      .catch((e) => (problem = String(e)));
+  });
 
   const chosen = $derived(items ? items.filter((i) => ticked[i.key]) : []);
   const files = $derived(chosen.reduce((n, i) => n + i.files, 0));
@@ -30,6 +37,18 @@
   async function go() {
     busy = true;
     problem = '';
+    if (fx) {
+      try {
+        await invoke('fx_remove', { id: t.id });
+        notice(`${t.short} is out of your library. Add it again from the VPS browser whenever you like.`, { kind: 'done' });
+        onclose();
+        if (app.page === 'table' && app.tableId === t.id) goLibrary();
+      } catch (e) {
+        problem = String(e);
+      }
+      busy = false;
+      return;
+    }
     try {
       const done = await invoke('remove', { id: t.id, keys: chosen.map((i) => i.key) });
       const what = done.tableGone ? `${t.short} is out of your library` : `Done for ${t.short}`;
@@ -55,12 +74,18 @@
     <header>
       <div>
         <h1 id="rm-title" class="display">Remove {t.short}?</h1>
-        <p>Ticked files go to the Recycle Bin, where you can get them back. Anything another table uses too starts unticked.</p>
+        {#if fx}
+          <p>One of Pinball FX’s tables: it’s taken out of your library, and nothing on your PC goes. Its plays are kept, for when you add it again.</p>
+        {:else}
+          <p>Ticked files go to the Recycle Bin, where you can get them back. Anything another table uses too starts unticked.</p>
+        {/if}
       </div>
       <button type="button" class="btn icon ghost" aria-label="Close" onclick={onclose} disabled={busy}><Icon name="x" /></button>
     </header>
     <div class="body">
-      {#if !items && !problem}
+      {#if fx}
+        <!-- nothing to tick -->
+      {:else if !items && !problem}
         <p class="wait">Looking at what it holds…</p>
       {:else if items}
         <ul>
@@ -83,9 +108,13 @@
     </div>
     <footer>
       <button type="button" class="btn ghost" onclick={onclose} disabled={busy}>Cancel</button>
-      <button type="button" class="btn danger" onclick={go} disabled={busy || !chosen.length}>
-        <Icon name="trash" size={16} />{busy ? 'Removing…' : files ? `Move ${files} ${files === 1 ? 'file' : 'files'} to the Recycle Bin` : 'Remove what’s ticked'}
-      </button>
+      {#if fx}
+        <button type="button" class="btn danger" onclick={go} disabled={busy}><Icon name="trash" size={16} />{busy ? 'Removing…' : 'Take it out of the library'}</button>
+      {:else}
+        <button type="button" class="btn danger" onclick={go} disabled={busy || !chosen.length}>
+          <Icon name="trash" size={16} />{busy ? 'Removing…' : files ? `Move ${files} ${files === 1 ? 'file' : 'files'} to the Recycle Bin` : 'Remove what’s ticked'}
+        </button>
+      {/if}
     </footer>
   </div>
 </div>

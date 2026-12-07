@@ -50,7 +50,7 @@ SOURCES = {
     'hidapi': 'https://github.com/libusb/hidapi',
     'libftdi': 'https://github.com/jsm174/libftdi',
     'libarchive': 'https://github.com/libarchive/libarchive',
-    'rom2altsound': 'https://github.com/Le-Syl21/rom2altsound (v0.7.0; its PinMAME from https://github.com/Le-Syl21/pinmame, branch bsmt2000-lle)',
+    'rom2altsound': 'https://github.com/Le-Syl21/rom2altsound (v0.9.0; its PinMAME from https://github.com/Le-Syl21/pinmame, branch rom2altsound-0.8)',
     'Microsoft Visual C++ runtime': 'Visual Studio\'s redistributable files',
 }
 

@@ -6,7 +6,7 @@
 
 **Does it replace VPX?** No: VPX plays every table. The app finds the VPX you have, or gets VPX 10.9 for you, and starts it with the table. VPX's own menus and editor work as they always have, and the app's settings pages change VPX's own settings, the same ones VPX's menus change.
 
-**Do I need VPX installed?** Yes, VPX 10.9 or 10.8.0 (a VPX 10.8.1 build works too). If it isn't on your PC, first setup gets VPX 10.9 for you: build 7053, the one the app is made for, from VPX's automatic builds ([Which build of VPX](Installing-and-first-setup#which-build-of-vpx)). Settings › Library › **Get VPX 10.9.0** does it later. VPX 10.8.0 also needs the programs it plays with (VPinMAME, B2S Server and the rest); VPX 10.9 brings its own add-ons for them. See [Installing and first setup](Installing-and-first-setup).
+**Do I need VPX installed?** Yes, VPX 10.9 or 10.8.0 (a VPX 10.8.1 build works too). If it isn't on your PC, first setup gets VPX 10.9 for you: build 7251, the one the app is made for, from VPX's automatic builds ([Which build of VPX](Installing-and-first-setup#which-build-of-vpx)). Settings › Library › **Get VPX 10.9.0** does it later. VPX 10.8.0 also needs the programs it plays with (VPinMAME, B2S Server and the rest); VPX 10.9 brings its own add-ons for them. See [Installing and first setup](Installing-and-first-setup).
 
 **Which VPX does it play with?** VPX 10.9, unless you choose VPX 10.8.0: for every table in Settings › Library, or for one table in its page's **…** menu. VPX 10.9 gives you achievements as you play, screenshots and VR; in VPX 10.8.0, achievements count once the game is over. The app's pause menu works in both. A table that stops at start in 10.9 can play in 10.8.0 beside it. See [Playing](Playing#which-vpx-plays-it).
 

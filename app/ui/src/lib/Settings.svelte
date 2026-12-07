@@ -42,7 +42,7 @@
   const moved = { folders: 'library', displays: 'picture' };
   const current = $derived(pages.find((p) => p.id === (moved[app.settingsPage] ?? app.settingsPage)) || pages[2]);
   // the table those pages are for: one of VPX's, still in the library; else every table
-  const chosen = $derived(app.settingsTable ? (app.tables.find((t) => t.id === app.settingsTable && t.format !== 'fp') ?? null) : null);
+  const chosen = $derived(app.settingsTable ? (app.tables.find((t) => t.id === app.settingsTable && t.format === 'vpx') ?? null) : null);
   // the managers that were settings pages before: under Tools now
   $effect(() => {
     if (app.settingsPage === 'media' || app.settingsPage === 'roms') {

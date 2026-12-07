@@ -68,7 +68,7 @@
     const has = (s) => (s || '').toLowerCase().includes(q);
     let list = vps.machines.filter(
       (m) =>
-        (vps.format === 'any' ? true : m.formats.includes('VPX')) &&
+        (vps.format === 'any' ? true : m.formats.includes(vps.format)) &&
         (vps.maker === 'all' || m.maker === vps.maker) &&
         (vps.era === 'all' || era(m.year) === vps.era) &&
         (vps.type === 'all' || m.badge === vps.type) &&
@@ -223,6 +223,7 @@
       </select>
       <select class="select" bind:value={vps.format} aria-label="Table format" title="Table format">
         <option value="VPX">VPX tables</option>
+        <option value="FX">Pinball FX tables</option>
         <option value="any">Any format</option>
       </select>
       <select class="select" bind:value={vps.sort} aria-label="Sort by" title="Sort by">

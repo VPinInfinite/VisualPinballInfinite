@@ -35,8 +35,9 @@ pub fn group_in(user: &User, k: &str, game: &dyn Fn(&str) -> Option<String>) -> 
 
 /// A table's machine on VPS, where it's matched surely (a guess, confirmed by none, groups nothing).
 fn sure_game(t: &Table) -> Option<String> {
-    // a page made for its game before its table file is no build of anything: its table joins it
-    if t.waiting {
+    // a page made for its game before its table file is no build of anything: its table joins it;
+    // nor is one of Pinball FX's tables, which no table file plays
+    if t.waiting || t.fx.is_some() {
         return None;
     }
     // a Future Pinball table a build of its own game's Future Pinball tables alone, apart from VPX's
@@ -264,6 +265,10 @@ pub fn build_add(app: AppHandle, shared: TauriState<'_, Shared>, id: String, to:
         if k == to_key {
             return Ok(());
         }
+        // one of Pinball FX's tables, which no table file plays, is a build of nothing
+        if st.tables.iter().any(|t| (t.id == id || t.id == to) && t.fx.is_some()) {
+            return Err("One of Pinball FX's tables can't be a build of another table.".into());
+        }
         st.user.builds_apart.remove(&k);
         // not round in a ring: the one it joins put with it is taken off it first
         if st.user.builds_with.get(&to_key) == Some(&k) {
@@ -399,6 +404,7 @@ mod tests {
             other: Vec::new(),
             kept: Default::default(),
             waiting: false,
+            fx: None,
         };
         let mut st = State::default();
         st.tables = vec![table("Star Trek LE v7.vpx"), table("Star Trek LE v1.09 VR.vpx"), table("Star Trek LE v1.10 VR.vpx")];

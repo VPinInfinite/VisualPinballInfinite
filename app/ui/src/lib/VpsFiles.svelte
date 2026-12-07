@@ -3,10 +3,25 @@
   // rest — each kind opened or closed, a file's Get opening its page in the browser: on a table's
   // page ("More on VPS") and in the drop window's "See them". `mine`: what the user's own release is
   // called (Yours, Dropped); `onget`, where a file's page opens instead (the VPS browser's panel).
+  // One of Pinball FX's tables is added to the library rather than got: Steam starts it by its
+  // number, nothing to download.
+  import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
-  import { openLink } from './store.svelte.js';
+  import { notice, openLink, openTable } from './store.svelte.js';
 
   let { kinds, open = $bindable({}), mine = 'Yours', onget = openLink } = $props();
+
+  // Pinball FX's tables added from here, by their VPS file: their tables' IDs
+  let added = $state({});
+  async function addFx(f) {
+    try {
+      const id = await invoke('fx_add', { file: f.id });
+      added = { ...added, [f.id]: id };
+      notice(`Pinball FX’s table ${f.fx} is in your library: PLAY starts it through Steam.`, { kind: 'done', action: { label: 'Open it', run: () => openTable(id) } });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
 
   const date = (ms) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 </script>
@@ -26,14 +41,20 @@
               {#if f.picture}<img src={f.picture} alt="" loading="lazy" class={k.kind === 'tables' ? 'tall' : 'wide'} />{/if}
               <div class="vtext">
                 <div class="vtitle">
-                  {f.version ? (k.kind === 'roms' ? f.version : `Version ${f.version}`) : 'No version given'}{f.format && k.kind === 'tables' && f.format !== 'VPX' ? ` · ${f.format}` : f.format && k.kind !== 'tables' ? ` · ${f.format}` : ''}
+                  {f.fx ? `Pinball FX’s table ${f.fx}` : f.version ? (k.kind === 'roms' ? f.version : `Version ${f.version}`) : 'No version given'}{f.format && k.kind === 'tables' && f.format !== 'VPX' ? ` · ${f.format}` : f.format && k.kind !== 'tables' ? ` · ${f.format}` : ''}
                   {#if f.thisOne}<span class="yours">{mine}</span>{/if}
                 </div>
                 <div class="vsub">{f.authors.join(', ')}{f.added ? ` · on VPS since ${date(f.added)}` : ''}</div>
                 {#if f.comment}<div class="vsub">{f.comment}</div>{/if}
                 {#if f.features.length}<div class="vtags">{#each f.features as x (x)}<span class="tag">{x}</span>{/each}</div>{/if}
               </div>
-              {#if f.links.length}
+              {#if f.fx}
+                {#if f.inLibrary || added[f.id]}
+                  <button type="button" class="btn small ghost" title="Its page in your library" onclick={() => openTable(f.inLibrary || added[f.id])}><Icon name="check" size={14} />In your library</button>
+                {:else}
+                  <button type="button" class="btn small" title="Pinball FX’s table {f.fx}, added to your library and played through Steam: add the tables you own" onclick={() => addFx(f)}><Icon name="plus" size={14} />Add to my library</button>
+                {/if}
+              {:else if f.links.length}
                 <button type="button" class="btn small" title={f.links[0]} onclick={() => onget(f.links[0])}><Icon name="ext" size={14} />Get</button>
               {/if}
             </div>

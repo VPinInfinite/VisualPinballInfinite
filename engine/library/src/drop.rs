@@ -1049,6 +1049,11 @@ pub fn places(d: &Download, layout: &Layout) -> Vec<(&'static str, String, PathB
     // screen of: its files named for the table as they go in
     if d.stem.is_some() {
         match crate::frontends::media_target(layout) {
+            // the library's own, where there's no PinUP Popper (`frontends::own_media`): the
+            // table's own wheel, playfield and the rest
+            Some(crate::frontends::Target::Popper(root)) if crate::frontends::own_media(layout) => {
+                out.extend(crate::plan::MEDIA_FOLDERS.iter().map(|&(k, label, folder)| (k, format!("Its {}", label.trim_start_matches("PinUP Popper: ")), root.join(folder))))
+            }
             Some(crate::frontends::Target::Popper(root)) => out.extend(crate::plan::MEDIA_FOLDERS.iter().map(|&(k, label, folder)| (k, label.to_string(), root.join(folder)))),
             Some(crate::frontends::Target::Other(fe)) => {
                 out.extend(crate::frontends::PLACES.iter().filter_map(|&(k, words, kind, video)| Some((k, format!("{}: {words}", fe.front.name()), fe.place(kind, video)?))));

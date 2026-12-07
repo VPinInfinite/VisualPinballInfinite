@@ -94,7 +94,7 @@
 
   function fallback(id) {
     const s = mainScreen();
-    return { id, output: id === 'playfield' ? 'window' : 'off', screen: s?.name || '', fullscreen: id === 'playfield', x: 0, y: 0, width: s?.width || 1280, height: s?.height || 720 };
+    return { id, output: id === 'playfield' ? 'window' : 'off', screen: s?.name || '', fullscreen: id === 'playfield', x: 0, y: 0, width: s?.width || 1280, height: s?.height || 720, rotation: 0 };
   }
 
   const screens = $derived(view?.screens || []);
@@ -159,7 +159,8 @@
     if (w.output === 'inside') return `Inside the table’s window, ${w.width}×${w.height}`;
     const s = screenOf(w);
     const on = s ? `${s.number}: ${s.name}` : w.screen;
-    return w.fullscreen ? `Fills ${on}` : `${w.width}×${w.height} on ${on}`;
+    const turned = w.rotation ? `, turned ${w.rotation}°` : '';
+    return (w.fullscreen ? `Fills ${on}` : `${w.width}×${w.height} on ${on}`) + turned;
   }
 
   function jobsOn(s) {
@@ -419,7 +420,9 @@
       return;
     }
     if (!chosen) before = $state.snapshot(kept(draft));
-    draft.windows = l.apply.windows.map((w) => ({ ...w }));
+    // each window keeps how far it's turned: a layout places them, it doesn't turn them
+    const turned = Object.fromEntries(draft.windows.map((w) => [w.id, w.rotation || 0]));
+    draft.windows = l.apply.windows.map((w) => ({ ...w, rotation: turned[w.id] || 0 }));
     if (l.apply.backglassDmd) draft.backglassDmd = l.apply.backglassDmd;
     if (l.apply.showGrill !== undefined) draft.showGrill = l.apply.showGrill;
     // a portrait screen for the table: the cabinet's view, the playfield turned up it
@@ -751,6 +754,21 @@
                 </select>
                 <label class="check"><input type="checkbox" checked={w.fullscreen} onchange={(e) => setFill(w, e.currentTarget.checked)} />Fill the screen</label>
               </div>
+              <div class="row">
+                <span class="name">Rotation</span>
+                <div class="seg" role="group" aria-label="How far the {KINDS[w.id].label.toLowerCase()} is turned, clockwise">
+                  {#each [0, 90, 180, 270] as deg (deg)}
+                    <button type="button" aria-pressed={(w.rotation || 0) === deg} onclick={() => (w.rotation = deg)}>{deg}°</button>
+                  {/each}
+                </div>
+              </div>
+              <p class="note">
+                {#if w.id === 'playfield'}
+                  {#if table}Clockwise, for this table, in the {draft.view === 'cabinet' ? 'cabinet' : 'desktop'} view.{:else}Clockwise, for every table, in the {draft.view === 'cabinet' ? 'cabinet' : 'desktop'} view; a table turned in VPX’s own menu (Point Of View) keeps its own.{/if}
+                {:else}
+                  Clockwise, inside its window: for a screen mounted on its side that Windows still shows the usual way round.
+                {/if}
+              </p>
             {/if}
             {#if (w.output === 'window' && !w.fullscreen) || w.output === 'inside'}
               <div class="row nums">

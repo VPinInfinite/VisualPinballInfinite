@@ -76,6 +76,17 @@
 
   const show = (t) => invoke('show_file', { id: t.id, what: 'colour' }).catch((e) => notice(String(e), { kind: 'problem' }));
 
+  // a PIN2DMD coloring that comes locked (.pac): VPX plays only the two files inside, unpacked
+  // with the player's key beside it (before each game too, where a key is saved)
+  const locked = (t) => t.holds.colour?.kind === 'PIN2DMD (.pac)';
+  async function unpack(t) {
+    try {
+      notice(await invoke('colour_unpack', { id: t.id }), { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+
   // VPS's colour files for its game, on the table's page
   function find(t) {
     app.findOnOpen = 'colour';
@@ -142,7 +153,9 @@
                 {/if}
               </span>
               <span class="state">
-                {#if t.holds.colour}
+                {#if t.holds.colour && locked(t)}
+                  <button type="button" class="filelink locked" title="Show it in Explorer" onclick={() => show(t)}>Locked: PIN2DMD .pac</button><span class="sub" title={t.holds.colour.folder}>VPX plays it once it’s unpacked with your PIN2DMD key</span>
+                {:else if t.holds.colour}
                   <button type="button" class="filelink good" title="Show it in Explorer" onclick={() => show(t)}><Icon name="check" size={15} width={2.4} />{t.holds.colour.kind}</button><span class="sub" title={t.holds.colour.folder}>{folderName(t.holds.colour.folder)}, in {where(t)}</span>
                 {:else if t.vpsHas?.colour}
                   <span class="faint">None · VPS lists {t.vpsHas.colour}</span>
@@ -153,6 +166,9 @@
               <span class="actions">
                 <button type="button" class="btn small" disabled={!pc || !!colourPrograms.installing} title="A coloring program by other people, not ours{rec ? `: its recordings written out as ${t.rom}.txt first, the file it opens` : ''}" onclick={() => openColorizing(t)}><Icon name="ext" size={13} />{programLabel(pc)}</button>
                 <button type="button" class="btn small" disabled={!pp || !!colourPrograms.installing || (!pp.released && !pp.installed)} title={pp && !pp.released && !pp.installed ? 'PPUC’s coloring program isn’t released yet' : 'A coloring program by other people, not ours'} onclick={() => openColourProgram(pp)}><Icon name="ext" size={13} />{programLabel(pp)}</button>
+                {#if t.holds.colour && locked(t)}
+                  <button type="button" class="btn small" title="Opened with your PIN2DMD key (Settings › Picture), its two files written beside it" onclick={() => unpack(t)}>Unpack it</button>
+                {/if}
                 {#if t.holds.colour}
                   <button type="button" class="btn small bin" aria-label="Remove {t.name}’s coloring…" title="Move it to the Recycle Bin" onclick={() => askRemove(t)}><Icon name="trash" size={15} /></button>
                 {:else if t.vpsHas?.colour}
@@ -200,6 +216,7 @@
   .row.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
   .filelink { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; text-decoration-color: var(--control-line); text-underline-offset: 3px; }
   .filelink.good { color: var(--good); }
+  .filelink.locked { color: var(--warn, #e8b44a); }
   .filelink:hover { color: var(--accent); }
   .tname { min-width: 0; font-size: 14px; }
   .sub { display: block; color: var(--faint); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

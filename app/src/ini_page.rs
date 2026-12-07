@@ -82,6 +82,9 @@ fn vpx_table(table: &std::path::Path) -> Result<(), String> {
     if ::library::future_pinball::is_table(table) {
         return Err("A Future Pinball table plays in Future Pinball: VPX's settings aren't its.".into());
     }
+    if crate::pinball_fx::is_path(table) {
+        return Err("One of Pinball FX's tables plays in Pinball FX: VPX's settings aren't its.".into());
+    }
     Ok(())
 }
 

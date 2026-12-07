@@ -30,8 +30,8 @@ VPX = ROOT / "vpx-build" / "vpinball-5436"
 # the VPX the app is made for (library::vpx::MADE_FOR): its settings make the app's catalog, for the
 # Advanced page, while the map and the public list stay those of VPX 5436 beside our player. Its
 # source, sparse (src/core and plugins), at the build's commit: `git fetch --depth 1 --filter=blob:none`
-VPX_APP = ROOT / "vpx-build" / "vpinball-7053"
-VPX_APP_NAME = "VPX 10.9.0 build 7053"
+VPX_APP = ROOT / "vpx-build" / "vpinball-7251"
+VPX_APP_NAME = "VPX 10.9.0 build 7251"
 STATUS = pathlib.Path(__file__).resolve().parent / "status.json"
 OUT = ROOT / "docs" / "private" / "settings-map.md"
 CATALOG = ROOT / "app" / "ui" / "src" / "lib" / "settings-catalog.json"
@@ -164,13 +164,22 @@ def vpx_core(root=VPX):
     i = 0
     # the `#if`s around a line: whether each branch is taken, and whether one was
     stack = []
-    # a block of comments (preprocessor lines between them kept in it) heads what follows: its first line
+    # a block of comments (preprocessor lines between them kept in it) heads what follows: its first
+    # line; a TODO, a block past three lines, or one of more than a line straight after a setting
+    # explains the settings after it, under the heading before
     in_block = False
     while i < len(lines):
         line = lines[i].strip()
         if line.startswith("//"):
             if not in_block:
-                heading = line[2:].strip()
+                j, n = i, 0
+                while j < len(lines) and lines[j].strip().startswith(("//", "#")):
+                    n += lines[j].strip().startswith("//")
+                    j += 1
+                first = line[2:].strip()
+                after_empty = i == 0 or not lines[i - 1].strip()
+                if not first.startswith("TODO") and n <= 3 and (n == 1 or after_empty):
+                    heading = first
             in_block = True
             i += 1
             continue

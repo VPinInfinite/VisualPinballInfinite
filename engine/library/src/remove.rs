@@ -153,7 +153,8 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     // its ROM, and what's kept for the ROM's set, which every table playing the same set shares
     if let Some(set) = h.rom_set.as_deref() {
         let plays_it = users(&|o| o.holds.rom_set.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(set)));
-        out.extend(h.rom.clone().and_then(|rom| Item::recycle("rom", "Its ROM", vec![rom], plays_it.clone())));
+        // only the library's own: one the classic VPinMAME reads from its own folder stays
+        out.extend(h.rom.clone().filter(|rom| crate::installed::in_library(layout, rom)).and_then(|rom| Item::recycle("rom", "Its ROM", vec![rom], plays_it.clone())));
         // the set a clone takes files from, kept where another table plays it or a clone of it
         let parents: HashMap<String, String> = crate::roms::all_sets()
             .map(|all| all.into_iter().filter_map(|k| Some((k.set.to_lowercase(), k.clone_of.filter(|p| !p.is_empty())?.to_lowercase()))).collect())
@@ -347,7 +348,7 @@ mod tests {
     }
 
     fn layout(top: &Path) -> Layout {
-        Layout { tables: top.join("Tables"), scripts: top.join("Scripts"), vpinmame: top.join("VPinMAME"), pup_videos: top.join("PUPVideos"), data: top.join("data"), front_ends: Vec::new(), media_front: None, per_game: false, vpx_folder: None, play_with: None, future_pinball: None }
+        Layout { tables: top.join("Tables"), scripts: top.join("Scripts"), vpinmame: top.join("VPinMAME"), pup_videos: top.join("PUPVideos"), data: top.join("data"), front_ends: Vec::new(), media_front: None, per_game: false, vpx_folder: None, play_with: None, future_pinball: None, classic_roms: Vec::new() }
     }
 
     fn touch(p: &Path, bytes: usize) {

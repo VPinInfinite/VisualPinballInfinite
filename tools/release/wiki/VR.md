@@ -22,21 +22,40 @@ VPX plays its tables in a VR headset, and the app sets it up: Settings › VR, a
   - **Always:** every table plays in the headset; for VPX's tables, the app checks first that it answers.
   - Future Pinball's tables follow it too, in BAM's VR.
 - **The headset's refresh rate:** **The VR program's** (as it's set there), or **72 Hz**, **80 Hz**, **90 Hz** or **120 Hz**, asked of the headset as a game starts. A lower rate gives VPX more time to draw each picture, for a smoother game on a table that's heavy to draw.
-- **Resolution in the headset:** **The VR program's**, or **× 1.2**, **× 1.4**, **× 1.6** or **× 2**. VPX draws each eye at the size the VR program recommends, times this: sharper, and heavier to draw. Each VR program recommends a size of its own, so the app keeps this for each one: one chosen for Link is never carried over to Virtual Desktop. Under it, the last game through the VR program VPX plays with: the size VPX drew each eye at, and the sizes recommended and at most.
+- **Sharpness in the headset:** **The VR program's**, or **× 1.2**, **× 1.4**, **× 1.6** or **× 2**. VPX draws each eye at the size the VR program recommends, times this and the supersampling set in Settings › Picture, then fits it to the headset: sharper, and heavier to draw. Each VR program recommends a size of its own, so the app keeps this for each one: one chosen for Link is never carried over to Virtual Desktop. Under it, the last game through the VR program VPX plays with: the size it recommended for each eye, and the most it takes.
 - **Your screens meanwhile:** what the PC's screen shows while you play in the headset: **The playfield and displays**, **The playfield**, **What you see** (the headset's view, both eyes) or **Nothing**, which draws less if a game stutters. **The headset's view fitted to the screen** shrinks the headset's view to fit, rather than cut it.
+
+### A lighter picture in VR
+
+A headset wants 72 or more frames a second, for two eyes at once. **Lighter in VR** on: games in the headset draw with the settings below, and games on your screens keep Settings › Picture's. It's kept for each VR program, as each headset differs.
+
+- **Reflections on the playfield:** **None**, **The balls only** or **Everything**.
+- **Soft shadows in corners:** **None**, **Still parts** or **Everything**.
+- **Glow around bright lights:** **Off** or **On**.
+- **Smoothing filter:** **Off**, **Light** or **Best**.
+- **Multisampling:** **Off**, **× 4** or **× 8**: edges drawn several times, the smoothest and the heaviest.
+
+### Your controllers
+
+What each button of Meta's Touch controllers does in a game, as VPX sets them: the triggers the flippers (all the way in, a table's upper flipper too), the grips the magna-saves, **A** Start, **B** a coin, **X** VPX's menu, **Y** quit the game; the left stick nudges, the right stick pulled back is the plunger; pressing the left stick puts the table straight in front of you again, the right one is the launch button on tables with one.
 
 ### In the headset
 
-- **A backglass for tables without their own:** a table made for screens shows no backglass in VR. On, its B2S or PinUP backglass stands above the playfield.
-- **The backglass's sound from where it stands** and **The playfield's sounds from where they are:** each sound heard from where it comes from, as you turn your head.
+- **A backglass for tables without one:** a table made for screens shows no backglass in VR. On, its B2S or PinUP backglass stands above the playfield.
+- **Sound from where it plays:** **The backglass** and **The playfield**, each sound heard from where it comes from, as you turn your head.
 - **Your room around the table:** mixed reality. VPX's room is drawn plain black, for the VR program to show your own room there, as Virtual Desktop does with its passthrough set to black.
 
 ### The cabinet you stand at
 
-- **The lockbar's width** and **The lockbar's height,** with their **Width** and **Height** in centimetres: the virtual cabinet sized to a real lockbar under your hands, or to a cabinet's own. Off, the table's own size.
+- **Your height,** in centimetres: **Lockbar at … cm** sets the lockbar's height to where a real cabinet's would meet you, about half your height (0.52 of it).
+- **The lockbar's height** and **The lockbar's width,** with their **Height** and **Width** in centimetres: the virtual cabinet sized to a real lockbar under your hands, or to a cabinet's own. **The table's own** keeps its own size.
 - **Tilted toward you:** for playing seated or leaning back. The view is tilted, and the physics stay as they are.
 
 Where the table stands in your room, and its turn, are set in VPX's own menu in the headset, and the app keeps them from game to game.
+
+### Meta Quest through Link
+
+Shown where Meta Horizon Link is on the PC. **Meta's made-up frames (ASW):** **As Meta has it**, or **Off during games**: when the PC misses a frame, Link makes one up between two others, which smears a fast ball. Off, the app turns it off through Meta's Debug Tool before each game through Link, and back to automatic after it.
 
 **Save** keeps the page's changes in VPX's settings, and **Undo changes** puts them back. Sharpening (Settings › Picture) is left off in VR games, as VPX draws a line with it in the headset.
 
@@ -59,7 +78,7 @@ VPX reaches a Quest 3 through one of three VR programs: Meta Horizon Link, Virtu
 2. On the headset: start Link, or Air Link.
 3. Settings › VR › **VPX plays VR with**: **Meta Horizon Link**, or **Windows' own: Meta Horizon Link** where Windows has it already.
 
-Its refresh rate, up to 120 Hz on a Quest 3, and its render resolution, up to 5408 × 2736, are set on the PC: Meta Horizon Link › Devices › your headset › Graphics preferences. Frame interpolation (ASW) is in its Debug Tool.
+Its refresh rate, up to 120 Hz on a Quest 3, and its render resolution, up to 5408 × 2736, are set on the PC: Meta Horizon Link › Devices › your headset › Graphics preferences. Its made-up frames (ASW) can be off during games: see [Meta Quest through Link](#meta-quest-through-link).
 
 ### Virtual Desktop
 
@@ -67,7 +86,7 @@ Its refresh rate, up to 120 Hz on a Quest 3, and its render resolution, up to 54
 2. On the headset: Virtual Desktop, connected to the PC.
 3. Settings › VR › **VPX plays VR with**: **Virtual Desktop**.
 
-Its graphics quality, frame rate, codec and bitrate are set in the headset, on Virtual Desktop's Streaming tab. Leave its frame interpolation (SSW) off for pinball. **Resolution in the headset** is kept for Virtual Desktop apart from Link's: as each recommends a size of its own, a factor that suits one can be too heavy for the other.
+Its graphics quality, frame rate, codec and bitrate are set in the headset, on Virtual Desktop's Streaming tab. Leave its frame interpolation (SSW) off for pinball. **Sharpness in the headset** is kept for Virtual Desktop apart from Link's: as each recommends a size of its own, a factor that suits one can be too heavy for the other.
 
 ### SteamVR
 
@@ -94,5 +113,5 @@ See [Future Pinball](Future-Pinball).
 - **"VPX's OpenXR library isn't beside it", or "VR plays in VPX's BGFX program … which isn't found for this library":** VR plays in VPX's BGFX program, VPX 10.8.1 or newer. VPX 10.9, as Settings › Library's **Get VPX 10.9.0** brings it, is that program.
 - **VPX tried to play a table in VR, and couldn't:** after the game, the table's page says so, with **Turn VR off**, which sets Settings › VR's **VR** to **Off**. See [After a game](Playing#after-a-game).
 - **Play it in VR isn't offered:** the table plays with VPX 10.8.0 (its page's **…** menu › **Play it with Settings › Library's VPX** takes it back), or VPX 10.8.0 plays every table (Settings › Library).
-- **A game stutters:** a lower **Resolution in the headset**, a lower refresh rate, or **Nothing** on your screens meanwhile, each draws less. The VR program's own settings, above, matter too.
+- **A game stutters:** **A lighter picture in VR**, a lower **Sharpness in the headset**, a lower refresh rate, or **Nothing** on your screens meanwhile, each draws less. The VR program's own settings, above, matter too. After a game drawn under 30 frames a second, the table's page says so.
 - **BAM's VR isn't set up:** see [Future Pinball in VR](#future-pinball-in-vr).

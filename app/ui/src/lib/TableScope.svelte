@@ -16,7 +16,7 @@
 
   // each table by its name, its maker and year beside it, and its file where several share a name
   const tables = $derived.by(() => {
-    const vpx = app.tables.filter((t) => t.format !== 'fp');
+    const vpx = app.tables.filter((t) => t.format === 'vpx');
     const count = new Map();
     for (const t of vpx) count.set(t.name.toLowerCase(), (count.get(t.name.toLowerCase()) || 0) + 1);
     return vpx

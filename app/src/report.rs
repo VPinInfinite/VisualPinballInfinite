@@ -60,18 +60,53 @@ pub struct Asked {
     pub pc: bool,
 }
 
-/// The user's own folder taken out of `text`, in any case and either slash, as JSON escapes it too.
+/// The user's own folder taken out of `text`, in any case and either slash, as JSON escapes it too,
+/// under Windows' short name for it as well (`C:\Users\NAMEOF~1`), and its name in any other path
+/// (`\Device\HarddiskVolume3\Users\<name>\…`, as Windows names a running program's file, which
+/// VPX's log tells as the window that took its focus).
 fn private(text: &str) -> String {
     let Some(profile) = std::env::var_os("USERPROFILE").map(|p| p.to_string_lossy().into_owned()).filter(|p| p.len() > 3) else {
         return text.to_string();
     };
+    private_for(text, &profile, short_path(&profile).as_deref())
+}
+
+/// `private` for the folder `profile`, `short` Windows' short name for it.
+fn private_for(text: &str, profile: &str, short: Option<&str>) -> String {
     let mut out = text.to_string();
-    for form in [profile.clone(), profile.replace('\\', "/"), profile.replace('\\', "\\\\")] {
-        if let Ok(re) = regex::RegexBuilder::new(&regex::escape(&form)).case_insensitive(true).build() {
-            out = re.replace_all(&out, "%USERPROFILE%").into_owned();
+    for whole in std::iter::once(profile).chain(short) {
+        for form in [whole.to_string(), whole.replace('\\', "/"), whole.replace('\\', "\\\\")] {
+            if let Ok(re) = regex::RegexBuilder::new(&regex::escape(&form)).case_insensitive(true).build() {
+                out = re.replace_all(&out, "%USERPROFILE%").into_owned();
+            }
+        }
+    }
+    for name in std::iter::once(profile).chain(short).filter_map(|p| p.rsplit(['\\', '/']).next()).filter(|n| !n.is_empty()) {
+        let pattern = format!(r#"([\\/]+Users[\\/]+){}([\\/\s"'<>|:]|$)"#, regex::escape(name));
+        if let Ok(re) = regex::RegexBuilder::new(&pattern).case_insensitive(true).build() {
+            out = re.replace_all(&out, "${1}%USERNAME%${2}").into_owned();
         }
     }
     out
+}
+
+/// Windows' short name for a folder (`C:\Users\NAMEOF~1`), where it has one of its own.
+#[cfg(windows)]
+fn short_path(path: &str) -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, length: u32) -> u32;
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: a path ended by a NUL, and a buffer of the length given
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    (n > 0 && n < buffer.len()).then(|| String::from_utf16_lossy(&buffer[..n])).filter(|s| !s.eq_ignore_ascii_case(path))
+}
+
+#[cfg(not(windows))]
+fn short_path(_path: &str) -> Option<String> {
+    None
 }
 
 /// A settings file's text with any PIN2DMD key taken out.
@@ -232,9 +267,11 @@ fn pinball_programs(app: &AppHandle) -> String {
 /// as it keeps them, where they're set.
 #[cfg(windows)]
 fn vpinmame_lines() -> Vec<String> {
-    use crate::b2s_screen::{registry_text, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
-    let program = registry_text(HKEY_CLASSES_ROOT, r"VPinMAME.Controller\CLSID", "").and_then(|clsid| registry_text(HKEY_CLASSES_ROOT, &format!(r"CLSID\{}\InprocServer32", clsid.trim()), ""));
-    let mut lines = vec![format!("VPinMAME registered: {}", program.as_deref().unwrap_or("none"))];
+    use crate::b2s_screen::{registry_text, HKEY_CURRENT_USER};
+    let program = crate::classic_vpinmame::registered_program();
+    // a program registered from a folder since moved or taken away: no table's script gets VPinMAME
+    let gone = program.as_deref().is_some_and(|p| !crate::classic_vpinmame::program_there(p));
+    let mut lines = vec![format!("VPinMAME registered: {}{}", program.as_deref().unwrap_or("none"), if gone { " (that file isn't there)" } else { "" })];
     if program.is_some() {
         for name in VPINMAME_FOLDERS {
             let value = registry_text(HKEY_CURRENT_USER, r"Software\Freeware\Visual PinMame\globals", name);
@@ -536,6 +573,18 @@ mod tests {
             assert!(!out.to_lowercase().contains(&profile.to_lowercase()), "{out}");
             assert!(out.contains("%USERPROFILE%\\Tables\\x.vpx"), "{out}");
         }
+    }
+
+    #[test]
+    fn the_users_folder_taken_out_in_every_form_of_path() {
+        let (profile, short) = (r"C:\Users\Jo Player", Some(r"C:\Users\JOPLAY~1"));
+        let text = r#"loaded from C:\Users\Jo Player\AppData\x.ini; focus to a window created by application: \Device\HarddiskVolume3\Users\Jo Player\AppData\Local\vpi-app.exe; C:\Users\JOPLAY~1\AppData\Local\Temp\a.ini; "C:\\Users\\Jo Player\\b"; c:/users/jo player/c; at the end \Users\Jo Player"#;
+        let out = private_for(text, profile, short);
+        assert!(!out.to_lowercase().contains("jo player") && !out.to_lowercase().contains("joplay~1"), "{out}");
+        assert!(out.contains(r"\Device\HarddiskVolume3\Users\%USERNAME%\AppData\Local\vpi-app.exe"), "{out}");
+        assert!(out.contains(r"from %USERPROFILE%\AppData\x.ini") && out.contains(r"%USERPROFILE%\AppData\Local\Temp\a.ini"), "{out}");
+        // the name in words, outside a path, left as it is
+        assert_eq!(private_for("Jo Player's table", profile, short), "Jo Player's table");
     }
 
     /// Send passes on a report's own files alone, by their plain names, a long log cut to its end

@@ -196,7 +196,7 @@ fn pack_of(st: &State, pack: &Path) -> Pack {
     };
     let game_tables: Vec<GameTable> = match (asked, named) {
         (Some(t), _) => vec![row(t)],
-        (None, Some(g)) => st.tables.iter().filter(|t| t.on_vps.sure && t.on_vps.game.as_deref() == Some(g.id.as_str())).map(row).collect(),
+        (None, Some(g)) => st.tables.iter().filter(|t| t.on_vps.sure && t.fx.is_none() && t.on_vps.game.as_deref() == Some(g.id.as_str())).map(row).collect(),
         (None, None) => Vec::new(),
     };
     let drop_table = tables.first().map(|(id, _)| id.clone()).or_else(|| game_tables.first().map(|g| g.id.clone()));

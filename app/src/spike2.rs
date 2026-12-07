@@ -258,6 +258,16 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
         Ok(None) => {}
         Err(e) => eprintln!("{name}: Stern's screen left where SPIKE 2 VPX's settings place it: {e}"),
     }
+    // VPX's startup wizard kept from opening over the game, in the settings of the VPX it starts
+    if let Some(program) = ::library::spike2::settings_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| ::library::spike2::vpx_in(&String::from_utf8_lossy(&b)))
+        && let Some(version) = ::library::vpx::version(&program)
+    {
+        match ::library::vpx::keep_startup_wizard_closed(&::library::vpx::Vpx { program, version }) {
+            Ok(true) => eprintln!("{name}: VPX's startup wizard set as done in its settings"),
+            Ok(false) => {}
+            Err(e) => eprintln!("{name}: VPX's startup wizard couldn't be set as done: {e}"),
+        }
+    }
     // a VPX already running isn't this game's
     let before: HashSet<u32> = vpx_running().into_iter().collect();
     let mut command = ::library::spike2::play_command(&folder, &pairing);
@@ -572,6 +582,24 @@ fn window_closed() -> Result<std::fs::File, String> {
     }
 }
 
+/// SPIKE 2 VPX's settings kept from its own saves while they're changed here: the lock each of its
+/// saves takes (`settings.lock` beside them, as its window keeps `setup.lock` while it shows), waited
+/// for as its saves wait for it, ten seconds at most, and held until dropped. Its versions before
+/// that lock was made take none: there, its window kept closed is enough.
+fn settings_held() -> Result<std::fs::File, String> {
+    let settings = ::library::spike2::settings_file().ok_or("no LOCALAPPDATA folder")?;
+    let lock = settings.with_file_name("settings.lock");
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    for _ in 0..40 {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            Err(std::fs::TryLockError::Error(e)) => return Err(format!("{}: {e}", lock.display())),
+        }
+    }
+    Err("SPIKE 2 VPX kept its settings busy: try again in a moment.".into())
+}
+
 /// Stern's screen placed where Settings › Screens puts the score display, for the table's game, in
 /// SPIKE 2 VPX's own settings as its window's Cabinet Setup sets it (`cabinet_layout`: `lcd`, that
 /// screen as it names one, and `lcd_rect`, the window's place on it, for one smaller than its
@@ -595,6 +623,7 @@ fn place_lcd(table: &Path) -> Result<Option<String>, String> {
     });
     let file = ::library::spike2::settings_file().ok_or("no LOCALAPPDATA folder")?;
     let _closed = window_closed()?;
+    let _held = settings_held()?;
     let text = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut settings: serde_json::Value = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     if !with_lcd(&mut settings, &key, rect.clone()).ok_or("its settings aren't as it writes them")? {

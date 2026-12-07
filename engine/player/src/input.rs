@@ -210,12 +210,23 @@ impl InputSink {
         let device = m.map.device(&setting_id);
         m.joysticks.insert(which.0, (device, joystick as usize));
         let set_up = m.map.is_set_up(device);
-        let layout = if set_up { Vec::new() } else { input_map::default_layout(kind, device, pad.as_ref()) };
+        // VPX 10.8.0's own settings: its buttons on every controller, in place of VPX's layouts
+        let older = if set_up { Vec::new() } else { m.map.older_layout(device) };
+        let from_older = !older.is_empty();
+        let layout = if set_up {
+            Vec::new()
+        } else if from_older {
+            older
+        } else {
+            input_map::default_layout(kind, device, pad.as_ref())
+        };
         // the layout's nudge and plunger sensors, as VPX's layouts add them
         let (nudge, plunger) = if set_up { (None, None) } else { crate::sensors::default_layout(kind, device, pad.as_ref()) };
         crate::sensors::add_layout(nudge, plunger);
         let what = if set_up {
             "the settings' mapping"
+        } else if from_older {
+            "VPX 10.8.0's own controller buttons, from its settings"
         } else if kind == Kind::Pinscape {
             "VPX's Pinscape layout: its accelerometer nudges, its plunger plunges"
         } else if layout.is_empty() {
@@ -662,7 +673,19 @@ pub unsafe fn input_test(settings: &crate::settings::Settings) -> Result<(), Str
         });
     }
     let mut pressed = sink.mapping.lock().unwrap_or_else(|e| e.into_inner()).map.pressed();
-    let mut shown = (None, None);
+    // the nudge and plunger, said when they've moved: after each run of events, and every 15 ms
+    // during one, as a board's plunger or accelerometer sends a change every few milliseconds for
+    // as long as it moves, and is back at rest by the time it stops
+    let mut shown: (Option<[i32; 2]>, Option<i32>) = (None, None);
+    let say_sensors = |shown: &mut (Option<[i32; 2]>, Option<i32>)| {
+        let (nudge, plunger) = crate::sensors::live(&sensors);
+        let rounded = (nudge.map(|[x, y]| [(x * 100.0).round() as i32, (y * 100.0).round() as i32]), plunger.map(|p| (p * 100.0).round() as i32));
+        if rounded != *shown {
+            *shown = rounded;
+            say(serde_json::json!({ "t": "sensors", "nudge": nudge, "plunger": plunger }));
+        }
+    };
+    let mut sensors_said = std::time::Instant::now();
     while !stop.load(Ordering::Relaxed) {
         // SAFETY: an event of zeros, for SDL to fill in
         let mut ev: SDL_Event = unsafe { std::mem::zeroed() };
@@ -726,14 +749,13 @@ pub unsafe fn input_test(settings: &crate::settings::Settings) -> Result<(), Str
             }
             pressed = now;
             while rx.try_recv().is_ok() {}
+            if sensors_said.elapsed() >= std::time::Duration::from_millis(15) {
+                say_sensors(&mut shown);
+                sensors_said = std::time::Instant::now();
+            }
         }
-        // the nudge and plunger, when they've moved
-        let (nudge, plunger) = crate::sensors::live(&sensors);
-        let rounded = (nudge.map(|[x, y]| [(x * 100.0).round() as i32, (y * 100.0).round() as i32]), plunger.map(|p| (p * 100.0).round() as i32));
-        if rounded != shown {
-            shown = rounded;
-            say(serde_json::json!({ "t": "sensors", "nudge": nudge, "plunger": plunger }));
-        }
+        say_sensors(&mut shown);
+        sensors_said = std::time::Instant::now();
         while rx.try_recv().is_ok() {}
     }
     // SAFETY: SDL shut down on its thread

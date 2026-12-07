@@ -310,7 +310,7 @@ mod tests {
     }
 
     fn window(id: &str, output: &str, screen: &str, x: i32, y: i32, width: i32, height: i32) -> WindowPlace {
-        WindowPlace { id: id.into(), output: output.into(), screen: screen.into(), fullscreen: false, x, y, width, height }
+        WindowPlace { id: id.into(), output: output.into(), screen: screen.into(), fullscreen: false, x, y, width, height, rotation: 0 }
     }
 
     fn settings(windows: Vec<WindowPlace>) -> ScreenSettings {

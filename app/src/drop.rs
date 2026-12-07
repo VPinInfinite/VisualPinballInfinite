@@ -159,17 +159,19 @@ fn media_key(d: &Download) -> String {
 /// The library's tables matched to `game` on VPS, but the one named `stem`: their IDs and file names.
 fn releases_of(st: &State, game: Option<&str>, stem: &str, future_pinball: bool) -> Vec<(String, String)> {
     let Some(game) = game else { return Vec::new() };
-    // of the same program only: a Future Pinball table is never a build of a VPX table's
+    // of the same program only: a Future Pinball table is never a build of a VPX table's, and one of
+    // Pinball FX's, which no file plays, a build of nothing
     st.tables
         .iter()
-        .filter(|t| t.on_vps.sure && t.on_vps.game.as_deref() == Some(game) && !t.stem.eq_ignore_ascii_case(stem) && library::future_pinball::is_table(&t.path) == future_pinball)
+        .filter(|t| t.on_vps.sure && t.fx.is_none() && t.on_vps.game.as_deref() == Some(game) && !t.stem.eq_ignore_ascii_case(stem) && library::future_pinball::is_table(&t.path) == future_pinball)
         .map(|t| (t.id.clone(), t.stem.clone())).collect()
 }
 
-/// The library's tables as a drop's files are tied to them.
+/// The library's tables as a drop's files are tied to them: not Pinball FX's, which take no files.
 fn known(st: &State) -> Vec<(String, Known)> {
     st.tables
         .iter()
+        .filter(|t| t.fx.is_none())
         .map(|t| {
             (
                 t.id.clone(),
@@ -191,7 +193,7 @@ fn known(st: &State) -> Vec<(String, Known)> {
 
 fn views(st: &State, downloads: &[Download]) -> serde_json::Value {
     let layout = st.layout.clone().unwrap_or_else(library::plan::Layout::reference);
-    let id_of = |stem: &str| st.tables.iter().find(|t| t.stem.eq_ignore_ascii_case(stem)).map(|t| t.id.clone());
+    let id_of = |stem: &str| st.tables.iter().find(|t| t.fx.is_none() && t.stem.eq_ignore_ascii_case(stem)).map(|t| t.id.clone());
     // a table being added: the library's of the same name, else its own
     let new_id = |stem: &str| id_of(stem).or_else(|| downloads.iter().any(|d| d.table.as_ref().is_some_and(|t| t.stem.eq_ignore_ascii_case(stem))).then(|| format!("{NEW}{stem}")));
     let out: Vec<View> = downloads
@@ -206,7 +208,7 @@ fn views(st: &State, downloads: &[Download]) -> serde_json::Value {
             // the library's table of the same name, played by the same program
             installed_id: d.table.as_ref().and_then(|t| {
                 let fp = library::future_pinball::is_table(Path::new(&t.file));
-                st.tables.iter().find(|x| x.stem.eq_ignore_ascii_case(&t.stem) && library::future_pinball::is_table(&x.path) == fp).map(|x| x.id.clone())
+                st.tables.iter().find(|x| x.fx.is_none() && x.stem.eq_ignore_ascii_case(&t.stem) && library::future_pinball::is_table(&x.path) == fp).map(|x| x.id.clone())
             }),
             same_machine: d.table.as_ref().map(|t| releases_of(st, t.game_id.as_deref(), &t.stem, library::future_pinball::is_table(Path::new(&t.file)))).unwrap_or_default(),
         })

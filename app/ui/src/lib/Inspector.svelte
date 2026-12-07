@@ -53,7 +53,7 @@
   const found = $derived.by(() => {
     const q = find.trim().toLowerCase();
     // VPX's tables: a Future Pinball table's file isn't one the inspector reads
-    const all = app.tables.filter((t) => t.format !== 'fp').sort((a, b) => a.name.localeCompare(b.name));
+    const all = app.tables.filter((t) => t.format === 'vpx').sort((a, b) => a.name.localeCompare(b.name));
     return q ? all.filter((t) => t.name.toLowerCase().includes(q) || t.file.toLowerCase().includes(q)) : all;
   });
   function open(t) {

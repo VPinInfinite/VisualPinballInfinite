@@ -46,3 +46,28 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     // on Windows the installer has taken over by now; anywhere else, start again
     app.restart();
 }
+
+#[cfg(test)]
+mod tests {
+    /// A release's update signature checked as the updater plugin checks it before installing: the
+    /// signature over the file with the app's public key, then the version signed in its trusted
+    /// comment against the one the release announces. `VPI_UPDATE_FILE=<a release's setup>
+    /// VPI_UPDATE_VERSION=<its version> cargo test -p app an_update_signature_checked -- --ignored
+    /// --nocapture`, its `.sig` beside it.
+    #[test]
+    #[ignore]
+    fn an_update_signature_checked_as_the_updater_checks_it() {
+        use base64::Engine;
+        let file = std::path::PathBuf::from(std::env::var_os("VPI_UPDATE_FILE").expect("VPI_UPDATE_FILE"));
+        let version = std::env::var("VPI_UPDATE_VERSION").expect("VPI_UPDATE_VERSION");
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let text = |b64: &str| String::from_utf8(base64::engine::general_purpose::STANDARD.decode(b64.trim()).unwrap()).unwrap();
+        let public = minisign_verify::PublicKey::decode(&text(conf["plugins"]["updater"]["pubkey"].as_str().unwrap())).unwrap();
+        let sig = file.with_file_name(format!("{}.sig", file.file_name().unwrap().to_string_lossy()));
+        let signature = minisign_verify::Signature::decode(&text(&std::fs::read_to_string(sig).unwrap())).unwrap();
+        public.verify(&std::fs::read(&file).unwrap(), &signature, true).unwrap();
+        let signed = signature.trusted_comment().split('\t').find_map(|p| p.strip_prefix("version:"));
+        println!("the signature holds; signed for {signed:?}, announced {version}");
+        assert_eq!(signed, Some(version.as_str()));
+    }
+}

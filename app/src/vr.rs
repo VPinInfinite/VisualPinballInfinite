@@ -7,8 +7,9 @@
 //! VPX would find it (`vpi-player --vr-check`, VPX's own OpenXR loader), and what VPX's log says
 //! of its last game in VR is read back, and of each program's last. The headset's resolution is
 //! kept for each kind of VR program (`[VPI]` `VrResFactor.<kind>`, VPX's `[PlayerVR]` `ResFactor`
-//! while it plays with one): each recommends its own size, which VPX multiplies, so a factor
-//! chosen for one is never carried over to another. Ours.
+//! while it plays with one; in VPX's builds from `AA_FACTOR_FROM`, which have no such setting, its
+//! full scene anti-aliasing factor for a game in VR): each recommends its own size, which VPX
+//! multiplies, so a factor chosen for one is never carried over to another. Ours.
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +38,17 @@ pub fn res_setting(kind: &str) -> &'static str {
 /// else, VPX's default among it, draws at the size the VR program recommends.
 fn factor(value: &str) -> Option<f32> {
     value.trim().parse::<f32>().ok().filter(|f| *f > 0.1 && *f <= 10.0)
+}
+
+/// The first of VPX's builds drawing VR at the size the VR program recommends, made sharper or
+/// lighter by its full scene anti-aliasing factor as on the screens (`[Player]` `AAFactor`, from 0.5
+/// to 2): its `[PlayerVR]` `ResFactor` was taken out there.
+pub const AA_FACTOR_FROM: [u16; 4] = [10, 9, 0, 7076];
+
+/// Whether `vpx` draws VR at the size the VR program recommends, its resolution set by its full scene
+/// anti-aliasing factor (`AA_FACTOR_FROM`).
+pub fn by_aa_factor(vpx: &::library::vpx::Vpx) -> bool {
+    vpx.version >= AA_FACTOR_FROM
 }
 
 /// A VR program found on this PC.
@@ -73,6 +85,11 @@ pub struct VrState {
     pub last: Option<LastGame>,
     /// Each kind of VR program's last game drawn in the headset.
     pub last_for: std::collections::BTreeMap<&'static str, LastGame>,
+    /// Whether the VPX that plays sets the headset's resolution by its full scene anti-aliasing
+    /// factor (`by_aa_factor`).
+    pub aa_factor: bool,
+    /// Whether Meta Horizon Link's Debug Tool is on this PC, for its made-up frames' setting.
+    pub meta_tool: bool,
 }
 
 /// A program's kind and name from its manifest's place and its own name.
@@ -182,9 +199,34 @@ pub fn switch_of(settings: &[(String, String, String)]) -> i32 {
 /// The change giving a game the headset's resolution kept for the VR program VPX plays with, where
 /// VPX's own (`settings`, as `vpi_settings::read_all` has them) differs: VPX's `[PlayerVR]`
 /// `ResFactor` set to it, or taken out for the program's own. None where no program has one kept
-/// yet: VPX's own then stands for the one in use.
-pub fn res_factor_change(settings: &[(String, String, String)]) -> Option<vpi_settings::Change> {
-    res_factor_change_for(settings, kind_in_use()?)
+/// yet: VPX's own then stands for the one in use. In VPX's builds from `AA_FACTOR_FROM`, its full
+/// scene anti-aliasing factor for the game (`aa_factor_change_for`).
+pub fn res_factor_change(vpx: &::library::vpx::Vpx, settings: &[(String, String, String)]) -> Option<vpi_settings::Change> {
+    let kind = kind_in_use()?;
+    if by_aa_factor(vpx) { aa_factor_change_for(settings, kind) } else { res_factor_change_for(settings, kind) }
+}
+
+/// `res_factor_change` in VPX's builds from `AA_FACTOR_FROM`, for a VR program of `kind`: VPX's full
+/// scene anti-aliasing factor (`[Player]` `AAFactor`) times the factor kept for the program, so each
+/// eye is drawn at the size it was drawn at before, the program's size times both, within VPX's own
+/// limits for it (0.5 to 2). The program's own size (none kept, or 1) changes nothing; with none kept
+/// for any program, VPX's `[PlayerVR]` `ResFactor` stands for the one in use, as Settings › VR shows.
+fn aa_factor_change_for(settings: &[(String, String, String)], kind: &str) -> Option<vpi_settings::Change> {
+    let kept = |k: &str| vpi_settings::get(settings, "VPI", res_setting(k)).and_then(factor);
+    let wanted = if KINDS.iter().any(|k| kept(k).is_some()) { kept(kind) } else { vpi_settings::get(settings, "PlayerVR", "ResFactor").and_then(factor) };
+    let wanted = wanted.filter(|f| (f - 1.0).abs() > 0.001)?;
+    let own = vpi_settings::get(settings, "Player", "AAFactor").and_then(|v| v.trim().parse::<f32>().ok()).filter(|f| f.is_finite() && *f > 0.0).unwrap_or(1.0);
+    let want = ((own * wanted).clamp(0.5, 2.0) * 100.0).round() / 100.0;
+    ((want - own).abs() > 0.001).then(|| vpi_settings::Change::set("Player", "AAFactor", want))
+}
+
+/// The change taking a game's full scene anti-aliasing factor back to VPX's own (`settings`), for a
+/// game played on the screens after all: the one `aa_factor_change_for` set was for the headset.
+pub fn own_aa_factor(settings: &[(String, String, String)]) -> vpi_settings::Change {
+    match vpi_settings::get(settings, "Player", "AAFactor") {
+        Some(v) => vpi_settings::Change::set("Player", "AAFactor", v.trim()),
+        None => vpi_settings::Change::remove("Player", "AAFactor"),
+    }
 }
 
 /// `res_factor_change` for a VR program of `kind`.
@@ -204,12 +246,162 @@ fn res_factor_change_for(settings: &[(String, String, String)], kind: &str) -> O
     })
 }
 
+/// The lighter picture for VR games, kept for each kind of VR program as its resolution is: on where
+/// `[VPI]` `VrLighter.<kind>` is 1, each of its settings a `[VPI]` setting of its own for the kind
+/// (`<name>.<kind>`), else its default here — VPX's reflections of the balls alone, no ambient
+/// occlusion, no bloom, its fast FXAA, no MSAA — the values VPX's own settings take (`PICTURE`).
+const LIGHTER: [(&str, i32); 5] = [("VrReflections", 1), ("VrShadows", 0), ("VrGlow", 0), ("VrFilter", 1), ("VrMultisampling", 0)];
+
+/// VPX's settings the lighter picture sets, `[Player]`: its reflections (0 none to 5 all, 1 the balls
+/// alone), its ambient occlusion off or on still parts alone, its bloom, its smoothing filter (0 off,
+/// 1 fast FXAA, 7 FAAA) and its MSAA (0 off, 1 four samples, 3 eight).
+const PICTURE: [&str; 6] = ["PFReflection", "DisableAO", "DynamicAO", "ForceBloomOff", "FXAA", "MSAASamples"];
+
+/// The changes giving a game VPX may play in a headset the lighter picture kept for the VR program
+/// it plays with, in the game's copy of VPX's settings (`settings`, as `vpi_settings::read_all` has
+/// them): the screens keep VPX's own. None where it's off for that program.
+pub fn lighter_changes(settings: &[(String, String, String)]) -> Vec<vpi_settings::Change> {
+    kind_in_use().map_or_else(Vec::new, |kind| lighter_changes_for(settings, kind))
+}
+
+/// `lighter_changes` for a VR program of `kind`: only what differs from VPX's own.
+fn lighter_changes_for(settings: &[(String, String, String)], kind: &str) -> Vec<vpi_settings::Change> {
+    let kept = |name: &str| vpi_settings::get(settings, "VPI", &format!("{name}.{kind}")).and_then(vpi_settings::vpx_int);
+    if kept("VrLighter") != Some(1) {
+        return Vec::new();
+    }
+    let value = |name: &str| kept(name).unwrap_or_else(|| LIGHTER.iter().find(|(n, _)| *n == name).map_or(0, |(_, d)| *d));
+    let shadows = value("VrShadows");
+    let wanted = [
+        ("PFReflection", value("VrReflections").clamp(0, 5)),
+        ("DisableAO", i32::from(shadows <= 0)),
+        ("DynamicAO", i32::from(shadows >= 2)),
+        ("ForceBloomOff", i32::from(value("VrGlow") == 0)),
+        ("FXAA", value("VrFilter").clamp(0, 7)),
+        ("MSAASamples", value("VrMultisampling").clamp(0, 3)),
+    ];
+    wanted
+        .into_iter()
+        .filter(|(name, v)| vpi_settings::get(settings, "Player", name).and_then(vpi_settings::vpx_int) != Some(*v))
+        .map(|(name, v)| vpi_settings::Change::set("Player", name, v))
+        .collect()
+}
+
+/// The changes taking a game's picture back to VPX's own (`settings`), for a game played on the
+/// screens after all: the lighter picture was for the headset.
+pub fn own_picture(settings: &[(String, String, String)]) -> Vec<vpi_settings::Change> {
+    PICTURE
+        .iter()
+        .map(|name| match vpi_settings::get(settings, "Player", name) {
+            Some(v) => vpi_settings::Change::set("Player", name, v.trim()),
+            None => vpi_settings::Change::remove("Player", name),
+        })
+        .collect()
+}
+
+/// The setting turning Meta's made-up frames (ASW) off during a game through Link: 1, off.
+pub const ASW_SETTING: &str = "MetaAswOff";
+
+/// Meta Horizon Link's Debug Tool's command line, where it's installed: in Meta's own record of its
+/// folder, else its usual ones.
+fn meta_debug_tool() -> Option<PathBuf> {
+    let under = |base: PathBuf| base.join("Support").join("oculus-diagnostics").join("OculusDebugToolCLI.exe");
+    registry::meta_base()
+        .map(under)
+        .filter(|p| p.is_file())
+        .or_else(|| [r"C:\Program Files\Meta Horizon", r"C:\Program Files\Oculus"].into_iter().map(|b| under(PathBuf::from(b))).find(|p| p.is_file()))
+}
+
+/// Where a game's turning ASW off is noted until it's put back, so an app that ended meanwhile puts
+/// it back as it starts.
+fn asw_note() -> Option<PathBuf> {
+    Some(crate::library::data_folder()?.join("VR").join("asw off"))
+}
+
+/// Meta's made-up frames (ASW) turned off for a game through Link, where Settings › VR says so
+/// (`ASW_SETTING`, in `settings`) and the VR program VPX plays with is Meta's: its Debug Tool's
+/// command line told `server: asw.Off`, which lasts until Meta's service starts again. Whether it
+/// was turned off, for `asw_back` after the game.
+pub fn asw_off_for_game(settings: &[(String, String, String)]) -> bool {
+    if kind_in_use() != Some("meta") || vpi_settings::get(settings, "VPI", ASW_SETTING).and_then(vpi_settings::vpx_int) != Some(1) {
+        return false;
+    }
+    let Some(tool) = meta_debug_tool() else {
+        return false;
+    };
+    let off = run_debug_tool(&tool, "server: asw.Off");
+    if off && let Some(note) = asw_note() {
+        let _ = note.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(note, b"");
+    }
+    off
+}
+
+/// Meta's made-up frames back as Meta starts them, automatic, after a game `asw_off_for_game` turned
+/// them off for.
+pub fn asw_back() {
+    if let Some(tool) = meta_debug_tool() {
+        run_debug_tool(&tool, "server: asw.Auto");
+    }
+    if let Some(note) = asw_note() {
+        let _ = std::fs::remove_file(note);
+    }
+}
+
+/// As the app starts: Meta's made-up frames put back where a game turned them off and the app ended
+/// before it could.
+pub fn asw_back_at_start() {
+    if asw_note().is_some_and(|n| n.exists()) {
+        asw_back();
+    }
+}
+
+/// Meta's Debug Tool's command line given one of its commands, from a file of them as it takes
+/// them (`-f`), at most ten seconds: whether it ended well.
+fn run_debug_tool(tool: &Path, command: &str) -> bool {
+    let file = std::env::temp_dir().join(format!("vpi-meta-debug-{}.txt", std::process::id()));
+    if std::fs::write(&file, format!("{command}\nexit\n")).is_err() {
+        return false;
+    }
+    let mut c = std::process::Command::new(tool);
+    c.arg("-f").arg(&file).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Some(folder) = tool.parent() {
+        c.current_dir(folder);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // a console program: no console window shows
+        c.creation_flags(0x0800_0000);
+    }
+    let done = match c.spawn() {
+        Ok(mut child) => {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break status.success(),
+                    Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(50)),
+                    _ => {
+                        let _ = child.kill();
+                        break false;
+                    }
+                }
+            }
+        }
+        Err(_) => false,
+    };
+    let _ = std::fs::remove_file(&file);
+    eprintln!("Meta's Debug Tool told {command}: {}", if done { "done" } else { "it didn't answer" });
+    done
+}
+
 /// Settings › VR's view: the programs, the one chosen, VPX's last game in VR.
 #[tauri::command]
 pub fn vr_state(shared: tauri::State<'_, crate::library::Shared>) -> VrState {
     let layout = shared.0.lock().unwrap().layout.clone();
-    let log = layout.as_ref().and_then(::library::vpx::to_play).and_then(|v| ::library::vpx::log_file(&v, ::library::vpx::prefs_override().as_deref())).and_then(|f| std::fs::read(f).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    VrState { programs: programs(), chosen: chosen().map(|p| p.display().to_string()), last: last_game(&log), last_for: last_games(&log) }
+    let vpx = layout.as_ref().and_then(::library::vpx::to_play);
+    let log = vpx.as_ref().and_then(|v| ::library::vpx::log_file(v, ::library::vpx::prefs_override().as_deref())).and_then(|f| std::fs::read(f).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    VrState { programs: programs(), chosen: chosen().map(|p| p.display().to_string()), last: last_game(&log), last_for: last_games(&log), aa_factor: vpx.as_ref().is_some_and(by_aa_factor), meta_tool: meta_debug_tool().is_some() }
 }
 
 /// The VR program VPX plays with chosen (its manifest), or Windows' own (none).
@@ -340,9 +532,9 @@ mod registry {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// The VR program Windows has active (`ActiveRuntime`), environment strings expanded.
-    pub fn active_runtime() -> Option<PathBuf> {
-        let (key, name) = (wide(KEY), wide("ActiveRuntime"));
+    /// A text value of the PC's part of the registry, environment strings expanded.
+    fn text_at(key: &str, name: &str) -> Option<String> {
+        let (key, name) = (wide(key), wide(name));
         let mut text = vec![0u16; 1024];
         let mut bytes = (text.len() * 2) as u32;
         // SAFETY: NUL-ended names, a buffer of `bytes` bytes; an expandable text comes back expanded
@@ -350,7 +542,17 @@ mod registry {
             return None;
         }
         let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-        Some(PathBuf::from(String::from_utf16_lossy(&text[..len]))).filter(|p| !p.as_os_str().is_empty())
+        Some(String::from_utf16_lossy(&text[..len])).filter(|t| !t.is_empty())
+    }
+
+    /// The VR program Windows has active (`ActiveRuntime`), environment strings expanded.
+    pub fn active_runtime() -> Option<PathBuf> {
+        text_at(KEY, "ActiveRuntime").map(PathBuf::from)
+    }
+
+    /// Where Meta Horizon Link is installed, in its own record (`Base`).
+    pub fn meta_base() -> Option<PathBuf> {
+        text_at(r"SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus", "Base").map(PathBuf::from)
     }
 
     /// The VR programs Windows lists (`AvailableRuntimes`: each value's name a manifest).
@@ -400,11 +602,31 @@ mod registry {
     pub fn available_runtimes_32() -> Vec<PathBuf> {
         Vec::new()
     }
+    pub fn meta_base() -> Option<PathBuf> {
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lighter_picture_for_vr_games_kept_for_each_vr_program() {
+        let settings = vpi_settings::parse_ini("[Player]\nPFReflection = 5\nFXAA = 7\nForceBloomOff = 0\n[VPI]\nVrLighter.meta = 1\nVrFilter.meta = 0\nVrShadows.meta = 1\n");
+        let set: Vec<(String, Option<String>)> = lighter_changes_for(&settings, "meta").into_iter().map(|c| (c.name, c.value)).collect();
+        let want = |name: &str, v: &str| (name.to_string(), Some(v.to_string()));
+        // the balls' reflections alone, ambient occlusion on still parts, no bloom, the filter off as
+        // kept, no MSAA: only what differs from VPX's own
+        for one in [want("PFReflection", "1"), want("DisableAO", "0"), want("DynamicAO", "0"), want("ForceBloomOff", "1"), want("FXAA", "0"), want("MSAASamples", "0")] {
+            assert!(set.contains(&one), "{one:?} in {set:?}");
+        }
+        // kept for Meta's program alone, off for another
+        assert!(lighter_changes_for(&settings, "steamvr").is_empty());
+        // a game on the screens after all: VPX's own again, set or taken out
+        let back: Vec<(String, Option<String>)> = own_picture(&settings).into_iter().map(|c| (c.name, c.value)).collect();
+        assert!(back.contains(&want("PFReflection", "5")) && back.contains(&("MSAASamples".to_string(), None)), "{back:?}");
+    }
 
     #[test]
     fn the_vr_programs_told_apart_by_their_manifests() {
@@ -469,6 +691,26 @@ mod tests {
         assert_eq!(said(res_factor_change_for(&s("[VPI]\nVrResFactor.meta = 1.4\n[PlayerVR]\nResFactor = 1.400000\n"), "meta")), None);
         // VPX's default, -1, is the program's own
         assert_eq!(said(res_factor_change_for(&s("[VPI]\nVrResFactor.meta = 1.2\n[PlayerVR]\nResFactor = -1\n"), "steamvr")), None);
+    }
+
+    #[test]
+    fn the_headsets_resolution_through_the_anti_aliasing_factor_in_newer_vpx() {
+        let s = vpi_settings::parse_ini;
+        let said = |c: Option<vpi_settings::Change>| c.map(|c| (c.section, c.name, c.value));
+        let aa = |v: &str| Some(("Player".to_string(), "AAFactor".to_string(), Some(v.to_string())));
+        // Link's kept at 1.4: the anti-aliasing factor for its game, times VPX's own
+        assert_eq!(said(aa_factor_change_for(&s("[VPI]\nVrResFactor.meta = 1.4\n"), "meta")), aa("1.4"));
+        assert_eq!(said(aa_factor_change_for(&s("[VPI]\nVrResFactor.meta = 1.6\n[Player]\nAAFactor = 1.250000\n"), "meta")), aa("2"));
+        assert_eq!(said(aa_factor_change_for(&s("[VPI]\nVrResFactor.meta = 1.2\n[Player]\nAAFactor = 0.75\n"), "meta")), aa("0.9"));
+        // Virtual Desktop at its own size: nothing changed, VPX's own factor as on the screens
+        assert_eq!(said(aa_factor_change_for(&s("[VPI]\nVrResFactor.meta = 2\n[Player]\nAAFactor = 1.5\n"), "virtual-desktop")), None);
+        // none kept for any program: VPX's older setting stands for the one in use
+        assert_eq!(said(aa_factor_change_for(&s("[PlayerVR]\nResFactor = 2\n"), "virtual-desktop")), aa("2"));
+        assert_eq!(said(aa_factor_change_for(&s("[PlayerVR]\nResFactor = -1\n"), "meta")), None);
+        // within VPX's limits, and nothing where the product is VPX's own already
+        assert_eq!(said(aa_factor_change_for(&s("[VPI]\nVrResFactor.steamvr = 2\n[Player]\nAAFactor = 2\n"), "steamvr")), None);
+        assert_eq!(said(Some(own_aa_factor(&s("[Player]\nAAFactor = 1.5\n")))), aa("1.5"));
+        assert_eq!(said(Some(own_aa_factor(&s("")))), Some(("Player".into(), "AAFactor".into(), None)));
     }
 
     /// The VR programs on this PC and the headset's check through the one VPX plays with:

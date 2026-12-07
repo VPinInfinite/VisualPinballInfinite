@@ -3,9 +3,11 @@
   // one table file once (Settings › Library), a tab for each of its table files — picking one opens
   // its page, which follows it: its files, what PLAY plays, its plays and its achievements — the
   // one picked chosen as the table's main build (its tile shows and plays it, whichever was played
-  // last), or taken out ("Not this table"), and a table file put in by hand ("Add a build…"); and
-  // the one it plays in VR in its tile's build's place (In VR, play), each tab tagged VR where its
-  // file is made for VR alone, VR + screens where for both.
+  // last), or taken out ("Not this table"), copied into a build of its own ("Duplicate it"),
+  // removed (a tab's right-click: the Remove window for that table file), and a table file put in
+  // by hand ("Add a build…"); and the one it plays in VR in its tile's build's place (In VR, play,
+  // at the right of the tabs), each tab tagged VR where its file is made for VR alone, VR + screens
+  // where for both.
   // Above them, in either view, a table file that looks like this one saved twice: which to keep.
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
@@ -37,14 +39,19 @@
   // Pinball table plays in Future Pinball alone.
   const hasOlder = $derived(app.vpxInstalled.some((v) => v.line === '10.8.0') && app.vpxInstalled.some((v) => v.addons));
   const newerLine = $derived(app.vpxInstalled.find((v) => v.addons)?.line ?? app.vpxMadeForLine);
-  const ownPlayer = $derived(t.format !== 'fp' && !t.waiting);
+  const ownPlayer = $derived(t.format === 'vpx' && !t.waiting);
+  // one of Pinball FX's tables: the game mode it starts in, Zen's own (`library::pinball_fx::MODES`)
+  const FX_MODES = [['Classic', 'Classic'], ['Pro', 'Pro'], ['Practice', 'Practice'], ['Hotseat_2', 'Hotseat, 2 players'], ['Hotseat_3', 'Hotseat, 3 players'], ['Hotseat_4', 'Hotseat, 4 players'], ['Challenge_BallLimited', 'Challenge: one ball'], ['Challenge_TimeLimited', 'Challenge: against the clock'], ['Challenge_DistanceLimited', 'Challenge: the ball’s distance'], ['Challenge_FlipLimited', 'Challenge: flips counted']];
+  function fxMode(mode) {
+    invoke('fx_set_mode', { id: t.id, mode }).catch((e) => notice(String(e), { kind: 'problem' }));
+  }
   // SPIKE 2 VPX as it is, for this build: offered where its own maps prepare this table for a
   // Stern game's card
   let s2 = $state(null);
   $effect(() => {
     const id = t.id;
     s2 = null;
-    if (t.format !== 'fp') invoke('spike2_state', { id }).then((s) => t.id === id && (s2 = s)).catch(() => {});
+    if (t.format === 'vpx') invoke('spike2_state', { id }).then((s) => t.id === id && (s2 = s)).catch(() => {});
   });
   const offerSpike2 = $derived(!t.spike2 && !!s2?.folder && !!s2?.fits?.length);
   // made again after a choice that makes another build, so it shows what plays this one again
@@ -90,7 +97,7 @@
   // a table file put in by hand: the library's others, by name
   let adding = $state(false);
   let addId = $state('');
-  const others = $derived(adding ? app.tables.filter((x) => x.group !== t.group).sort((a, b) => a.name.localeCompare(b.name) || a.file.localeCompare(b.file)) : []);
+  const others = $derived(adding ? app.tables.filter((x) => x.group !== t.group && x.format !== 'fx').sort((a, b) => a.name.localeCompare(b.name) || a.file.localeCompare(b.file)) : []);
 
   // the same build twice, asked about until kept or answered (Not now: until the app starts again)
   const twin = $derived(t.twin ? tableById(t.twin) : null);
@@ -189,12 +196,24 @@
     {#if many}
       <button type="button" class="btn small ghost" aria-pressed={t.mainBuild} title="Its tile shows and plays this build, whichever you played last" onclick={() => call('build_main', { id: t.id, on: !t.mainBuild })}><Icon name="star" size={14} fill={t.mainBuild} />{t.mainBuild ? 'Its main build' : 'Make it the main build'}</button>
       <button type="button" class="btn small ghost" title="Show this table file as a table of its own" onclick={apart}>Not this table</button>
+      {#if ownPlayer && !t.spike2}<button type="button" class="btn small ghost" title="A copy of this build's table file, a build of its own: to play it with another VPX" onclick={() => duplicate(t)}><Icon name="layers" size={14} />Duplicate it</button>{/if}
     {/if}
   </div>
 {:else if combined()}
   <div class="this solo">
     <button type="button" class="btn small ghost" aria-expanded={adding} onclick={() => (adding = !adding)}><Icon name="plus" size={14} />Add a build…</button>
     {#if ownPlayer && !t.spike2}<button type="button" class="btn small ghost" title="A copy of this table file, a build of its own: to play it with another VPX" onclick={() => duplicate(t)}><Icon name="layers" size={14} />Duplicate it</button>{/if}
+  </div>
+{/if}
+
+{#if t.format === 'fx' && t.fx}
+  <!-- one of Pinball FX's tables: Steam starts it by its number, in the game mode chosen here -->
+  <div class="with">
+    <label for="fx-mode">Its game mode</label>
+    <select id="fx-mode" class="select" value={t.fx.mode} onchange={(e) => fxMode(e.currentTarget.value)}>
+      {#each FX_MODES as [value, label] (value)}<option {value}>{label}</option>{/each}
+    </select>
+    <span class="soft">Pinball FX’s table {t.fx.number}, started through Steam. A table without that mode starts in its own.</span>
   </div>
 {/if}
 
@@ -228,6 +247,7 @@
   <div class="shade" role="presentation" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
   <div class="ctx" role="menu" style="left: {menu.x}px; top: {menu.y}px">
     <button type="button" role="menuitem" disabled={menu.b.spike2 || menu.b.format === 'fp'} title={menu.b.spike2 ? 'SPIKE 2 VPX made this build: duplicate the one it was made from' : menu.b.format === 'fp' ? 'A Future Pinball table plays in Future Pinball alone' : 'A copy of this table file, a build of its own: to play it with another VPX'} onclick={() => duplicate(menu.b)}><Icon name="layers" size={14} />Duplicate</button>
+    <button type="button" role="menuitem" class="bad" title="Its table file and its own files to the Recycle Bin, ticked as you choose; the table's other builds stay" onclick={() => { const b = menu.b; menu = null; app.removing = b; }}><Icon name="trash" size={14} />Remove this build…</button>
   </div>
 {/if}
 <svelte:window onkeydown={(e) => menu && e.key === 'Escape' && (menu = null)} />
@@ -272,19 +292,20 @@
   /* the tabs, and at their right the one choice made across the table's builds */
   .tabsrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 16px; border-bottom: 1px solid var(--panel-line); margin: 2px 0 8px; }
   .tabsrow .tabs { flex: 1 1 360px; min-width: 0; border-bottom: 0; margin: 0; }
-  .vr { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px auto; min-width: 0; }
-  .vr label { font-size: 13px; color: var(--muted); white-space: nowrap; }
-  .vr select { max-width: 340px; min-width: 0; }
   /* what plays the build open */
   .with { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -4px 0 12px; }
   .with label { font-size: 13px; color: var(--muted); }
   .with select { max-width: 360px; min-width: 0; }
   .with .soft { min-width: 0; }
+  .vr { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px auto; min-width: 0; }
+  .vr label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .vr select { max-width: 340px; min-width: 0; }
   .shade { position: fixed; inset: 0; z-index: 40; }
   .ctx { position: fixed; z-index: 41; min-width: 170px; padding: 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
   .ctx button { appearance: none; background: none; border: 0; border-radius: 6px; padding: 7px 10px; color: var(--fg); font: inherit; font-size: 13px; text-align: left; display: flex; align-items: center; gap: 8px; cursor: pointer; }
   .ctx button:hover:not(:disabled) { background: var(--hover, rgba(255, 255, 255, 0.06)); }
   .ctx button:disabled { color: var(--muted); cursor: default; }
+  .ctx button.bad { color: #f0a8a8; }
   .tab.add { flex-direction: row; align-items: center; gap: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
   .this { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; }
   .this .soft { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

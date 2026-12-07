@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub mod balls;
 pub mod follow;
+pub mod frames;
 pub mod hardcore;
 pub mod menu;
 pub mod popup;
@@ -1904,6 +1905,8 @@ impl Addon {
 }
 
 unsafe extern "C" fn on_game_start(_: c_uint, _: *mut c_void, _: *mut c_void) {
+    // how fast VPX draws the game, timed where the app asks for it
+    let _ = std::panic::catch_unwind(frames::start);
     let mut cards = None;
     let mut log = None;
     let mut sounds = false;
@@ -1965,6 +1968,7 @@ unsafe extern "C" fn on_game_start(_: c_uint, _: *mut c_void, _: *mut c_void) {
 }
 
 unsafe extern "C" fn on_game_end(_: c_uint, _: *mut c_void, _: *mut c_void) {
+    let _ = std::panic::catch_unwind(frames::end);
     if let Ok(mut m) = menu::MENU.lock() {
         *m = None;
     }
@@ -2002,6 +2006,7 @@ const OWN_WAIT_MS: u64 = 3000;
 const OWN_LOOK_EVERY_MS: u64 = 100;
 
 unsafe extern "C" fn on_frame(_: c_uint, _: *mut c_void, _: *mut c_void) {
+    let _ = std::panic::catch_unwind(frames::frame);
     // the sound playing handed to VPX as it's heard
     let _ = std::panic::catch_unwind(sound_feed);
     let notes = menu::level_notes();

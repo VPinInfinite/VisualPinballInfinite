@@ -80,6 +80,8 @@ export const app = $state({
   follow: null,
   /** PinUP Popper's media folder is there */
   popper: false,
+  // the library's media folders in PinUP Popper's layout are its own, no Popper beside them
+  ownMedia: false,
   /** the front ends whose lists the ratings given here can go in too, by name */
   ratingFronts: [],
   /** the first rating given, the user asked whether ratings go in those lists too: { name } */
@@ -252,13 +254,14 @@ export function tagPlaylists(tables) {
       by.get(id).list.push(t);
     }
   }
-  // what plays them, VPX or Future Pinball, where the library holds both
+  // what plays them, VPX, Future Pinball or Pinball FX, where the library holds more than one
   const formats = new Map();
+  const FORMAT_NAMES = { vpx: 'VPX', fp: 'Future Pinball', fx: 'Pinball FX' };
   for (const t of tables) {
-    // a page waiting for its table file plays in neither yet
+    // a page waiting for its table file plays in none yet
     if (t.waiting) continue;
-    const f = t.format === 'fp' ? 'fp' : 'vpx';
-    if (!formats.has(f)) formats.set(f, { id: `tag:format:${f}`, label: f === 'fp' ? 'Future Pinball' : 'VPX', kind: 'format', list: [] });
+    const f = t.format === 'fp' || t.format === 'fx' ? t.format : 'vpx';
+    if (!formats.has(f)) formats.set(f, { id: `tag:format:${f}`, label: FORMAT_NAMES[f], kind: 'format', list: [] });
     formats.get(f).list.push(t);
   }
   const both = formats.size > 1 ? [...formats.values()] : [];
@@ -324,7 +327,8 @@ export function closeWeb() {
  *  rest to join. */
 export async function importWaiting() {
   const ready = vps.inbox.filter((w) => !w.downloading);
-  const tableOf = (game) => (game && app.tables.find((t) => t.onVps?.sure && t.onVps.game === game)?.id) || null;
+  // a download goes to a table that takes files: not one of Pinball FX's
+  const tableOf = (game) => (game && app.tables.find((t) => t.onVps?.sure && t.onVps.game === game && t.format !== 'fx')?.id) || null;
   const groups = new Map();
   for (const w of ready) {
     const id = tableOf(w.game);
@@ -847,6 +851,7 @@ function take(reply) {
   app.packed = reply.packed || [];
   app.playlists = reply.playlists;
   app.popper = reply.popper;
+  app.ownMedia = reply.ownMedia;
   app.ratingFronts = reply.ratingFronts || [];
   app.loaded = reply.status.phase === 'ready';
   // in the same moment as the tables, so the page never shows a table that's gone
@@ -937,6 +942,12 @@ export async function start() {
       // Windows' VBScript off: its page in Windows' Settings opened from the notice
       if (problem.startsWith("Windows' VBScript")) {
         notice(problem, { kind: 'problem', action: { label: 'Open Windows’ settings', run: () => invoke('open_optional_features').catch((e) => notice(String(e), { kind: 'problem' })) } });
+        return;
+      }
+      // the classic VPinMAME not ready for the table's machine: its own setup opened, to install it
+      // or set its folders
+      if (problem.startsWith('VPinMAME ')) {
+        notice(problem, { kind: 'problem', action: { label: 'Open VPinMAME’s setup', run: () => invoke('vpinmame_setup').catch((e) => notice(String(e), { kind: 'problem' })) } });
         return;
       }
       // the DirectX End-User Runtime missing, which VPX 10.8.0 loads: Microsoft's page for it
@@ -1318,7 +1329,7 @@ export const hasTests = {
   colour: (t) => !!t.holds.colour,
   ach: (t) => app.packed.includes(t.id),
   // made for VR, as VPS tags its release: a room and cabinet in the headset, or a switch to them
-  vr: (t) => t.format !== 'fp' && t.features.some((f) => ['VR', 'Hybrid', 'Mixed Reality', 'MR'].includes(f)),
+  vr: (t) => t.format === 'vpx' && t.features.some((f) => ['VR', 'Hybrid', 'Mixed Reality', 'MR'].includes(f)),
 };
 
 /** VPS's tags for a table's file that a player picks a table by, as VPS writes them, each said in
@@ -1341,9 +1352,13 @@ export const VPS_TAGS = [
  * file. */
 export function tagsOf(t) {
   const out = [];
-  // what plays it: VPX, or Future Pinball (a page waiting for its table file, neither yet)
+  // what plays it: VPX, Future Pinball or Pinball FX (a page waiting for its table file, none yet)
   // (each in its own colour, as the settings pages' tags: `fmt`)
-  if (!t.waiting) out.push(t.format === 'fp' ? { label: 'FP', kind: 'format', fmt: 'fp', title: 'A Future Pinball table, played in Future Pinball' } : { label: 'VPX', kind: 'format', fmt: 'vpx', title: 'A Visual Pinball X table, played in VPX' });
+  if (!t.waiting) {
+    if (t.format === 'fp') out.push({ label: 'FP', kind: 'format', fmt: 'fp', title: 'A Future Pinball table, played in Future Pinball' });
+    else if (t.format === 'fx') out.push({ label: 'FX', kind: 'format', fmt: 'fx', title: 'One of Pinball FX’s tables, played in Pinball FX through Steam' });
+    else out.push({ label: 'VPX', kind: 'format', fmt: 'vpx', title: 'A Visual Pinball X table, played in VPX' });
+  }
   // a table SPIKE 2 VPX has prepared: the Stern game's own program beside VPX, from the user's card
   if (t.spike2) out.push({ label: 'SPIKE 2', kind: 'format', fmt: 'spike2', title: 'Played through SPIKE 2 VPX, which runs Stern’s own program for the game beside VPX' });
   if (t.holds.backglass) out.push({ label: 'B2S', kind: 'has', title: 'Its backglass file' });

@@ -47,6 +47,11 @@ enum From {
 /// What putting a table's chosen media in would do, in Popper's folders where that's on (or
 /// `asked`) and PinballX's and PinballY's where that's on.
 pub fn jobs(st: &State, t: &Table, only: Option<&str>, asked: bool) -> Vec<Job> {
+    // one of Pinball FX's tables: no front end's VPX folders are its, and its name may be a VPX
+    // table's of the same machine
+    if t.fx.is_some() {
+        return Vec::new();
+    }
     let mut out = if asked || on(st) { popper_jobs(st, t, only, asked) } else { Vec::new() };
     if fronts_on(st) {
         out.extend(front_jobs(st, t, only));

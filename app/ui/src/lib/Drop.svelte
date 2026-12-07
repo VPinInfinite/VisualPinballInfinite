@@ -7,9 +7,31 @@
   import Icon from './Icon.svelte';
   import VpsFiles from './VpsFiles.svelte';
   import DropMedia from './DropMedia.svelte';
-  import { app, drop, vps, loadVps, addDrop, closeDrop, chooseDropTable, removeFromDrop, unlockDrop, openTable, savePrefs, openLink, tableById, isPack, versioned } from './store.svelte.js';
+  import { app, drop, vps, loadVps, addDrop, closeDrop, chooseDropTable, removeFromDrop, unlockDrop, openTable, savePrefs, openLink, tableById, isPack, versioned, notice } from './store.svelte.js';
 
-  const tables = $derived([...app.tables].sort((a, b) => a.name.localeCompare(b.name)));
+  // nothing dropped yet: Pinball FX's tables, which have no files to drop, found on VPS's list of
+  // them and added one by one, the ones the player owns (Steam starts each by its number)
+  let fxTables = $state(null);
+  let fxQuery = $state('');
+  $effect(() => {
+    if (!drop.downloads.length && !drop.results && fxTables === null) invoke('fx_on_vps').then((l) => (fxTables = l)).catch(() => (fxTables = []));
+  });
+  const fxShown = $derived.by(() => {
+    const q = fxQuery.trim().toLowerCase();
+    const list = fxTables || [];
+    return q ? list.filter((f) => `${f.name} ${f.maker} ${f.year ?? ''} ${f.number}`.toLowerCase().includes(q)) : list;
+  });
+  async function addFx(f) {
+    try {
+      const id = await invoke('fx_add', { file: f.file });
+      fxTables = fxTables.map((x) => (x.file === f.file ? { ...x, added: true } : x));
+      notice(`${f.name} is in your library: PLAY starts it in Pinball FX through Steam.`, { kind: 'done', action: { label: 'Open it', run: () => { closeDrop(); openTable(id); } } });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+
+  const tables = $derived(app.tables.filter((t) => t.format !== 'fx').sort((a, b) => a.name.localeCompare(b.name)));
   // the tables being added in the drop, not in the library yet: files can be for them too
   const adding = $derived(
     drop.downloads
@@ -473,6 +495,35 @@
             {/if}
           </article>
         {/each}
+        {#if !drop.downloads.length && !drop.busy}
+          <!-- nothing dropped: Pinball FX's tables, which no download brings, found and added -->
+          <section class="fx-add" aria-labelledby="fx-add-title">
+            <h2 id="fx-add-title">Pinball FX’s tables</h2>
+            <p class="soft">They play in Pinball FX through Steam, with nothing to download: find the ones you own and add them.</p>
+            <input class="select fx-find" type="search" placeholder="Find a Pinball FX table" bind:value={fxQuery} aria-label="Find a Pinball FX table" />
+            {#if fxTables === null}
+              <p class="soft">Reading VPS’s list…</p>
+            {:else if !fxTables.length}
+              <p class="soft">VPS’s list isn’t read yet: try again in a moment.</p>
+            {:else if !fxShown.length}
+              <p class="soft">None of Pinball FX’s tables on VPS is named so.</p>
+            {:else}
+              <ul class="fx-list">
+                {#each fxShown as f (f.file)}
+                  <li>
+                    {#if f.picture}<img src={f.picture} alt="" loading="lazy" />{:else}<span class="fx-pic"></span>{/if}
+                    <span class="fx-name"><b>{f.name}</b><span class="soft">{[f.maker, f.year].filter(Boolean).join(' · ')}{f.maker || f.year ? ' · ' : ''}table {f.number}</span></span>
+                    {#if f.added}
+                      <span class="fx-in"><Icon name="check" size={14} width={2.4} />In your library</span>
+                    {:else}
+                      <button type="button" class="btn small" onclick={() => addFx(f)}><Icon name="plus" size={14} />Add</button>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
+        {/if}
       {/if}
     </div>
     {#if seeing && !drop.results}
@@ -545,6 +596,15 @@
 </div>
 
 <style>
+  /* Pinball FX's tables, found and added where nothing's dropped */
+  .fx-add { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+  .fx-add h2 { margin: 0; font-size: 18px; }
+  .fx-find { max-width: 420px; }
+  .fx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+  .fx-list li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 10px; background: #161c27; border: 1px solid #222a3a; }
+  .fx-list img, .fx-pic { flex: 0 0 auto; width: 34px; height: 56px; border-radius: 5px; object-fit: cover; background: var(--picture-bg); }
+  .fx-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .fx-in { display: inline-flex; align-items: center; gap: 6px; color: var(--good); font-size: 13px; }
   .scrim {
     position: fixed; inset: 0; z-index: 40; background: rgba(5, 7, 11, 0.72);
     display: flex; align-items: center; justify-content: center; padding: 28px;

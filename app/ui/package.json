@@ -1,7 +1,7 @@
 {
   "name": "vpi-app-ui",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Visual Pinball Infinite's app screens, built into the app by `npm run build`",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -18,12 +18,12 @@
     "@fontsource/barlow-condensed": "5.3.0",
     "@fontsource/inter": "5.3.0",
     "@lezer/highlight": "1.2.5",
-    "@tauri-apps/api": "2.12.4"
+    "@tauri-apps/api": "2.12.5"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.1",
-    "@tauri-apps/cli": "2.12.4",
-    "svelte": "5.57.3",
+    "@tauri-apps/cli": "2.12.6",
+    "svelte": "5.59.1",
     "vite": "8.3.8"
   }
 }

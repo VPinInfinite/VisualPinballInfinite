@@ -62,6 +62,11 @@ pub struct TableFile {
     pub features: Vec<String>,
     /// VPX, FP, FX3 and the like.
     pub table_format: Option<String>,
+    /// The name its game knows it by where that isn't a file VPS can name: Pinball FX's tables'
+    /// numbers (`Table 75`).
+    pub game_file_name: Option<String>,
+    /// Its edition, in words (Pinball FX's `Table_167` for some).
+    pub edition: Option<String>,
     /// Milliseconds since 1970.
     pub created_at: Option<i64>,
     pub updated_at: Option<i64>,

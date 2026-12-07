@@ -482,10 +482,10 @@
     {:else}
     <button type="button" role="menuitem" onclick={() => openTable(tableMenu.t.id, shown.map((x) => x.id))}>Open its page</button>
     <!-- the table editor and Hardcore are VPX's: a Future Pinball table plays as it is -->
-    {#if tableMenu.t.format !== 'fp'}<button type="button" role="menuitem" onclick={() => { const id = tableMenu.t.id; tableMenu = null; inspect(id); }}>Open in the table editor</button>{/if}
+    {#if tableMenu.t.format === 'vpx'}<button type="button" role="menuitem" onclick={() => { const id = tableMenu.t.id; tableMenu = null; inspect(id); }}>Open in the table editor</button>{/if}
     <button type="button" role="menuitem" onclick={() => { const t = tableMenu.t; tableMenu = null; play(t); }}>Play</button>
-    {#if tableMenu.t.format !== 'fp'}<button type="button" role="menuitem" title="As its author made it: your table settings, script edits and physics changes left out for this game" onclick={() => { const t = tableMenu.t; tableMenu = null; play(t, null, 'hardcore'); }}>Play in Hardcore</button>{/if}
-    {#if tableMenu.t.format === 'fp' || (!app.vpxOlder && tableMenu.t.playWith !== '10.8.0')}<button type="button" role="menuitem" title="In a VR headset, this game alone" onclick={() => { const t = tableMenu.t; tableMenu = null; play(t, null, 'vr'); }}>Play in VR</button>{/if}
+    {#if tableMenu.t.format === 'vpx'}<button type="button" role="menuitem" title="As its author made it: your table settings, script edits and physics changes left out for this game" onclick={() => { const t = tableMenu.t; tableMenu = null; play(t, null, 'hardcore'); }}>Play in Hardcore</button>{/if}
+    {#if tableMenu.t.format !== 'fx' && (tableMenu.t.format === 'fp' || (!app.vpxOlder && tableMenu.t.playWith !== '10.8.0'))}<button type="button" role="menuitem" title="In a VR headset, this game alone" onclick={() => { const t = tableMenu.t; tableMenu = null; play(t, null, 'vr'); }}>Play in VR</button>{/if}
     <button type="button" role="menuitem" onclick={(e) => { e.stopPropagation(); plMenu = true; }}>Add to a playlist…</button>
     {#if tableMenu.t.hiddenTable}
       <button type="button" role="menuitem" onclick={() => setHidden(tableMenu.t, false)}>Unhide</button>
