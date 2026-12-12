@@ -15,6 +15,19 @@
   let open = $state(false);
   let box = $state();
 
+  // the bar's height as it is, its controls on one row or wrapped onto more, for the pages' side
+  // panels that stay below it (`--bar-h`): told again each time it changes
+  let bar = $state();
+  $effect(() => {
+    if (!bar) return;
+    const root = document.documentElement.style;
+    const tell = () => root.setProperty('--bar-h', `${bar.offsetHeight}px`);
+    tell();
+    const watch = new ResizeObserver(tell);
+    watch.observe(bar);
+    return () => watch.disconnect();
+  });
+
   const inBrowser = $derived(app.page === 'browser');
   // the team's replies to reports sent from here not opened yet, counted on the bug button
   const replies = $derived(unreadReplies());
@@ -122,7 +135,7 @@
 
 <!-- `data-topbar`: what a controller's moves keep the focus clear of, as it stays at the top while
      the page scrolls under it (`gamepad.js`) -->
-<header data-topbar>
+<header data-topbar bind:this={bar}>
   <button type="button" class="brand" onclick={goHome} aria-label="Visual Pinball Infinite: the library">
     <svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="logo-neon" gradientUnits="userSpaceOnUse" x1="12" y1="0" x2="52" y2="0"><stop offset="0" stop-color="#b48cff"></stop><stop offset="0.5" stop-color="#7fa8ff"></stop><stop offset="1" stop-color="#4cc2ff"></stop></linearGradient><filter id="logo-glow" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="2.2"></feGaussianBlur></filter><linearGradient id="logo-ringNeon" gradientUnits="userSpaceOnUse" x1="3" y1="0" x2="61" y2="0"><stop offset="0" stop-color="#b48cff"></stop><stop offset="0.5" stop-color="#7fa8ff"></stop><stop offset="1" stop-color="#4cc2ff"></stop></linearGradient><filter id="logo-ringGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.2"></feGaussianBlur></filter></defs><circle cx="32" cy="32" r="26" fill="#0d1016"></circle><circle cx="32" cy="32" r="26" fill="none" stroke="url(#logo-ringNeon)" stroke-width="6.07" opacity="0.5" filter="url(#logo-ringGlow)"></circle><circle cx="32" cy="32" r="26" fill="none" stroke="url(#logo-ringNeon)" stroke-width="4.57"></circle><circle cx="32" cy="32" r="26" fill="none" stroke="#ffffff" stroke-width="1.1" opacity="0.4"></circle><g transform="translate(32 32) scale(0.86) translate(-32 -38)"><path d="M32 38 C38 28 52 28 52 38 C52 48 38 48 32 38 C26 28 12 28 12 38 C12 48 26 48 32 38Z" fill="none" stroke="url(#logo-neon)" stroke-width="9" stroke-linejoin="round" opacity="0.55" filter="url(#logo-glow)"></path><path d="M32 38 C38 28 52 28 52 38 C52 48 38 48 32 38 C26 28 12 28 12 38 C12 48 26 48 32 38Z" fill="none" stroke="url(#logo-neon)" stroke-width="5.6" stroke-linejoin="round"></path><path d="M32 38 C38 28 52 28 52 38 C52 48 38 48 32 38 C26 28 12 28 12 38 C12 48 26 48 32 38Z" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round" opacity="0.55"></path></g></svg>
     <span>Visual Pinball <span class="accent">Infinite</span></span>

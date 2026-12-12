@@ -114,7 +114,7 @@
   nav {
     flex: 0 0 220px; padding: 18px 12px; background: var(--side); border-right: 1px solid var(--line);
     display: flex; flex-direction: column; gap: 2px;
-    position: sticky; top: 61px; align-self: flex-start; height: calc(100vh - 61px); overflow-y: auto; box-sizing: border-box;
+    position: sticky; top: var(--bar-h, 61px); align-self: flex-start; height: calc(100vh - var(--bar-h, 61px)); overflow-y: auto; box-sizing: border-box;
   }
   .page {
     display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border: 0; border-radius: 8px;

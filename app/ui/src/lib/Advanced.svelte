@@ -297,7 +297,7 @@
   .ask p { color: #ffe2b0; }
   .buttons { display: flex; gap: 8px; }
   .body { display: flex; gap: 24px; align-items: flex-start; }
-  .cats { flex: 0 0 250px; position: sticky; top: 76px; display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 100px); overflow-y: auto; }
+  .cats { flex: 0 0 250px; position: sticky; top: calc(var(--bar-h, 61px) + 15px); display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - var(--bar-h, 61px) - 39px); overflow-y: auto; }
   .cat { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--fg-soft); font-size: 14px; text-align: left; }
   .cat:hover { background: var(--hover); }
   .cat[aria-pressed='true'] { background: var(--selected); color: #fff; font-weight: 600; }

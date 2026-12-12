@@ -393,7 +393,7 @@
     border-radius: 12px; background: #182031; border: 1px solid #2a3550; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
   }
   .toasts {
-    position: fixed; top: 74px; right: var(--web-edge, 20px); z-index: 60;
+    position: fixed; top: calc(var(--bar-h, 61px) + 13px); right: var(--web-edge, 20px); z-index: 60;
     display: flex; flex-direction: column; gap: 10px; width: min(420px, calc(100vw - 40px));
   }
   .toast {
