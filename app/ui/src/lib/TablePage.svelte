@@ -1585,11 +1585,11 @@
 {/if}
 <style>
   .webdrawer {
-    position: fixed; right: 0; top: 61px; bottom: 0; z-index: 30; display: flex;
+    position: fixed; right: 0; top: var(--bar-h, 61px); bottom: 0; z-index: 30; display: flex;
     background: var(--side); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.45);
   }
   .subbar {
-    position: sticky; top: 61px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+    position: sticky; top: var(--bar-h, 61px); z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
     padding: 10px 28px; background: rgba(13, 16, 22, 0.94); border-bottom: 1px solid var(--line-soft); backdrop-filter: blur(6px);
   }
   .back { padding-left: 8px; }

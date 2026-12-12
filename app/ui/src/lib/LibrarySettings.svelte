@@ -646,7 +646,7 @@
 
 <style>
   .webdrawer {
-    position: fixed; right: 0; top: 61px; bottom: 0; z-index: 30; display: flex;
+    position: fixed; right: 0; top: var(--bar-h, 61px); bottom: 0; z-index: 30; display: flex;
     background: var(--side); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.45);
   }
   .fpcheck { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--fg-soft); max-width: 760px; cursor: pointer; }
