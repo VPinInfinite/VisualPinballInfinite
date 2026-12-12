@@ -338,7 +338,7 @@ pub struct Tested {
 pub fn test_path(layout: Option<&Layout>, path: &Path) -> Result<Tested, String> {
     vpx_table(path, "Testing")?;
     let vpx =layout.and_then(::library::vpx::find).filter(|v| v.has_addons()).ok_or("Tables are tested in VPX 10.8.1 or newer, which runs them out of sight; none was found for this library: Settings › Library gets one.")?;
-    crate::addons::decide_first()?;
+    crate::addons::decide_first(vpx.standalone())?;
     if let Some(l) = layout
         && let Err(e) = crate::addons::set_folders(l)
     {
@@ -580,6 +580,8 @@ fn load(app: &AppHandle) -> Result<(), String> {
         ::library::vpx::follow(&layout);
         // ROM sets checked against the PinMAME VPX plays them with
         ::library::roms::ask_pinmame_of(::library::roms::vpx_with_pinmame(&layout).as_deref());
+        // told by that PinMAME's list of games
+        put_back_base_sets(&mut st.user);
         crate::screens::note_vpx(&layout);
         st.layout = Some(layout);
         st.status.phase = "starting";
@@ -2344,7 +2346,7 @@ pub fn use_usable_rom(app: &AppHandle, id: &str) -> Option<(String, String)> {
     // PinMAME asked, and each set checked file by file, the library free meanwhile
     let mut usable: Vec<::library::rom_change::Candidate> = ::library::rom_change::candidates(&roms, &asked, &on_vps)
         .into_iter()
-        .filter(|c| c.have && !c.current && ::library::roms::check_installed(&roms, &c.set).is_ok_and(|(look, _)| look == "good"))
+        .filter(|c| c.have && !c.current && !::library::roms::is_base_set(&c.set) && ::library::roms::check_installed(&roms, &c.set).is_ok_and(|(look, _)| look == "good"))
         .collect();
     usable.sort_by(|a, b| b.on_vps.cmp(&a.on_vps).then(b.set.cmp(&a.set)));
     let to = usable.first()?.set.clone();
@@ -2417,7 +2419,9 @@ pub fn rom_choices(shared: &Shared, id: &str) -> Result<RomChoices, String> {
         (current, roms_of(layout, t), on_vps, st.user.rom_changes.get(&key(&t.path)).cloned())
     };
     // PinMAME asked each set's name, the library free meanwhile
-    Ok(RomChoices { known: ::library::rom_change::candidates(&roms, &current, &on_vps), all: ::library::rom_change::installed(&roms), changed, current })
+    // every set here but those that are no game, which VPX's PinMAME can't start
+    let all = ::library::rom_change::installed(&roms).into_iter().filter(|s| !::library::roms::is_base_set(s)).collect();
+    Ok(RomChoices { known: ::library::rom_change::candidates(&roms, &current, &on_vps), all, changed, current })
 }
 
 /// The ROMs PinMAME plays a table from: its own `pinmame\roms`, where it has one, else VPinMAME's.
@@ -2634,6 +2638,55 @@ pub fn resolve_script_update(st: &mut State, id: &str, carry: bool) -> Result<St
     st.script_updates.remove(&key);
     st.user.save()?;
     Ok(said)
+}
+
+/// Tables whose ROM was changed here to a set that's no game — a system's own files, which PinMAME
+/// lists among its games and which once counted as another set of a game — put back to their own
+/// before the tables are read: VPX's PinMAME stops VPX starting one.
+fn put_back_base_sets(user: &mut User) {
+    // a set PinMAME knows as no game, or another game's: the sets of a game once took in every game
+    // whose parent is a set that's no game, so a table could be given another machine's ROM. Told by
+    // the set it came from where PinMAME knows it, else left as it is.
+    let other_game = |c: &::library::rom_change::Changed| {
+        if ::library::roms::is_base_set(&c.to) {
+            return true;
+        }
+        let same = ::library::roms::same_game(&c.from);
+        !same.is_empty() && !same.iter().any(|k| k.set.eq_ignore_ascii_case(&c.to))
+    };
+    let keys: Vec<String> = user.rom_changes.iter().filter(|(_, c)| other_game(c)).map(|(k, _)| k.clone()).collect();
+    if keys.is_empty() {
+        return;
+    }
+    for k in keys {
+        let Some(changed) = user.rom_changes.get(&k).cloned() else { continue };
+        let table = as_named(&PathBuf::from(&k));
+        let name = table.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        match ::library::rom_change::undo(&table, &changed, &::library::install::to_recycle_bin) {
+            Ok(()) => {
+                for p in put_packs_back(&changed) {
+                    eprintln!("{name}: {p}");
+                }
+                user.rom_changes.remove(&k);
+                eprintln!("{name}: its ROM put back to {}, from {}, a set that's no game of its own", changed.from, changed.to);
+            }
+            Err(e) => eprintln!("{name}: its ROM couldn't go back to {}: {e}", changed.from),
+        }
+    }
+    if let Err(e) = user.save() {
+        eprintln!("the library's own wasn't kept: {e}");
+    }
+}
+
+/// A table file's path as its folder names it, from the library's own key for it (lower case), so a
+/// file made beside it takes its name as it's written; the key itself where its folder can't say.
+fn as_named(path: &Path) -> PathBuf {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return path.to_path_buf() };
+    let name = name.to_string_lossy().to_lowercase();
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|entries| entries.flatten().find(|e| e.file_name().to_string_lossy().to_lowercase() == name))
+        .map_or_else(|| path.to_path_buf(), |e| e.path())
 }
 
 /// A table's ROM put back as it was before it was changed here.

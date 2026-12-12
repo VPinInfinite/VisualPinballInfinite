@@ -125,7 +125,12 @@ pub struct Contents {
     pub altsound_folder: Option<String>,
     /// Other AltSound packs' folders, each kept as another version of it (`versions`).
     pub altsound_more: Vec<String>,
+    /// The UltraDMD or FlexDMD folder of the table's own pictures, with the path in the drop.
+    /// Empty where the drop is the folder itself (`dmd_name`).
     pub dmd_folder: Option<String>,
+    /// The name of an UltraDMD or FlexDMD folder that's the drop itself: the folder's, or the
+    /// archive's (ours).
+    pub dmd_name: Option<String>,
     pub music_folder: Option<String>,
     /// The read-me's text, the first one found.
     pub readme: Option<String>,
@@ -307,6 +312,16 @@ pub fn analyse(listing: &Listing) -> Contents {
     };
     let (altsound_folder, altsound_more) = altsound_folders(&names);
     let dmd_folder = dmd_folder(&folders, pup_root.as_deref());
+    // an UltraDMD or FlexDMD folder that's the drop itself, dropped by its own name as its table's
+    // script names it (`curDir & "\" & cGameName & ".UltraDMD"`), its files at the drop's top: never
+    // a drop holding a table, nor one another kind of folder claims (ours)
+    let dropped_name = match &listing.source {
+        crate::archive::Source::Archive(a) => Some(a.name()),
+        crate::archive::Source::Folder(d) => d.file_name().map(|n| n.to_string_lossy().into_owned()),
+        crate::archive::Source::File(_) => None,
+    };
+    let dmd_name = dropped_name.filter(|n| dmd_folder.is_none() && pup_root.is_none() && is_dmd_name(n) && !names.iter().any(|p| matches!(ext(p).as_str(), "vpx" | "fpt")));
+    let dmd_folder = if dmd_name.is_some() { Some(String::new()) } else { dmd_folder };
     let music_folder = if altsound_folder.is_some() { None } else { music_folder(&names, pup_root.as_deref(), dmd_folder.as_deref()) };
     // sound files loose beside a table are its music, which VPX and the player play from the
     // `music` folder beside the table (ours: VPin Studio's music needs a folder of its own)
@@ -345,7 +360,7 @@ pub fn analyse(listing: &Listing) -> Contents {
             Kind::PupPack
         } else if altsound_folder.iter().chain(&altsound_more).any(|f| below(f, p)) {
             Kind::AltSound
-        } else if dmd_folder.as_deref().is_some_and(|f| below(f, p)) {
+        } else if dmd_folder.as_deref().is_some_and(|f| f.is_empty() || below(f, p)) {
             Kind::DmdFolder
         } else if rom_set && !READ_SUFFIXES.contains(&x.as_str()) {
             Kind::Rom
@@ -402,7 +417,14 @@ pub fn analyse(listing: &Listing) -> Contents {
         crate::archive::Source::File(f) if rom_set => f.file_stem().map(|n| n.to_string_lossy().into_owned()).filter(|n| looks_like_rom_set(n)),
         _ => None,
     };
-    Contents { files, pup_root, pup_name, altsound_folder, altsound_more, dmd_folder, music_folder, readme, rom_set }
+    Contents { files, pup_root, pup_name, altsound_folder, altsound_more, dmd_folder, dmd_name, music_folder, readme, rom_set }
+}
+
+/// A folder named as tables' scripts name their UltraDMD or FlexDMD pictures' folder: the game's or
+/// table's name and `.UltraDMD` or `.FlexDMD`.
+fn is_dmd_name(name: &str) -> bool {
+    let low = name.to_lowercase();
+    [".ultradmd", ".flexdmd"].iter().any(|x| low.len() > x.len() && low.ends_with(x))
 }
 
 /// A PinUP pack's top folder (VPin Studio's `getPupPackRootDirectory`): the shortest folder
@@ -701,6 +723,37 @@ mod tests {
         assert_eq!(to("Media Pack/Music Files/BLIZZARD/01 - Song.mp3"), Some(layout.tables.join("music").join("BLIZZARD/01 - Song.mp3")));
         assert_eq!(to("Media Pack/Instruction Manual/Manual.pdf"), Some(layout.tables.join("Blizzard.pdf")));
         assert_eq!(to("Media Pack/Music Files/MUSIC.png"), None);
+    }
+
+    #[test]
+    fn a_dmd_folder_dropped_by_itself_goes_beside_the_tables_by_its_own_name() {
+        let entries = |paths: &[&str]| paths.iter().map(|p| Entry { path: p.to_string(), size: 1, modified: None }).collect::<Vec<_>>();
+        let layout = crate::plan::Layout::under(std::path::Path::new("V-no-such-folder"));
+        // the folder dragged in from a download already unpacked: its files at the drop's top
+        let dropped = Listing { source: Source::Folder(r"C:\Downloads\Iron Maiden\lwar_a83.UltraDMD".into()), entries: entries(&["IMLOGO.jpg", "black.jpg", "IM03.gif", "fonts/f14by26.fnt"]) };
+        let c = analyse(&dropped);
+        assert_eq!((c.dmd_folder.as_deref(), c.dmd_name.as_deref()), (Some(""), Some("lwar_a83.UltraDMD")));
+        assert!(c.files.iter().all(|(_, k)| *k == Kind::DmdFolder), "{:?}", c.files);
+        let steps = crate::plan::plan(&c, &dropped.source, Some("Iron Maiden Virtual Time"), None, None, &[], &layout);
+        let to = |p: &str| steps.iter().find(|s| s.from == p).and_then(|s| s.to.clone());
+        assert_eq!(to("IMLOGO.jpg"), Some(layout.tables.join("lwar_a83.UltraDMD").join("IMLOGO.jpg")));
+        assert_eq!(to("fonts/f14by26.fnt"), Some(layout.tables.join("lwar_a83.UltraDMD").join("fonts").join("f14by26.fnt")));
+        // zipped from inside it: the archive's name
+        let zipped = Listing {
+            source: Source::Archive(crate::archive::Archive { format: crate::archive::Format::Zip, parts: vec!["C:/Downloads/KISS.FlexDMD.zip".into()], passwords: Vec::new() }),
+            entries: entries(&["logo.png", "intro.gif"]),
+        };
+        assert_eq!(analyse(&zipped).dmd_name.as_deref(), Some("KISS.FlexDMD"));
+        // within a download, the folder as it's named there
+        let c = analyse(&listing(&["Iron Maiden.vpx", "lwar_a83.UltraDMD/IMLOGO.jpg"]));
+        assert_eq!((c.dmd_folder.as_deref(), c.dmd_name.as_deref()), (Some("lwar_a83.UltraDMD"), None));
+        // a folder of another name isn't one, nor one holding a table, whatever its name
+        let other = Listing { source: Source::Folder(r"C:\Downloads\Iron Maiden extras".into()), entries: entries(&["IMLOGO.jpg"]) };
+        assert_eq!(analyse(&other).dmd_name, None);
+        let table = Listing { source: Source::Folder(r"C:\Downloads\Iron Maiden.UltraDMD".into()), entries: entries(&["Iron Maiden.vpx", "IMLOGO.jpg"]) };
+        let c = analyse(&table);
+        assert_eq!((c.dmd_folder, c.dmd_name), (None, None));
+        assert!(c.files.iter().any(|(e, k)| e.path == "Iron Maiden.vpx" && *k == Kind::Table));
     }
 
     #[test]

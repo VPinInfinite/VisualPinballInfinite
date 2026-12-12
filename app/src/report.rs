@@ -243,11 +243,14 @@ const VPINMAME_FOLDERS: [&str; 12] = [
 fn pinball_programs(app: &AppHandle) -> String {
     let mut lines = Vec::new();
     let layout = app.state::<Shared>().0.lock().unwrap().layout.clone();
-    let shown = |v: &::library::vpx::Vpx| format!("{} ({}.{}.{}.{})", v.program.display(), v.version[0], v.version[1], v.version[2], v.version[3]);
+    let shown = |v: &::library::vpx::Vpx| format!("{} ({}.{}.{}.{}{})", v.program.display(), v.version[0], v.version[1], v.version[2], v.version[3], if v.standalone() { ", standalone" } else { "" });
     match layout.as_ref() {
         Some(l) => {
             match ::library::vpx::to_play(l) {
-                Some(v) => lines.push(format!("VPX the tables play in: {}", shown(&v))),
+                Some(v) => {
+                    lines.push(format!("VPX the tables play in: {}", shown(&v)));
+                    lines.push(format!("Its graphics in Windows: {}", crate::gpu_preference::said(&v.program)));
+                }
                 None => lines.push("VPX the tables play in: none found".into()),
             }
             for v in ::library::vpx::all_for(l) {

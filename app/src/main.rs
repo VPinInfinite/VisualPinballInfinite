@@ -20,6 +20,7 @@ mod drop;
 mod future_pinball;
 mod hardcore;
 mod game_notes;
+mod gpu_preference;
 mod ini_page;
 mod input_boards;
 mod inspector;

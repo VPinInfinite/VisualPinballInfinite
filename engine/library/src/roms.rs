@@ -284,12 +284,35 @@ pub fn all_sets() -> Result<Vec<KnownSet>, String> {
     Ok(all)
 }
 
-/// The sets of `set`'s game PinMAME knows: its parent and the parent's clones, or its own clones.
+/// PinMAME's sets that are no game: a system's own files, which its games are clones of to share
+/// them, never played by themselves (PinMAME's `NOT_A_DRIVER` sets). Gottlieb's System 1 games are
+/// clones of `gts1` or `gts1s`, so their parent says nothing of their game.
+pub const BASE_SETS: [&str; 10] = ["allied", "gp_110", "gts1", "gts1s", "gts80", "gts80a", "gts80as", "gts80s", "pinheck", "recel"];
+
+/// Whether a set is one of PinMAME's sets that are no game (`BASE_SETS`).
+pub fn is_base_set(set: &str) -> bool {
+    BASE_SETS.iter().any(|b| b.eq_ignore_ascii_case(set))
+}
+
+/// The sets of `set`'s game PinMAME knows: its parent and the parent's clones, or its own clones —
+/// never a set that's no game, whose clones are other games (`BASE_SETS`), as PinMAME's own lists
+/// take a game whose parent is one as a parent itself.
 pub fn same_game(set: &str) -> Vec<KnownSet> {
+    if is_base_set(set) {
+        return Vec::new();
+    }
     let Ok(all) = all_sets() else { return Vec::new() };
+    same_game_in(all, set)
+}
+
+/// `same_game` among `all`.
+fn same_game_in(all: Vec<KnownSet>, set: &str) -> Vec<KnownSet> {
     let low = set.to_lowercase();
-    let root = all.iter().find(|k| k.set.eq_ignore_ascii_case(&low)).and_then(|k| k.clone_of.clone()).filter(|p| !p.is_empty()).unwrap_or(low).to_lowercase();
-    all.into_iter().filter(|k| k.set.eq_ignore_ascii_case(&root) || k.clone_of.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&root))).collect()
+    if is_base_set(&low) {
+        return Vec::new();
+    }
+    let root = all.iter().find(|k| k.set.eq_ignore_ascii_case(&low)).and_then(|k| k.clone_of.clone()).filter(|p| !p.is_empty() && !is_base_set(p)).unwrap_or(low).to_lowercase();
+    all.into_iter().filter(|k| !is_base_set(&k.set) && (k.set.eq_ignore_ascii_case(&root) || k.clone_of.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&root)))).collect()
 }
 
 /// Whether a set's zip is in the ROM folder.
@@ -394,6 +417,30 @@ pub fn verdict(c: &Check, parent_there: bool, of: Of) -> (&'static str, String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game's sets are its parent's and the parent's clones, never a system's set that's no game,
+    /// whose clones are other games: Gottlieb's System 1 games all clones of `gts1` or `gts1s`.
+    /// Sets shaped as PinMAME lists them, made up here.
+    #[test]
+    fn a_systems_own_set_is_no_game_nor_ties_its_games() {
+        let set = |s: &str, of: Option<&str>| KnownSet { set: s.into(), clone_of: of.map(Into::into), description: None };
+        let all = vec![
+            set("gts1", None),
+            set("gts1s", Some("gts1")),
+            set("pinpool", Some("gts1")),
+            set("cleoptra", Some("gts1")),
+            set("roldisco", Some("gts1s")),
+            set("afm_113", None),
+            set("afm_113b", Some("afm_113")),
+            set("afm_11", Some("afm_113")),
+        ];
+        let sets = |s: &str| same_game_in(all.clone(), s).into_iter().map(|k| k.set).collect::<Vec<_>>();
+        assert_eq!(sets("pinpool"), ["pinpool"]);
+        assert_eq!(sets("roldisco"), ["roldisco"]);
+        assert!(sets("gts1s").is_empty() && sets("GTS1").is_empty());
+        assert_eq!(sets("afm_113b"), ["afm_113", "afm_113b", "afm_11"]);
+        assert!(is_base_set("gts80a") && is_base_set("Recel") && !is_base_set("pinpool"));
+    }
 
     /// `VPI_VPX_FOLDER=<VPX 10.9's folder> cargo test -p library --lib sets_known_to_vpxs_pinmame
     /// -- --ignored --nocapture`: a SPIKE 1 set as VPX's own PinMAME knows it, and as ours doesn't

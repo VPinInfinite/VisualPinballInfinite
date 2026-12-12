@@ -232,7 +232,7 @@
       name: 'In the headset',
       for: 'vpx',
       rows: [
-        { label: 'A backglass for tables without one', kind: 'toggle', key: 'PlayerVR/AddBackglass', def: false, what: 'Its B2S or PinUP backglass stood above a table made for screens.', vpx: '[PlayerVR] AddBackglass' },
+        { label: 'A backglass for tables without one', kind: 'toggle', key: 'PlayerVR/AddBackglass', def: false, what: 'Its B2S or PinUP backglass stood above a table made for screens, and in a VR room that has no backglass of its own.', vpx: '[PlayerVR] AddBackglass' },
         { label: 'Sound from where it plays', kind: 'custom', name: 'sounds', keys: ['PlayerVR/SpatialAudioBackglass', 'PlayerVR/SpatialAudioPlayfield'], what: 'Heard from its place as you turn your head.', vpx: '[PlayerVR] SpatialAudioBackglass, SpatialAudioPlayfield' },
         { label: 'Your room around the table', kind: 'toggle', key: 'PlayerVR/UsePassthroughColor', def: false, what: 'Your own room seen around the table, where the VR program shows it (VPX’s room drawn black, as Virtual Desktop’s passthrough wants it).', vpx: '[PlayerVR] UsePassthroughColor' },
       ],

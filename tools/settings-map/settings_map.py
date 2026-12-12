@@ -30,8 +30,8 @@ VPX = ROOT / "vpx-build" / "vpinball-5436"
 # the VPX the app is made for (library::vpx::MADE_FOR): its settings make the app's catalog, for the
 # Advanced page, while the map and the public list stay those of VPX 5436 beside our player. Its
 # source, sparse (src/core and plugins), at the build's commit: `git fetch --depth 1 --filter=blob:none`
-VPX_APP = ROOT / "vpx-build" / "vpinball-7251"
-VPX_APP_NAME = "VPX 10.9.0 build 7251"
+VPX_APP = ROOT / "vpx-build" / "vpinball-7267"
+VPX_APP_NAME = "VPX 10.9.0 build 7267"
 STATUS = pathlib.Path(__file__).resolve().parent / "status.json"
 OUT = ROOT / "docs" / "private" / "settings-map.md"
 CATALOG = ROOT / "app" / "ui" / "src" / "lib" / "settings-catalog.json"

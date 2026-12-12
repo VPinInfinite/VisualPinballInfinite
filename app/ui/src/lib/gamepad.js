@@ -112,14 +112,39 @@ function first() {
   return all.find((el) => el.hasAttribute('data-pad-start')) || all.find((el) => el.matches('.tile .open, .row .col.name')) || all[0];
 }
 
+/** The top bar, which stays at the top of the window while the page scrolls under it, where it
+ * covers an element: one of the page's own, not one in the top bar, nor in a window or menu, which
+ * lie over it. */
+function barOver(el) {
+  const bar = document.querySelector('[data-topbar]');
+  return bar && !bar.contains(el) && !el.closest('[aria-modal="true"], [role="menu"]') ? bar : null;
+}
+
 function focus(el) {
   if (!el) return;
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // scrolled into view as far as the window's edge, so not left under the top bar
+  const bar = barOver(el);
+  if (bar) {
+    const under = bar.getBoundingClientRect().bottom + 8 - el.getBoundingClientRect().top;
+    if (under > 0) scrollerOf(el).scrollBy(0, -under);
+  }
+}
+
+/** What of an element shows: the part below the top bar where it lies under it. */
+function shown(el) {
+  const r = el.getBoundingClientRect();
+  const bar = barOver(el);
+  if (!bar) return r;
+  const top = Math.max(r.top, bar.getBoundingClientRect().bottom);
+  return { left: r.left, right: r.right, top, bottom: r.bottom, width: r.width, height: r.bottom - top };
 }
 
 /** The focus moved to the nearest the way pressed: by the gap between their edges that way, and
- * twice how far it lies off to the side. A range's own value goes left and right. */
+ * twice how far it lies off to the side; left and right within the row where the row has one that
+ * way (a tile's neighbour before the top bar's buttons above it), and nothing hidden under the top
+ * bar. A range's own value goes left and right. */
 function move(way) {
   const from = document.activeElement;
   const all = pressable();
@@ -132,24 +157,39 @@ function move(way) {
     return;
   }
   const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[way];
-  const a = from.getBoundingClientRect();
+  const a = shown(from);
   const [ax, ay] = [a.left + a.width / 2, a.top + a.height / 2];
   let best = null;
   let score = Infinity;
+  let inRow = false;
   for (const el of all) {
     if (el === from || el.contains(from) || from.contains(el)) continue;
-    const b = el.getBoundingClientRect();
+    const b = shown(el);
+    if (b.height < 2) continue;
     const [bx, by] = [b.left + b.width / 2, b.top + b.height / 2];
     if ((dx ? (bx - ax) * dx : (by - ay) * dy) <= 4) continue;
     const gap = Math.max(0, dx > 0 ? b.left - a.right : dx < 0 ? a.left - b.right : dy > 0 ? b.top - a.bottom : a.top - b.bottom);
     const overlap = dx ? Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) : Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const row = dx !== 0 && overlap > 0;
+    // once one in the row is found, those outside it no longer count
+    if (inRow && !row) continue;
     const s = gap + 2 * Math.max(0, -overlap);
-    if (s < score) {
+    if ((row && !inRow) || s < score) {
       score = s;
       best = el;
+      inRow = row;
     }
   }
   if (best) focus(best);
+}
+
+/** The nearest around an element that scrolls, else the page. */
+function scrollerOf(el) {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const s = getComputedStyle(p);
+    if (/(auto|scroll)/.test(s.overflowY) && p.scrollHeight > p.clientHeight) return p;
+  }
+  return document.scrollingElement;
 }
 
 function press() {

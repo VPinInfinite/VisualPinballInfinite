@@ -2555,7 +2555,7 @@ mod tests {
             colour("tz_92.cRZ", Colouring::Serum),
             Step { from: "altsound/tz_94h/altsound.csv".into(), kind: Kind::AltSound, size: 1, to: None, note: None },
         ];
-        let contents = Contents { files: Vec::new(), pup_root: None, pup_name: None, altsound_folder: Some("altsound/tz_94h".into()), altsound_more: Vec::new(), dmd_folder: None, music_folder: None, readme: None, rom_set: None };
+        let contents = Contents { files: Vec::new(), pup_root: None, pup_name: None, altsound_folder: Some("altsound/tz_94h".into()), altsound_more: Vec::new(), dmd_folder: None, dmd_name: None, music_folder: None, readme: None, rom_set: None };
         let family = ["tz_92".to_string(), "tz_94h".to_string()];
         let known = |set: &str| ["tz_92", "tz_94h", "afm_113b"].contains(&set.to_lowercase().as_str());
         let left_out = fitted_to_its_rom(&mut steps, &contents, "tz_92", &family, &known, &layout);

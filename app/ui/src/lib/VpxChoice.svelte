@@ -30,7 +30,7 @@
   // the newer line: the one in the library, else the one Get VPX brings
   const newer = $derived(app.vpxInstalled?.find((f) => f.addons)?.line ?? app.vpxMadeForLine);
   const NEWER = [
-    ['star', 'VPX’s newest, which its team hasn’t released yet. Get VPX brings the build this app is made for, one of VPX’s automatic builds.'],
+    ['star', 'VPX’s newest: its team’s 10.9.0 beta. Get VPX brings it, standalone (the build VPX’s team recommends, with VPX’s own add-ons only) or with its Windows editor.'],
     ['layers', 'Brings its own add-ons for ROMs, backglasses, PinUP packs, FlexDMD, music and toys — or uses the classic programs you have, part by part (Settings › Library › Its add-ons).'],
     ['trophy', 'Achievements as you play: each one shows the moment it’s earned, with its sound, and pausing shows where they stand. This needs VPX’s own ROM and backglass add-ons.'],
     ['image', 'Screenshots with a key, F9 unless you choose another, and, if you like, when a game makes a high score.'],
@@ -39,7 +39,7 @@
     ['folder', 'Plays tables kept in shared folders, or in a folder for each game.'],
   ];
   const OLDER = $derived([
-    ['star', 'VPX’s current full release.'],
+    ['star', 'VPX’s last full release before the 10.9 beta.'],
     ['layers', 'Plays with the classic programs you have installed — VPinMAME, B2S Server, PinUP Player, FlexDMD, DOF — each with its own settings. The add-on switches don’t apply.'],
     ['trophy', 'Achievements are counted once the game is over, from its scores and what the machine and the table keep. Nothing shows while you play, and those that need more — a shot, a mode, a ball locked — can’t be earned.'],
     ['image', 'No screenshots from the app while you play.'],

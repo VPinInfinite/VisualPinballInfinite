@@ -14,7 +14,7 @@ Up to four: the playfield, the backglass, the score display (or a real DMD panel
 
 Contactors, knockers, shakers, fans, flashers and LED strips, through DOF and the DOF Config Tool's files:
 
-- **VPX's own DOF add-on** (Settings › Library › its add-ons › **Toys (DOF)**) reads them from the `directoutputconfig` folder in VPX's settings folder. It goes with VPX's own backglass add-on.
+- **VPX's own DOF add-on** (Settings › Library › its add-ons › **Toys (DOF)**) reads them from the `directoutputconfig` folder in VPX's settings folder. It goes with VPX's own backglass add-on. Until a configuration is there it has no toy to fire, so the app leaves it out of your games.
 - **The classic DOF,** which runs inside the classic B2S Server, reads DOF's own folder, so a cabinet set up that way keeps working.
 - **Settings › Cabinet › Toys (DOF)** says where the configuration is found. **Import a DOF configuration…** takes the Config Tool's download (its zip), or any file of a set you've unzipped, and copies it into VPX's; a file it replaces goes to the Recycle Bin. Where a set is found that VPX doesn't read, **Bring it to VPX** copies it in, and **Bring in DOF's own** brings the one in DOF's own folder.
 

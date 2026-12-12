@@ -74,6 +74,14 @@
   let confirmShutdown = $state(false);
   let keyActions = {};
   let lastInput = Date.now();
+  // going through the tables by itself: the hints and the Menu button, which stay put on the screen
+  // while the tables' pictures change, out of sight until the next press (a screen that keeps a
+  // picture too long, an OLED's, marks it)
+  let attracting = $state(false);
+  function woke() {
+    lastInput = Date.now();
+    attracting = false;
+  }
 
   const look = $derived(app.prefs.cabinetLook === 'row' ? 'row' : 'wheel');
   const turn = $derived([90, 180, 270].includes(app.prefs.cabinetTurn) ? app.prefs.cabinetTurn : 0);
@@ -161,7 +169,7 @@
   }
 
   function command(c) {
-    lastInput = Date.now();
+    woke();
     if (playing) return;
     if (menuOpen && adjusting) {
       if (c === 'prev' || c === 'prevLetter') setVolume(volume - 5);
@@ -205,7 +213,7 @@
 
   // the mouse: a wheel or card clicked chooses it, the chosen one plays; the mouse's wheel browses
   function clickTable(d) {
-    lastInput = Date.now();
+    woke();
     if (playing || menuOpen) return;
     if (d === 0) start();
     else step(d);
@@ -222,7 +230,7 @@
   }
 
   function clickRow(k) {
-    lastInput = Date.now();
+    woke();
     mi = k;
     const row = menuRows[k];
     if (row.id !== 'shutdown') confirmShutdown = false;
@@ -279,7 +287,7 @@
       if (!playing) return;
       playing = false;
       showing = false;
-      lastInput = Date.now();
+      woke();
       await invoke('cabinet_screens', { shown: true });
       invoke('controls_start').catch(() => {});
       takeKeys();
@@ -287,7 +295,10 @@
     // nobody playing a while: through the tables by themselves, until a button's pressed
     const attract = setInterval(() => {
       const minutes = app.prefs.cabinetAttract ?? 3;
-      if (minutes > 0 && !playing && !menuOpen && list.length > 1 && Date.now() - lastInput > minutes * 60000) step(1);
+      if (minutes > 0 && !playing && !menuOpen && list.length > 1 && Date.now() - lastInput > minutes * 60000) {
+        step(1);
+        attracting = true;
+      }
     }, 8000);
     return () => {
       document.documentElement.style.overflow = overflow;
@@ -328,7 +339,8 @@
   });
 </script>
 
-<svelte:window onkeydown={key} />
+<!-- a tap or click anywhere counts as a press: the hints and the Menu button back where a cabinet has no keys -->
+<svelte:window onkeydown={key} onpointerdown={woke} />
 
 <div class="cab turn{turn} turn-frame" role="application" aria-label="Cabinet mode" tabindex="-1" bind:this={cab} onwheel={onWheel}>
   {#if background?.video}
@@ -377,8 +389,8 @@
       <p>{[current.maker, current.year].filter(Boolean).join(' · ')}{current.played ? ` · played ${current.played.count} ${current.played.count === 1 ? 'time' : 'times'}` : ''}</p>
     </div>
   {/if}
-  <p class="hints">Flippers or ← →: browse · Magna-saves or ↑ ↓: next letter · Start or Enter: play · Exit or Esc: menu</p>
-  <button type="button" class="menu-button" onclick={() => command('menu')}>Menu</button>
+  <p class="hints" class:away={attracting}>Flippers or ← →: browse · Magna-saves or ↑ ↓: next letter · Start or Enter: play · Exit or Esc: menu</p>
+  <button type="button" class="menu-button" class:away={attracting} onclick={() => command('menu')}>Menu</button>
 
   {#if tune}<audio src={tune} autoplay loop use:volumeAt={gain}></audio>{/if}
 
@@ -447,6 +459,8 @@
   .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 3vmin; }
   .menu-button { position: absolute; top: 2vmin; right: 2vmin; padding: 0.8vmin 1.8vmin; border: 1px solid #2c3445; border-radius: 1vmin; background: rgba(13, 16, 22, 0.7); color: #c3cad6; font-size: 1.8vmin; cursor: pointer; }
   .menu-button:hover { color: #fff; border-color: #4cc2ff; }
+  .hints, .menu-button { transition: opacity 0.6s; }
+  .away { opacity: 0; pointer-events: none; }
   .menu-shade { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); }
   .starting { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vmin; background: rgba(0, 0, 0, 0.82); }
   .starting img { max-width: 30vmin; max-height: 30vmin; object-fit: contain; }

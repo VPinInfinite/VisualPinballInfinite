@@ -105,6 +105,13 @@ fn command(vpx: &Vpx, args: Vec<OsString>) -> Command {
     if let Some(path) = library::vpx::runtime_path() {
         command.env("PATH", path);
     }
+    // VPX's standalone build is a console program: started without a console window of its own
+    // (the flag is passed over for VPX's other builds, which are windowed programs)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(library::vpx::CREATE_NO_WINDOW);
+    }
     command
 }
 

@@ -94,8 +94,9 @@ fn sets_of(here: &[String], current: &str, pinmame: &[crate::roms::KnownSet], on
     let fam = family(current);
     let parent = pinmame.iter().find(|k| k.set.eq_ignore_ascii_case(current)).and_then(|k| k.clone_of.as_deref().map(str::to_lowercase));
     let same_game = |s: &String| family(s) == fam || parent.as_deref().is_some_and(|p| family(s) == family(p));
+    // a set that's no game never offered: VPX's PinMAME stops VPX starting one
     for s in pinmame.iter().map(|k| k.set.to_lowercase()).chain(on_vps.iter().map(|s| s.to_lowercase())).chain(here.iter().filter(|s| same_game(s)).cloned()) {
-        if !sets.contains(&s) {
+        if !sets.contains(&s) && !crate::roms::is_base_set(&s) {
             sets.push(s);
         }
     }

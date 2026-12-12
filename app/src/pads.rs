@@ -1,7 +1,8 @@
-//! The controllers Windows' XInput lists, read by the app itself while a window of its own needs
-//! them: the pause menu over VPX. A web page sees a controller only once it's been pressed while the
-//! page has the focus, and on some PCs not at all, while VPX, whose menu this one stands in for,
-//! reads the same controllers through XInput. Each controller's state goes to the window as the
+//! The controllers Windows' XInput lists, and the others through SDL (a PlayStation controller, a
+//! Switch Pro, a USB pad), read by the app itself while a window of its own needs them: the pause
+//! menu over VPX. A web page sees a controller only once it's been pressed while the page has the
+//! focus, and Windows doesn't always give the menu the focus, while VPX, whose menu this one stands
+//! in for, reads the same controllers through SDL. Each controller's state goes to the window as the
 //! web's standard layout has it, whenever it changes, until the window is gone.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,6 +100,142 @@ pub(crate) fn read(_slot: u32) -> Option<Gamepad> {
     None
 }
 
+/// The controllers XInput doesn't list, through SDL as VPX reads them: a PlayStation controller, a
+/// Switch Pro, a USB pad whose layout SDL knows. Xbox controllers are left to XInput (`read`). SDL
+/// runs only while the menu shows, on the thread reading for it, its controllers heard whatever
+/// window has the focus.
+#[cfg(windows)]
+mod others {
+    use sdl3_sys::everything::*;
+
+    use super::{Pad, axis};
+
+    /// XInput's threshold for a trigger pulled (`TRIGGER_PULLED`, of 255), on SDL's scale of 32767.
+    const TRIGGER_PULLED: i16 = 3855;
+
+    pub(crate) struct Others {
+        open: Vec<(SDL_JoystickID, *mut SDL_Gamepad)>,
+    }
+
+    impl Others {
+        /// None where SDL can't start: the Xbox controllers are read all the same.
+        pub(crate) fn start() -> Option<Others> {
+            // SAFETY: SDL started on this thread alone, its controllers only; its events left
+            // unqueued, as the controllers are read as they stand (`read`)
+            unsafe {
+                SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, c"1".as_ptr());
+                if !SDL_InitSubSystem(SDL_INIT_GAMEPAD) {
+                    eprintln!("the menu's controllers: SDL didn't start ({}); Xbox controllers alone", std::ffi::CStr::from_ptr(SDL_GetError()).to_string_lossy());
+                    return None;
+                }
+                SDL_SetGamepadEventsEnabled(false);
+                SDL_SetJoystickEventsEnabled(false);
+            }
+            Some(Others { open: Vec::new() })
+        }
+
+        /// Each controller SDL has now but the Xbox ones, as the web's standard layout has it.
+        pub(crate) fn read(&mut self) -> Vec<Pad> {
+            // SAFETY: SDL's controllers, on the thread that started it; its list of them freed
+            unsafe {
+                SDL_UpdateGamepads();
+                let mut count = 0;
+                let ids = SDL_GetGamepads(&mut count);
+                let mut there = Vec::new();
+                if !ids.is_null() {
+                    for k in 0..usize::try_from(count).unwrap_or(0) {
+                        there.push(*ids.add(k));
+                    }
+                    SDL_free(ids.cast());
+                }
+                self.open.retain(|&(id, pad)| {
+                    let kept = there.contains(&id);
+                    if !kept {
+                        SDL_CloseGamepad(pad);
+                    }
+                    kept
+                });
+                for id in there {
+                    if self.open.iter().any(|&(o, _)| o == id) {
+                        continue;
+                    }
+                    let kind = SDL_GetGamepadTypeForID(id);
+                    if kind == SDL_GAMEPAD_TYPE_XBOX360 || kind == SDL_GAMEPAD_TYPE_XBOXONE {
+                        continue;
+                    }
+                    let pad = SDL_OpenGamepad(id);
+                    if !pad.is_null() {
+                        self.open.push((id, pad));
+                    }
+                }
+                self.open.iter().map(|&(_, pad)| standard(pad)).collect()
+            }
+        }
+    }
+
+    impl Drop for Others {
+        fn drop(&mut self) {
+            // SAFETY: the controllers this opened, then SDL, on the thread that started it
+            unsafe {
+                for &(_, pad) in &self.open {
+                    SDL_CloseGamepad(pad);
+                }
+                SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+                SDL_Quit();
+            }
+        }
+    }
+
+    /// One of SDL's controllers in the web's standard layout: its buttons by where they sit (the
+    /// bottom face button first, as A on an Xbox controller), its sticks down and right positive,
+    /// as SDL counts them too.
+    ///
+    /// # Safety
+    /// `pad` is a controller SDL opened, on its thread.
+    unsafe fn standard(pad: *mut SDL_Gamepad) -> Pad {
+        // SAFETY: as the caller promises
+        let b = |button: SDL_GamepadButton| unsafe { SDL_GetGamepadButton(pad, button) };
+        // SAFETY: as the caller promises
+        let a = |which: SDL_GamepadAxis| unsafe { SDL_GetGamepadAxis(pad, which) };
+        Pad {
+            buttons: vec![
+                b(SDL_GAMEPAD_BUTTON_SOUTH),
+                b(SDL_GAMEPAD_BUTTON_EAST),
+                b(SDL_GAMEPAD_BUTTON_WEST),
+                b(SDL_GAMEPAD_BUTTON_NORTH),
+                b(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
+                b(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
+                a(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_PULLED,
+                a(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_PULLED,
+                b(SDL_GAMEPAD_BUTTON_BACK),
+                b(SDL_GAMEPAD_BUTTON_START),
+                b(SDL_GAMEPAD_BUTTON_LEFT_STICK),
+                b(SDL_GAMEPAD_BUTTON_RIGHT_STICK),
+                b(SDL_GAMEPAD_BUTTON_DPAD_UP),
+                b(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
+                b(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
+                b(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
+            ],
+            axes: vec![axis(a(SDL_GAMEPAD_AXIS_LEFTX)), axis(a(SDL_GAMEPAD_AXIS_LEFTY)), axis(a(SDL_GAMEPAD_AXIS_RIGHTX)), axis(a(SDL_GAMEPAD_AXIS_RIGHTY))],
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod others {
+    pub(crate) struct Others;
+
+    impl Others {
+        pub(crate) fn start() -> Option<Others> {
+            None
+        }
+
+        pub(crate) fn read(&mut self) -> Vec<super::Pad> {
+            Vec::new()
+        }
+    }
+}
+
 /// Whether the controllers are being read now.
 static READING: AtomicBool = AtomicBool::new(false);
 
@@ -149,16 +286,29 @@ pub fn read_for(app: &AppHandle, label: &'static str) {
     let spawned = std::thread::Builder::new().name("vpi-pads".into()).spawn(move || {
         let shows = |app: &AppHandle| app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false));
         let mut all = AllPads::new();
+        // SDL, for the controllers XInput doesn't list: started once the Xbox controllers are told,
+        // so its start holds none of theirs up (`None` not yet started, `Some(None)` it couldn't)
+        let mut others: Option<Option<others::Others>> = None;
         let mut last: Option<Vec<Pad>> = None;
         loop {
             while shows(&app) {
-                let pads: Vec<Pad> = all.read().iter().map(standard).collect();
+                let mut pads: Vec<Pad> = all.read().iter().map(standard).collect();
+                if let Some(Some(o)) = others.as_mut() {
+                    pads.extend(o.read());
+                }
                 if last.as_ref() != Some(&pads) {
                     let _ = app.emit_to(label, "pads", &pads);
                     last = Some(pads);
                 }
+                if others.is_none() {
+                    others = Some(others::Others::start());
+                    continue;
+                }
                 std::thread::sleep(Duration::from_millis(8));
             }
+            // SDL let go before another reader can start it: it starts and stops on one thread at a
+            // time
+            others = None;
             READING.store(false, Ordering::Release);
             // shown again just after the last look, before another reader was asked for: read on,
             // the page told the controllers afresh
@@ -194,6 +344,28 @@ mod tests {
     fn xinput_on_this_pc() {
         for slot in 0..4 {
             println!("slot {slot}: {:?}", read(slot).map(|g| standard(&g)));
+        }
+    }
+
+    /// The controllers SDL reads for the menu beside XInput's on this PC, for a few seconds: press
+    /// a PlayStation controller's buttons meanwhile. `cargo test -p app sdl_controllers_on_this_pc
+    /// -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads this PC's controllers"]
+    fn sdl_controllers_on_this_pc() {
+        let Some(mut others) = super::others::Others::start() else {
+            println!("SDL didn't start");
+            return;
+        };
+        let mut last = None;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while std::time::Instant::now() < until {
+            let pads = others.read();
+            if last.as_ref() != Some(&pads) {
+                println!("{} controller(s): {pads:?}", pads.len());
+                last = Some(pads);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 

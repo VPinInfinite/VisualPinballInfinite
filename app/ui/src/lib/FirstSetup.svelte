@@ -11,6 +11,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import Icon from './Icon.svelte';
+  import GetVpx from './GetVpx.svelte';
   import { app, notice } from './store.svelte.js';
 
   let { again = false, onclose = () => {} } = $props();
@@ -63,10 +64,13 @@
     });
     return () => off.then((f) => f());
   });
-  async function getVpx() {
+  // Get VPX's choice between its standalone build and the one with its Windows editor (`GetVpx`)
+  let choosing = $state(false);
+  async function getVpx(kind) {
     problem = '';
+    choosing = false;
     try {
-      await invoke('vpx_get');
+      await invoke('vpx_get', { kind });
       getting = true;
     } catch (e) {
       problem = String(e);
@@ -241,13 +245,14 @@
           <p class="lead">VPX {vpx.found.version} plays your tables, from {folderOf(vpx.found.program)}. VPI starts it when you press PLAY, and comes back when the game ends.</p>
           {#if vpx.older}
             <!-- an older 10.8.1: the build the app is made for offered in its place -->
-            <p class="soft">VPI is made for VPX {vpx.madeFor}, newer than yours: its pause menu, multiball achievements and more need it. VPI can get it from VPX’s automatic builds and put it in place of yours, keeping each file it replaces so Settings › Library can put yours back.</p>
+            <p class="soft">VPI is made for VPX {vpx.madeFor}, newer than yours: its pause menu, multiball achievements and more need it. VPI can get it from VPX’s releases on GitHub and put it in place of yours, keeping each file it replaces so Settings › Library can put yours back.</p>
             {#if getting}
               <p class="soft">Getting VPX {vpx.madeFor} — the bar at the top shows how it goes. You can carry on meanwhile.</p>
             {:else}
               <div class="field">
-                <button type="button" class="btn" onclick={getVpx} disabled={!vpx.getInto}><Icon name="download" size={16} />Get VPX {vpx.madeFor}</button>
+                <button type="button" class="btn" onclick={() => (choosing = true)} disabled={!vpx.getInto}><Icon name="download" size={16} />Get VPX {vpx.madeFor}…</button>
               </div>
+              {#if choosing}<GetVpx {vpx} onget={getVpx} oncancel={() => (choosing = false)} />{/if}
             {/if}
           {/if}
           {#if !vpx.found.addons && !(vpx.installed || []).some((f) => f.addons)}
@@ -257,23 +262,25 @@
               <p class="soft">Getting VPX {vpx.madeForLine} — the bar at the top shows how it goes. You can carry on meanwhile.</p>
             {:else}
               <div class="field">
-                <button type="button" class="btn" onclick={getVpx} disabled={!vpx.getInto}><Icon name="download" size={16} />Get VPX {vpx.madeForLine}</button>
+                <button type="button" class="btn" onclick={() => (choosing = true)} disabled={!vpx.getInto}><Icon name="download" size={16} />Get VPX {vpx.madeForLine}…</button>
                 <button type="button" class="btn ghost" onclick={() => (app.vpxChoice = { choosing: null, current: vpx.found.line })}><Icon name="help" size={16} />How they differ</button>
               </div>
+              {#if choosing}<GetVpx {vpx} onget={getVpx} oncancel={() => (choosing = false)} />{/if}
             {/if}
           {/if}
         {:else}
           <p class="lead">
             {vpx.found ? `Your VPX is ${vpx.found.version}. Tables play in VPX ${vpx.madeForLine}, the newest VPX, or 10.8.0.` : `VPI didn’t find VPX on this PC. Tables play in VPX ${vpx.madeForLine}, the newest VPX, or 10.8.0.`}
-            VPI can get VPX {vpx.madeFor}, the build it’s made for, from VPX’s automatic builds on GitHub and put it in {vpx.getInto || 'VPX’s folder'}{vpx.found ? ', keeping each file it replaces so Settings › Library can put the VPX you have back' : ''}.
+            VPI can get VPX {vpx.madeFor}, the build it’s made for, from VPX’s releases on GitHub and put it in {vpx.getInto || 'VPX’s folder'}{vpx.found ? ', keeping each file it replaces so Settings › Library can put the VPX you have back' : ''}.
           </p>
           {#if getting}
             <p class="soft">Getting VPX {vpx.madeForLine} — the bar at the top shows how it goes. You can carry on meanwhile.</p>
           {:else}
             <div class="field">
-              <button type="button" class="btn" onclick={getVpx} disabled={!vpx.getInto}><Icon name="download" size={16} />Get VPX {vpx.madeForLine}</button>
+              <button type="button" class="btn" onclick={() => (choosing = true)} disabled={!vpx.getInto}><Icon name="download" size={16} />Get VPX {vpx.madeForLine}…</button>
               <button type="button" class="btn ghost" onclick={chooseVpxFolder}><Icon name="folder" size={16} />It’s in another folder…</button>
             </div>
+              {#if choosing}<GetVpx {vpx} onget={getVpx} oncancel={() => (choosing = false)} />{/if}
           {/if}
         {/if}
         {#if problem}<p class="problem">{problem}</p>{/if}

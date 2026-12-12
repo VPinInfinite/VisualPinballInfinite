@@ -260,7 +260,7 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
     }
     // VPX's startup wizard kept from opening over the game, in the settings of the VPX it starts
     if let Some(program) = ::library::spike2::settings_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| ::library::spike2::vpx_in(&String::from_utf8_lossy(&b)))
-        && let Some(version) = ::library::vpx::version(&program)
+        && let Some(version) = ::library::vpx::program_version(&program)
     {
         match ::library::vpx::keep_startup_wizard_closed(&::library::vpx::Vpx { program, version }) {
             Ok(true) => eprintln!("{name}: VPX's startup wizard set as done in its settings"),

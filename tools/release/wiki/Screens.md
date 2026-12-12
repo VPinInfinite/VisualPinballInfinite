@@ -28,7 +28,7 @@ It's the same for every table: a table's own screens and presets leave it as it 
 
 ## Placing the windows
 
-- **Ready-made layouts** for the screens you have: **One screen**, **Table and backglass**, **Ultrawide** (the topper, the backglass and the score display side by side on an ultrawide screen), **Three screens** and **Four screens**. A layout's button lights while the windows are as it put them; choose it again to go back to what was there before.
+- **Ready-made layouts** for the screens you have: **One screen**, **Backglass above the table** (for one upright screen: the backglass across the top, inside the table's window, the table below it; in a game, VPX's menu › Table View fits each table under it), **Table and backglass**, **Ultrawide** (the topper, the backglass and the score display side by side on an ultrawide screen), **Three screens** and **Four screens**. A layout's button lights while the windows are as it put them; choose it again to go back to what was there before.
 - **On the map:** drag each window where it should go, onto another screen too, and its corner to size it. Double-click a window to make it fill its screen.
 - **On your real screens:** **Arrange on your screens** opens a stand-in for each window on the real screens: drag it by its middle and size it by its edges or corner, then **Done** (or Enter) on any of them, or **Cancel**. Close to a screen's edge, it's taken to the edge. **Identify screens** shows each screen's name on it, with the windows set for it.
 - **For each window,** its card (click it to open it):

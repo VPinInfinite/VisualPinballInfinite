@@ -41,7 +41,7 @@ What each button of Meta's Touch controllers does in a game, as VPX sets them: t
 
 ### In the headset
 
-- **A backglass for tables without one:** a table made for screens shows no backglass in VR. On, its B2S or PinUP backglass stands above the playfield.
+- **A backglass for tables without one:** a table made for screens shows no backglass in VR. On, its B2S or PinUP backglass stands above the playfield. A table's own VR room usually has a backglass of its own, so the app leaves VPX's out of its games. A room with none of its own, built for VPX to draw the backglass there as VPX 10.8.0 did, gets VPX's.
 - **Sound from where it plays:** **The backglass** and **The playfield**, each sound heard from where it comes from, as you turn your head.
 - **Your room around the table:** mixed reality. VPX's room is drawn plain black, for the VR program to show your own room there, as Virtual Desktop does with its passthrough set to black.
 

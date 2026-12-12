@@ -12,11 +12,16 @@
 
 ## Which build of VPX
 
-VPX's newest code isn't released yet: VPX's team builds it automatically, many times a week. It was numbered 10.8.1, and is numbered 10.9 now. The 10.8.1 builds on VPX's GitHub releases page, the newest of them 5436 from August 2026, are older test builds that VPX's team names "DO NOT USE".
+The app is made for **VPX 10.9.0 beta** (build 7267), VPX's first release of 10.9. **Get VPX** downloads it from VPX's releases page on GitHub, where its files stay, and the app checks each against the checksum GitHub keeps of it before it's kept.
 
-The app is made for **VPX 10.9.0 build 7251**, one of those automatic builds, and **Get VPX 10.9.0** downloads that build. It comes through nightly.link, a free service that hands out a GitHub project's automatic builds without a GitHub sign-in, and the app checks it against the checksum GitHub keeps of it before it's kept. GitHub keeps an automatic build for 90 days, and a newer version of the app brings a newer build. Where GitHub no longer keeps build 7251, Get VPX brings VPX's newest automatic build of 10.9.0 instead. Where VPX's newest builds are a newer VPX than the app is made for, Get VPX says so and asks you to update the app, whose newer version brings the VPX it's made for.
+It comes in two builds for Windows, and Get VPX asks which one:
 
-Where your library's VPX is an older build, of 10.8.1 or 10.9, Settings › Library says so and offers **Get VPX 10.9.0 (build 7251)** in its place, keeping each file it replaces so yours can be put back. Settings › Library shows the build your tables play in.
+- **Standalone**, which VPX's team recommends: everything VPX needs in one package, with its own VBScript. Play is smoother, and nothing depends on Windows' VBScript, which Microsoft is phasing out. **It plays with VPX's own add-ons only: the classic programs don't run in it** (VPinMAME, B2S Server, PinUP Player, DOF, UltraDMD and FlexDMD). Where you use any of them, Get VPX names them first. With the standalone build, the app switches each to VPX's own add-on, and your ROMs, backglasses and packs stay where they are. Back on the other build, the app sets your classic programs back.
+- **With the Windows editor:** VPX as it has been, with Windows' own VBScript and VPX's old Windows editor. The classic programs run in it, besides VPX's own add-ons.
+
+Both keep their settings in the same folder, `%APPDATA%\VPinballX\10.9`, so you can switch between them: once you have one, Settings › Library offers the other.
+
+VPX's earlier builds of its newest code, numbered 10.8.1 and then 10.9, keep working. Where your library's VPX is one of them, Settings › Library says so and offers **Get VPX 10.9.0 beta (build 7267)** in its place, keeping each file it replaces so yours can be put back. Settings › Library shows the build your tables play in, and whether it's the standalone build. Should VPX's team take the release down, Get VPX brings VPX's newest automatic build of 10.9.0 instead.
 
 VPX 10.8.1's builds are the same VPX as 10.9's, numbered before it: they bring VPX's own add-ons too, and a recent one does what this wiki says of VPX 10.9. VPX 10.9 keeps its settings in a folder of its own, `%APPDATA%\VPinballX\10.9`, apart from 10.8.1's `10.8`. The first time, that folder is made from the one before, as VPX's own first start makes it, and the app's settings pages follow whichever VPX plays.
 
@@ -49,8 +54,8 @@ The first time the app opens, it takes a minute or two to set up.
 
 - **VPX 10.9:** it plays your tables. The app starts it when you press PLAY, and comes back when the game ends.
 - **VPX 10.8.0 alone:** it plays your tables, and the app offers **Get VPX 10.9.0** to put beside it. VPX 10.8.0 stays, and Settings › Library chooses which one plays. **How they differ** compares them.
-- **An older build of VPX 10.8.1 or 10.9:** it plays your tables, and the app offers **Get VPX 10.9.0 (build 7251)**, the build it's made for, in its place.
-- **No VPX, or one older than 10.8.0:** **Get VPX 10.9.0** downloads build 7251, the VPX build the app is made for (see [Which build of VPX](#which-build-of-vpx)), checks it against the checksum GitHub keeps of it, and puts it in VPX's folder, keeping each file it replaces. Where there's no VPX yet, that's the folder your tables folder is in. If VPX is on the PC somewhere the app didn't look, **It's in another folder…** points to it.
+- **An older build of VPX 10.8.1 or 10.9:** it plays your tables, and the app offers **Get VPX 10.9.0 beta (build 7267)**, the build it's made for, in its place.
+- **No VPX, or one older than 10.8.0:** **Get VPX 10.9.0** asks which build you want, standalone or with the Windows editor (see [Which build of VPX](#which-build-of-vpx)). It downloads VPX 10.9.0 beta, checks it against the checksum GitHub keeps of it, and puts it in VPX's folder, keeping each file it replaces. Where there's no VPX yet, that's the folder your tables folder is in. If VPX is on the PC somewhere the app didn't look, **It's in another folder…** points to it.
 
 The download shows in the bar at the top, and you can carry on meanwhile. **Later** goes on without VPX: Settings › Library › VPX has the same **Get VPX 10.9.0**, and **Undo Get VPX** there takes out what it brought, to the Recycle Bin, and puts back the files it replaced.
 
@@ -67,7 +72,7 @@ Future Pinball isn't part of first setup: where it's installed, the app finds it
 - **Your tables play in your own VPX,** with your VPX settings. The app's settings pages change VPX's own settings file, the one VPX's menus change too, so a setting changed in either place is the same setting. VPX 10.8.0 keeps settings of its own, which you change in its own Preferences: the app's pages set VPX 10.9's, and each game in VPX 10.8.0 still gets your controller, sound outputs and volumes, ball trail and supersampling from them.
 - **High scores and machines' memory** stay where VPX keeps them, and each table's page shows them.
 - **VPX reads what sits beside a table** as it always has: its own settings (`<table>.ini`), a replacement script (`<table>.vbs`), its physics (`<table>.vpp`). The table's page shows each.
-- **The programs you play with stay yours.** The first time a table plays in VPX 10.9, each part that has a classic program installed (VPinMAME, B2S Server, PinUP Player, FlexDMD, Windows Media Player, DOF through B2S Server) keeps it, and each part without one gets VPX's own add-on. Settings › Library › Its add-ons switches them, part by part.
+- **The programs you play with stay yours.** The first time a table plays in VPX 10.9, each part that has a classic program installed (VPinMAME, B2S Server, PinUP Player, FlexDMD, Windows Media Player, DOF through B2S Server) keeps it, and each part without one gets VPX's own add-on. Machines' ROMs and Backglasses go together, as VPX's own backglass add-on runs a table's machine only with VPX's own PinMAME: VPinMAME and B2S Server are kept where both are installed, else VPX's own two. FlexDMD is kept where it's installed as UltraDMD too, as VPX's own add-on answers both. A classic program that's since been uninstalled is swapped for VPX's own before your next game. Settings › Library › Its add-ons switches them, part by part, those two together.
 - **Your ratings come with you,** from PinUP Popper (and VPin Studio, which keeps its ratings there), PinballX and PinballY.
 
 ## Updates

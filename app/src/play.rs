@@ -380,15 +380,28 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
     if vr || vr_may_start(vpx, &main) {
         changes.extend(crate::vr::lighter_changes(&main));
     }
-    // a table with a VR room of its own, made for VR or for both, has its own backglass in it: VPX's
-    // added one left out for its game, as for the screens it changes nothing
-    if (vr || vr_may_start(vpx, &main)) && vr_room && vpi_settings::get(&main, "PlayerVR", "AddBackglass").and_then(vpi_settings::vpx_bool) == Some(true) {
+    // a table with a VR room of its own, made for VR or for both, mostly has its own backglass in it:
+    // VPX's added one left out for its game, as for the screens it changes nothing. A room with none
+    // of its own, made for VPX to draw the backglass there itself (as 10.8.0 did in every VR game),
+    // keeps VPX's where it's on (`library::table::room_backglass`; a table whose parts can't be read
+    // counted as one with its own)
+    if (vr || vr_may_start(vpx, &main))
+        && vr_room
+        && vpi_settings::get(&main, "PlayerVR", "AddBackglass").and_then(vpi_settings::vpx_bool) == Some(true)
+        && ::library::table::room_backglass(table).unwrap_or(true)
+    {
         changes.push(Change::set("PlayerVR", "AddBackglass", 0));
     }
     // VPX's sharpening draws a line in the headset: off for a game in VR, the screens keeping theirs
     let always_vr = vpi_settings::get(&main, "PlayerVR", "AskToTurnOn").and_then(vpi_settings::vpx_int) == Some(0);
     if (vr || always_vr) && vpx.has_addons() && vpi_settings::get(&main, "Player", "Sharpen").and_then(vpi_settings::vpx_int).is_some_and(|n| n != 0) {
         changes.push(Change::set("Player", "Sharpen", 0));
+    }
+    // VPX's DOF add-on with no configuration of toys where it reads one fires none, and its search
+    // for a cabinet's boards, which VPX waits on each time a game is told to it, can hold VPX up and
+    // stop it on some PCs: left out of the game, the user's own settings as they are
+    if vpi_settings::get(&main, "Plugin.DOF", "Enable").and_then(vpi_settings::vpx_bool) == Some(true) && !crate::dof_config::vpx_finds_one(&main, vpi_settings::vpx_prefs_folder_for(vpx.version), table, vpx.program.parent()) {
+        changes.push(Change::set("Plugin.DOF", "Enable", 0));
     }
     if recording {
         let on = vpi_settings::get(&main, "Plugin.DMDUtil", "Enable").and_then(vpi_settings::vpx_bool).unwrap_or(false);
@@ -718,10 +731,13 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
     let vr_asked = matches!(run, Run::Vr);
     let trying_layout = matches!(run, Run::TryLayout(_));
     let prepared = (|| -> Result<Prepared, String> {
+        // the PC's fast graphics chip for VPX's program, where it has more than one and none is
+        // chosen for it: VPX's BGFX builds don't ask for it themselves
+        crate::gpu_preference::before_play(&vpx.program);
         // the add-ons VPX plays with, decided the first time, and the folders they look in: VPX
         // 10.8.1's, as 10.8.0 takes none
         if vpx.has_addons() {
-            crate::addons::decide_first()?;
+            crate::addons::decide_first(vpx.standalone())?;
             if let Some(l) = &layout
                 && let Err(e) = crate::addons::set_folders(l)
             {
@@ -962,7 +978,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             let path_given = ::library::vpx::runtime_path().or_else(|| std::env::var_os("PATH"));
             let mut asw_off = false;
             let missing = ::library::vpx::missing_said(&vpx, &::library::vpx::missing_libraries(&vpx.program, path_given.as_deref()));
-            let started = if !::library::vpx::vbscript_ready() {
+            // VPX's standalone build carries its own VBScript
+            let started = if !vpx.standalone() && !::library::vpx::vbscript_ready() {
                 Err(::library::vpx::NO_VBSCRIPT.to_string())
             } else if let Some(missing) = missing {
                 Err(missing)
@@ -1132,7 +1149,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             // a script stopped with an error in VPX 10.8.1: whether it set a ball's ID, and whether
             // VPX 10.8.0, which allowed that, is there to play the table with instead
             let older = vpx.has_addons() && layout.as_ref().is_some_and(|l| ::library::vpx::all_for(l).iter().any(|v| v.plays() && !v.has_addons()));
-            crate::game_notes::fill_script(&mut notes, &path, older);
+            crate::game_notes::fill_script(&mut notes, &path, older, vpx.standalone());
             // a screen named alone, as builds before 5515 named one: named again as this VPX names
             // screens, in every file VPX reads one from
             if notes.iter().any(|n| matches!(n, crate::game_notes::GameNote::Screen { .. }))

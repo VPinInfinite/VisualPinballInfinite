@@ -28,27 +28,34 @@ const GIVEN_S: u64 = 120;
 const MESSAGE: &str = "ERROR [VPI] A message VPX showed: ";
 
 /// VPX's settings for a test: the user's own, unseen and unheard.
+#[cfg(test)]
 pub(crate) fn quiet(settings: &str) -> String {
+    quiet_with(settings, false)
+}
+
+/// VPX's settings for a test, unseen and unheard; a cabinet's toys' add-on left as the settings
+/// have it where `toys` says (a check's own, with no configuration of toys to fire).
+fn quiet_with(settings: &str, toys: bool) -> String {
     let set = |s: &str, k: &str, v: i32| Change::set(s, k, v);
-    vpi_settings::edit(
-        settings,
-        &[
-            set("Player", "PlayfieldFullScreen", 0),
-            set("Player", "PlayfieldWndX", 0),
-            set("Player", "PlayfieldWndY", 0),
-            set("Player", "PlayfieldWidth", 640),
-            set("Player", "PlayfieldHeight", 480),
-            set("Player", "SoundVolume", 0),
-            set("Player", "MusicVolume", 0),
-            set("Player", "MaxFramerate", 30),
-            set("Player", "BGSet", 0),
-            set("Backglass", "BackglassOutput", 0),
-            set("ScoreView", "ScoreViewOutput", 0),
-            set("Topper", "TopperOutput", 0),
-            set("Plugin.DOF", "Enable", 0),
-            set("Plugin.DMDUtil", "Enable", 0),
-        ],
-    )
+    let mut changes = vec![
+        set("Player", "PlayfieldFullScreen", 0),
+        set("Player", "PlayfieldWndX", 0),
+        set("Player", "PlayfieldWndY", 0),
+        set("Player", "PlayfieldWidth", 640),
+        set("Player", "PlayfieldHeight", 480),
+        set("Player", "SoundVolume", 0),
+        set("Player", "MusicVolume", 0),
+        set("Player", "MaxFramerate", 30),
+        set("Player", "BGSet", 0),
+        set("Backglass", "BackglassOutput", 0),
+        set("ScoreView", "ScoreViewOutput", 0),
+        set("Topper", "TopperOutput", 0),
+        set("Plugin.DMDUtil", "Enable", 0),
+    ];
+    if !toys {
+        changes.push(set("Plugin.DOF", "Enable", 0));
+    }
+    vpi_settings::edit(settings, &changes)
 }
 
 /// What VPX's log says of a test: each script error — the first as VPX words it — the machine
@@ -157,8 +164,14 @@ pub fn check(vpx: &Vpx, table: &Path, settings: &str) -> Result<(Vec<ScriptError
 /// The table run unseen and unheard: what VPX's log says, and VPX's exit code (None when it was
 /// stopped).
 pub(crate) fn run(vpx: &Vpx, table: &Path, settings: &str, pictures: &str) -> Result<(String, Option<i32>), String> {
-    // no script runs in VPX without Windows' VBScript, and VPX says nothing of it
-    if !crate::vpx::vbscript_ready() {
+    run_with(vpx, table, settings, pictures, false)
+}
+
+/// `run`, a cabinet's toys' add-on left as the settings have it where `toys` says.
+fn run_with(vpx: &Vpx, table: &Path, settings: &str, pictures: &str, toys: bool) -> Result<(String, Option<i32>), String> {
+    // no script runs in VPX without Windows' VBScript, and VPX says nothing of it; its standalone
+    // build carries its own
+    if !vpx.standalone() && !crate::vpx::vbscript_ready() {
         return Err(crate::vpx::NO_VBSCRIPT.into());
     }
     // a folder for each run: a test and a first start can run at once
@@ -166,7 +179,7 @@ pub(crate) fn run(vpx: &Vpx, table: &Path, settings: &str, pictures: &str) -> Re
     let prefs = std::env::temp_dir().join(format!("vpi-vpx-test-{}-{nanos}", std::process::id()));
     let _ = std::fs::remove_dir_all(&prefs);
     std::fs::create_dir_all(&prefs).map_err(|e| format!("{}: {e}", prefs.display()))?;
-    std::fs::write(prefs.join("VPinballX.ini"), quiet(settings)).map_err(|e| format!("{}: {e}", prefs.display()))?;
+    std::fs::write(prefs.join("VPinballX.ini"), quiet_with(settings, toys)).map_err(|e| format!("{}: {e}", prefs.display()))?;
     // the pictures it takes go in the table folder's Capture: taken out again
     let capture = table.parent().map(|d| d.join("Capture")).unwrap_or_default();
     let before: Vec<PathBuf> = std::fs::read_dir(&capture).into_iter().flatten().flatten().map(|e| e.path()).collect();
@@ -310,6 +323,9 @@ pub(crate) fn unseen_reading(program: &Path, args: &[std::ffi::OsString], second
         block
     });
     let (flags, env_ptr) = env.as_ref().map_or((0, std::ptr::null()), |b| (CREATE_UNICODE_ENVIRONMENT, b.as_ptr().cast::<c_void>()));
+    // VPX's standalone build is a console program: no console window of its own (the flag is
+    // passed over for VPX's other builds, which are windowed programs)
+    let flags = flags | crate::vpx::CREATE_NO_WINDOW;
     // SAFETY: the error mode this process starts it with: no dialog waits on the unseen desktop
     let mode_before = unsafe { SetErrorMode(SEM) };
     // SAFETY: a writable, NUL-ended command line; an environment block ended as Windows reads one,
@@ -456,6 +472,60 @@ mod tests {
             for line in log.lines().filter(|l| l.contains(" ERROR ") || l.contains("error on line") || l.contains(MESSAGE)) {
                 println!("  {line}");
             }
+        }
+    }
+
+    /// Tables run unseen in a test library's VPX (`VPI_TEST_LIBRARY`) with settings of one's own
+    /// over its own (`VPI_TEST_INI`, an ini file: a problem report's add-ons as its `VPinballX.ini`
+    /// has them, ours among them), to see where a game said to stop stops: how each run ended, the
+    /// errors its log tells and its last lines. VPX's toys' add-on stays as they set it with
+    /// `VPI_TEST_TOYS=1` — only where no configuration of toys is there to fire — and
+    /// `VPI_TEST_PICTURES` runs longer. `VPI_TEST_TABLES=<a table file>;... cargo test --release -p
+    /// library --lib a_table_in_vpx_with_these_settings -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn a_table_in_vpx_with_these_settings() {
+        let lib = std::fs::canonicalize(std::env::var_os("VPI_TEST_LIBRARY").expect("VPI_TEST_LIBRARY")).unwrap();
+        let vpx = crate::vpx::newest_in(std::slice::from_ref(&lib)).unwrap();
+        let own = std::fs::read_to_string(lib.join("prefs").join("VPinballX.ini")).unwrap();
+        let wanted = std::fs::read_to_string(std::env::var_os("VPI_TEST_INI").expect("VPI_TEST_INI")).unwrap();
+        let changes: Vec<Change> = vpi_settings::parse_ini(&wanted).into_iter().map(|(section, name, value)| Change::set(&section, &name, value)).collect();
+        let settings = vpi_settings::edit(&own, &changes);
+        let toys = std::env::var("VPI_TEST_TOYS").is_ok_and(|v| v.trim() == "1");
+        let pictures = std::env::var("VPI_TEST_PICTURES").ok().filter(|p| p.trim().parse::<u32>().is_ok()).unwrap_or_else(|| PICTURES.to_string());
+        println!("VPX {:?}, {} settings set, toys {}, {pictures} pictures", vpx.version, changes.len(), if toys { "as set" } else { "off" });
+        for table in std::env::var("VPI_TEST_TABLES").expect("VPI_TEST_TABLES").split(';').map(str::trim).filter(|t| !t.is_empty()) {
+            let (log, code) = run_with(&vpx, Path::new(table), &settings, pictures.trim(), toys).unwrap();
+            println!("{}: ended {code:?}; ours loaded: {}", Path::new(table).file_name().unwrap().to_string_lossy(), log.contains(&format!("Plugin {} loaded", crate::vpx_addon::ID)));
+            // the machine PinMAME found, where one started
+            for line in log.lines().filter(|l| l.contains(" ERROR ") || l.contains("error on line") || l.contains(MESSAGE) || l.contains("Game found")) {
+                println!("  {line}");
+            }
+            let lines: Vec<&str> = log.lines().collect();
+            println!("  --- its log's end\n{}", lines[lines.len().saturating_sub(12)..].join("\n"));
+            // the whole log kept where asked, the last table's
+            if let Some(file) = std::env::var_os("VPI_TEST_LOG") {
+                std::fs::write(file, &log).unwrap();
+            }
+        }
+    }
+
+    /// A program run unseen for a while, its own way: `VPI_UNSEEN_PROGRAM`, its arguments in
+    /// `VPI_UNSEEN_ARGS` (each between `|`), stopped after `VPI_UNSEEN_SECONDS` (40 unless set) —
+    /// a VPX build with no capture mode (10.8.0) given `-Ini <a file of one's own> -Play <table>`,
+    /// its log read after where it writes it: how it ended and the messages it showed. `cargo test
+    /// --release -p library --lib a_program_run_unseen -- --ignored --nocapture`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn a_program_run_unseen() {
+        let program = PathBuf::from(std::env::var_os("VPI_UNSEEN_PROGRAM").expect("VPI_UNSEEN_PROGRAM"));
+        let args: Vec<std::ffi::OsString> = std::env::var("VPI_UNSEEN_ARGS").unwrap_or_default().split('|').map(str::trim).filter(|a| !a.is_empty()).map(Into::into).collect();
+        let seconds = std::env::var("VPI_UNSEEN_SECONDS").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(40);
+        let (code, messages) = unseen_reading(&program, &args, seconds).unwrap();
+        println!("{}: ended {code:?} (None: stopped after {seconds} s)", program.display());
+        for m in messages {
+            println!("  a message it showed: {m}");
         }
     }
 

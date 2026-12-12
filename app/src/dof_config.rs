@@ -73,6 +73,37 @@ fn holds_set(dir: &Path) -> bool {
     dir.join("GlobalConfig_B2SServer.xml").is_file() || std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| is_board_file(&e.file_name().to_string_lossy())))
 }
 
+/// Whether `dir` holds a board's file or LedControl's, as libdof lists them
+/// (`GlobalConfig::GetIniFilesDictionary`: `directoutputconfig*.ini`, `ledcontrol*.ini`).
+fn holds_boards(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+            (n.starts_with("directoutputconfig") || n.starts_with("ledcontrol")) && n.ends_with(".ini") && e.file_type().is_ok_and(|t| !t.is_dir())
+        })
+    })
+}
+
+/// Whether VPX's DOF add-on finds a configuration of toys, wherever libdof looks for one (VPX's
+/// `DOFPlugin.cpp`, libdof's `DOF::Init` and `GlobalConfig::GetIniFilesDictionary`): DOF's global
+/// configuration in the `directoutputconfig` folder of the folder the add-on's own setting names
+/// (`[Plugin.DOF]` `DOFPath`), else of VPX's settings folder (`prefs`), or in `directoutputconfig`
+/// of the folder VPX runs in — the table's own, as VPX makes it the working folder of a game; else a
+/// board's file or LedControl's in that first `directoutputconfig` folder, beside the table, or in
+/// the folder VPX runs in. VPX's own folder (`vpx_folder`), where VPX starts, counted the same. Without
+/// one it has no toy to fire.
+pub fn vpx_finds_one(main: &[(String, String, String)], prefs: Option<PathBuf>, table: &Path, vpx_folder: Option<&Path>) -> bool {
+    let own = vpi_settings::get(main, "Plugin.DOF", "DOFPath").map(vpi_settings::vpx_trim).filter(|p| !p.trim().is_empty()).map(PathBuf::from);
+    let Some(base) = own.or(prefs) else {
+        // nowhere to look: left as it is
+        return true;
+    };
+    let config = base.join("directoutputconfig");
+    let runs_in: Vec<&Path> = table.parent().into_iter().chain(vpx_folder).collect();
+    let global = |dir: &Path| dir.join("GlobalConfig_B2SServer.xml").is_file();
+    global(&config) || runs_in.iter().any(|dir| global(&dir.join("directoutputconfig"))) || holds_boards(&config) || runs_in.iter().any(|dir| holds_boards(dir))
+}
+
 /// Where the configuration is: VPX 10.8.1's folder, which its DOF add-on reads; else where our own
 /// player read it, else VPX 10.8.0's, to bring over; none when none holds a set.
 pub fn found() -> Option<Found> {
@@ -134,4 +165,53 @@ pub fn import(picked: &Path) -> Result<usize, String> {
         std::fs::write(&to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
     }
     Ok(files.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vpx_finds_one;
+
+    #[test]
+    fn a_configuration_found_where_vpxs_dof_add_on_reads_it() {
+        let base = std::env::temp_dir().join(format!("vpi-dof-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (prefs, own, tables, vpx) = (base.join("prefs"), base.join("own"), base.join("Tables"), base.join("VPX"));
+        for dir in [prefs.join("directoutputconfig"), own.join("directoutputconfig"), tables.clone(), vpx.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let table = tables.join("A Table (Maker 1990).vpx");
+        let none: Vec<(String, String, String)> = Vec::new();
+        let finds = |main: &[(String, String, String)], prefs: Option<std::path::PathBuf>| vpx_finds_one(main, prefs, &table, Some(&vpx));
+        // an empty folder, and no folder at all: none
+        assert!(!finds(&none, Some(prefs.clone())));
+        assert!(!finds(&none, Some(base.join("nowhere"))));
+        // a board's file, or LedControl's, in VPX's settings folder
+        std::fs::write(prefs.join("directoutputconfig").join("directoutputconfig30.ini"), "").unwrap();
+        assert!(finds(&none, Some(prefs.clone())));
+        std::fs::remove_file(prefs.join("directoutputconfig").join("directoutputconfig30.ini")).unwrap();
+        std::fs::write(prefs.join("directoutputconfig").join("LedControl.ini"), "").unwrap();
+        assert!(finds(&none, Some(prefs.clone())));
+        std::fs::remove_file(prefs.join("directoutputconfig").join("LedControl.ini")).unwrap();
+        // the folder its own setting names, in VPX's settings folder's place
+        let named = vec![("Plugin.DOF".to_string(), "DOFPath".to_string(), own.display().to_string())];
+        assert!(!finds(&named, Some(prefs.clone())));
+        std::fs::write(own.join("directoutputconfig").join("GlobalConfig_B2SServer.xml"), "").unwrap();
+        assert!(finds(&named, Some(prefs.clone())));
+        // a board's file beside the table, or in VPX's own folder, as libdof reads its working folder
+        std::fs::write(tables.join("directoutputconfig30.ini"), "").unwrap();
+        assert!(finds(&none, Some(prefs.clone())));
+        std::fs::remove_file(tables.join("directoutputconfig30.ini")).unwrap();
+        std::fs::write(vpx.join("ledcontrol.ini"), "").unwrap();
+        assert!(finds(&none, Some(prefs.clone())));
+        std::fs::remove_file(vpx.join("ledcontrol.ini")).unwrap();
+        // a folder of that name is no board's file
+        std::fs::create_dir_all(tables.join("directoutputconfig")).unwrap();
+        assert!(!finds(&none, Some(prefs.clone())));
+        // DOF's global configuration in the working folder's directoutputconfig
+        std::fs::write(tables.join("directoutputconfig").join("GlobalConfig_B2SServer.xml"), "").unwrap();
+        assert!(finds(&none, Some(prefs)));
+        // nowhere to look: left as it is
+        assert!(vpx_finds_one(&none, None, &table, None));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

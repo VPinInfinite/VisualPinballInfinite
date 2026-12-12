@@ -49,4 +49,7 @@ minisign-verify = "=0.3.0"
 # location service and its folder picker for first setup
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
-windows = { version = "0.62.2", features = ["Devices_Geolocation", "Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62.2", features = ["Devices_Geolocation", "Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# the controllers XInput doesn't list (a PlayStation controller, a Switch Pro, a USB pad), read for
+# the pause menu as VPX reads them: SDL, built as the player builds it (the same version and kinds)
+sdl3-sys = { version = "0.7", default-features = false, features = ["build-from-source-static", "no-sdl-libc"] }

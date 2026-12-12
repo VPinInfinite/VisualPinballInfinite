@@ -2,7 +2,7 @@
 
 Visual Pinball Infinite is a free, open-source front end and table and media manager for Visual Pinball X (VPX) on Windows 10 and 11, and one place for VPX's settings. Your tables play in VPX itself: **PLAY** starts VPX with the table, VPX 10.9 or 10.8.0, as a front end does. Future Pinball's tables can sit beside them, played in Future Pinball through BAM, and VPX's tables can play in a VR headset too. Around the games, the app looks after your library: adding tables and everything that comes with them, their pictures and videos, high scores and achievements, your screens, sound and controls, and every setting.
 
-You bring the tables and their ROMs. If VPX isn't on your PC, the app gets VPX 10.9 for you, from VPX's own automatic builds.
+You bring the tables and their ROMs. If VPX isn't on your PC, the app gets VPX 10.9 for you, from VPX's own releases on GitHub.
 
 ## Getting started
 

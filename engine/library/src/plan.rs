@@ -405,8 +405,9 @@ pub fn plan(contents: &Contents, source: &Source, table: Option<&str>, rom: Opti
             }
             Kind::DmdFolder => {
                 let folder = contents.dmd_folder.as_deref().unwrap_or("");
-                let name = folder.rsplit('/').next().unwrap_or(folder);
-                (Some(layout.tables.join(name).join(below(folder, p))), None)
+                // named as in the drop; where the drop is the folder itself, as the drop is
+                let name = if folder.is_empty() { contents.dmd_name.as_deref().unwrap_or("") } else { folder.rsplit('/').next().unwrap_or(folder) };
+                if crate::installed::plain_name(name) { (Some(layout.tables.join(name).join(below(folder, p))), None) } else { (None, Some(NO_FOLDER.into())) }
             }
             Kind::Music => {
                 // as the script names it, below a `music` folder; else in a folder named as the

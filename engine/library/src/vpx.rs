@@ -50,6 +50,14 @@ impl Vpx {
     pub fn line(&self) -> String {
         format!("{}.{}.{}", self.version[0], self.version[1], self.version[2])
     }
+
+    /// Whether it's VPX's standalone build, the one VPX's team makes for every platform, Windows
+    /// too: it runs tables' scripts with its own VBScript (`STANDALONE_SCRIPTS`) and never starts
+    /// Windows' COM, so it plays with VPX's own add-ons alone, none of the classic programs (the
+    /// classic VPinMAME, B2S Server, PinUP Player, DOF, UltraDMD and FlexDMD run through COM).
+    pub fn standalone(&self) -> bool {
+        inside(&self.program).standalone
+    }
 }
 
 /// The version a program carries in its version resource (VS_FIXEDFILEINFO's file version), as
@@ -93,6 +101,90 @@ pub fn version(_program: &Path) -> Option<[u16; 4]> {
     None
 }
 
+/// The library VPX's standalone build runs tables' scripts with, its own VBScript (libwinevbs),
+/// which its program loads as it starts: VPX's other builds for Windows use Windows' own.
+pub const STANDALONE_SCRIPTS: &str = "winevbs64.dll";
+
+/// Windows' flag for a console program started without a console window of its own
+/// (`CREATE_NO_WINDOW`): VPX's standalone build is one.
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// A VPX program's version: as its version resource has it, else as VPX writes it into its program
+/// as text, which its standalone build's program alone carries (it has no version resource).
+pub fn program_version(program: &Path) -> Option<[u16; 4]> {
+    version(program).or_else(|| inside(program).version)
+}
+
+/// What a VPX program carries inside beyond its version resource: its version as text, and whether
+/// it loads VPX's own VBScript (`STANDALONE_SCRIPTS`), VPX's standalone build's mark. Read once for
+/// each program file as it stands, by its size and date.
+#[derive(Clone, Copy, Debug, Default)]
+struct Inside {
+    version: Option<[u16; 4]>,
+    standalone: bool,
+}
+
+type Seen = (PathBuf, u64, Option<std::time::SystemTime>, Inside);
+
+fn inside(program: &Path) -> Inside {
+    static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
+    let Ok(meta) = std::fs::metadata(program) else { return Inside::default() };
+    let (len, modified) = (meta.len(), meta.modified().ok());
+    if let Some(seen) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|s| s.0 == program && s.1 == len && s.2 == modified) {
+        return seen.3;
+    }
+    let Ok(bytes) = std::fs::read(program) else { return Inside::default() };
+    let found = Inside { version: version_text_in(&bytes), standalone: imports_of(&bytes).iter().any(|l| l.eq_ignore_ascii_case(STANDALONE_SCRIPTS)) };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.retain(|s| s.0 != program);
+    seen.push((program.to_path_buf(), len, modified, found));
+    found
+}
+
+/// VPX's version as its program carries it as text (`10.9.0.7267`): the newest such in it, from
+/// 10.8 on, its build at least a thousand, not inside a longer run of digits and dots.
+fn version_text_in(bytes: &[u8]) -> Option<[u16; 4]> {
+    let mut best: Option<[u16; 4]> = None;
+    for at in 0..bytes.len().saturating_sub(10) {
+        if bytes[at..at + 3] != b"10."[..] || (at > 0 && (bytes[at - 1].is_ascii_digit() || bytes[at - 1] == b'.')) {
+            continue;
+        }
+        if let Some(v) = version_at(&bytes[at..])
+            && v[1] >= 8
+            && v[3] >= 1000
+            && best.is_none_or(|b| v > b)
+        {
+            best = Some(v);
+        }
+    }
+    best
+}
+
+/// Four numbers joined by dots at the start of `text`, none longer than five digits, the text not
+/// going on with a digit or a dot.
+fn version_at(text: &[u8]) -> Option<[u16; 4]> {
+    let mut v = [0u16; 4];
+    let mut p = 0;
+    for (k, slot) in v.iter_mut().enumerate() {
+        if k > 0 {
+            if text.get(p) != Some(&b'.') {
+                return None;
+            }
+            p += 1;
+        }
+        let digits = text.get(p..)?.iter().take(6).take_while(|b| b.is_ascii_digit()).count();
+        if digits == 0 || digits > 5 {
+            return None;
+        }
+        *slot = std::str::from_utf8(&text[p..p + digits]).ok()?.parse().ok()?;
+        p += digits;
+    }
+    match text.get(p) {
+        Some(b) if b.is_ascii_digit() || *b == b'.' => None,
+        _ => Some(v),
+    }
+}
+
 /// Every one of VPX's programs in `folders`, the newest first, the first named in `PROGRAMS` first
 /// among equals.
 pub fn all_in(folders: &[PathBuf]) -> Vec<Vpx> {
@@ -101,7 +193,7 @@ pub fn all_in(folders: &[PathBuf]) -> Vec<Vpx> {
         for name in PROGRAMS {
             let program = folder.join(name);
             if program.is_file() && !all.iter().any(|v| v.program == program) {
-                all.push(Vpx { version: version(&program).unwrap_or_default(), program });
+                all.push(Vpx { version: program_version(&program).unwrap_or_default(), program });
             }
         }
     }
@@ -126,7 +218,7 @@ fn folders_of(layout: &Layout) -> Vec<PathBuf> {
 pub fn all_for(layout: &Layout) -> Vec<Vpx> {
     if let Some(named) = std::env::var_os("VPI_VPX").map(PathBuf::from) {
         if named.is_file() {
-            return vec![Vpx { version: version(&named).unwrap_or_default(), program: named }];
+            return vec![Vpx { version: program_version(&named).unwrap_or_default(), program: named }];
         }
         return all_in(&[named]);
     }
@@ -182,6 +274,13 @@ pub fn play_command(vpx: &Vpx, table: &Path, prefs: Option<&Path>) -> Command {
     }
     if let Some(path) = runtime_path() {
         command.env("PATH", path);
+    }
+    // VPX's standalone build is a console program: started without a console window of its own
+    // (the flag is passed over for VPX's other builds, which are windowed programs)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
     command
 }
@@ -549,13 +648,48 @@ pub struct Release {
     pub sha256: String,
 }
 
-/// The VPX build the app is made and checked with. VPX's newest code has no release: its builds are
-/// VPX's automatic builds of it (numbered 10.8.1, then 10.9.0, by the commits on its `master`), the
-/// builds on its releases page older ones it names "DO NOT USE". Its zip comes as VPX's own build
-/// made it, through nightly.link, which hands out a public project's automatic builds without a
-/// GitHub sign-in, and is checked against the checksum GitHub keeps of it. GitHub keeps an automatic
-/// build for 90 days.
-pub const MADE_FOR: u16 = 7251;
+/// Which of VPX's builds for Windows: its regular build, with its Windows editor, run with Windows'
+/// own VBScript and COM, so the classic programs run in it too; or its standalone build, the one
+/// VPX's team makes for every platform and recommends on Windows from 10.9 on, carrying its own
+/// VBScript and no COM (`Vpx::standalone`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Regular,
+    Standalone,
+}
+
+impl Kind {
+    /// The end of its zip's name after the version.
+    fn zip_end(self) -> &'static str {
+        match self {
+            Kind::Regular => "-windows-x64-Release.zip",
+            Kind::Standalone => "-windows-standalone-x64-Release.zip",
+        }
+    }
+
+    /// The end of its tag, so that each kind put in keeps the files it replaced apart.
+    fn tag_end(self) -> &'static str {
+        match self {
+            Kind::Regular => "",
+            Kind::Standalone => "-standalone",
+        }
+    }
+
+    /// In words, after the version.
+    pub fn words(self) -> &'static str {
+        match self {
+            Kind::Regular => "with its Windows editor",
+            Kind::Standalone => "standalone",
+        }
+    }
+}
+
+/// The VPX build the app is made and checked with: VPX 10.9.0 beta, build 7267, VPX's release on
+/// its releases page, where its files stay, each checked against the checksum GitHub keeps of it.
+/// (Before it, VPX's newest code had no release: the app was made for one of its automatic builds,
+/// which GitHub keeps 90 days, and which Get VPX still falls back on.)
+pub const MADE_FOR: u16 = 7267;
 
 /// That build's whole version.
 pub const MADE_FOR_VERSION: [u16; 4] = [10, 9, 0, MADE_FOR];
@@ -563,16 +697,25 @@ pub const MADE_FOR_VERSION: [u16; 4] = [10, 9, 0, MADE_FOR];
 /// That build's line, the newer one the app gets and plays tables in.
 pub const MADE_FOR_LINE: &str = "10.9.0";
 
-/// That build, as Get VPX downloads it.
-pub fn made_for() -> Release {
+/// That build's release on VPX's releases page, and its name there.
+pub const MADE_FOR_TAG: &str = "v10.9.0-7267-6a54969e2";
+pub const MADE_FOR_NAME: &str = "10.9.0 beta";
+
+/// That build, of either kind, as Get VPX downloads it.
+pub fn made_for(kind: Kind) -> Release {
+    let (size, sha256) = match kind {
+        Kind::Regular => (126_933_093, "6f93321b6a18c515d9fc2d1a1517bc2074039af6b493e8ca1cfee635be9c16c1"),
+        Kind::Standalone => (122_604_183, "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f"),
+    };
+    let zip = format!("VPinballX_BGFX-10.9.0-7267-6a54969e2{}", kind.zip_end());
     Release {
-        tag: "v10.9.0-7251-d01d65f1b".into(),
-        title: "VPX 10.9.0 build 7251, an automatic build of VPX's code".into(),
+        tag: format!("{MADE_FOR_TAG}{}", kind.tag_end()),
+        title: format!("VPX {MADE_FOR_NAME} (build {MADE_FOR}), {}", kind.words()),
         prerelease: true,
-        zip: "VPinballX_BGFX-10.9.0-7251-d01d65f1b-windows-x64-Release.zip".into(),
-        url: "https://nightly.link/vpinball/vpinball/actions/artifacts/16014493662.zip".into(),
-        size: 126_880_833,
-        sha256: "4e4c231080c5c21050831f4a7dbc418c390d8deec2cc1e587986529aa2bacccf".into(),
+        url: format!("https://github.com/vpinball/vpinball/releases/download/{MADE_FOR_TAG}/{zip}"),
+        zip,
+        size,
+        sha256: sha256.into(),
     }
 }
 
@@ -582,10 +725,18 @@ pub fn older_than_made_for(version: [u16; 4]) -> bool {
     version[..3] >= [10, 8, 1][..] && version[3] < MADE_FOR
 }
 
-/// Whether GitHub still keeps the build the app is made for, an automatic build being kept 90 days:
-/// `None` where GitHub can't tell.
-pub fn made_for_kept() -> Option<bool> {
-    let id = artifact_of(&made_for().url)?;
+/// Whether GitHub still keeps the build the app is made for: its release, which VPX's team could
+/// take down, or an automatic build, kept 90 days. `None` where GitHub can't tell.
+pub fn made_for_kept(kind: Kind) -> Option<bool> {
+    let url = made_for(kind).url;
+    let Some(id) = artifact_of(&url) else {
+        let (code, _) = github_get(&format!("https://api.github.com/repos/vpinball/vpinball/releases/tags/{MADE_FOR_TAG}")).ok()?;
+        return match code {
+            404 | 410 => Some(false),
+            200 => Some(true),
+            _ => None,
+        };
+    };
     let (code, body) = github_get(&format!("https://api.github.com/repos/vpinball/vpinball/actions/artifacts/{id}")).ok()?;
     match code {
         404 | 410 => Some(false),
@@ -599,11 +750,12 @@ fn artifact_of(url: &str) -> Option<u64> {
     url.rsplit('/').next()?.strip_suffix(".zip")?.parse().ok()
 }
 
-/// VPX's newest automatic build of `line` (`10.8.1`) for Windows, for where GitHub no longer keeps
-/// the build the app is made for: the BGFX program's zip from the newest successful run of VPX's
-/// main build on `master`, through nightly.link, with the checksum GitHub keeps of it. `None` where
-/// the newest runs made none of that line — VPX's newest code numbered a newer VPX since.
-pub fn newest_automatic(line: &str) -> Result<Option<Release>, String> {
+/// VPX's newest automatic build of `line` (`10.8.1`) for Windows, of that kind, for where GitHub no
+/// longer keeps the build the app is made for: the BGFX program's zip from the newest successful
+/// run of VPX's main build on `master`, through nightly.link, with the checksum GitHub keeps of it.
+/// `None` where the newest runs made none of that line — VPX's newest code numbered a newer VPX
+/// since.
+pub fn newest_automatic(line: &str, kind: Kind) -> Result<Option<Release>, String> {
     let (code, runs) = github_get(AUTOMATIC_RUNS)?;
     if code != 200 {
         return Err(format!("VPX's automatic builds couldn't be read from GitHub (HTTP {code})."));
@@ -613,7 +765,7 @@ pub fn newest_automatic(line: &str) -> Result<Option<Release>, String> {
         if code != 200 {
             return Err(format!("VPX's automatic build couldn't be read from GitHub (HTTP {code})."));
         }
-        if let Some(release) = bgfx_in(&made, line) {
+        if let Some(release) = bgfx_in(&made, line, kind) {
             return Ok(Some(release));
         }
     }
@@ -640,23 +792,24 @@ fn run_ids(json: &str) -> Vec<u64> {
     list.get("workflow_runs").and_then(|r| r.as_array()).into_iter().flatten().filter_map(|r| r.get("id")?.as_u64()).collect()
 }
 
-/// The zip of `line`'s BGFX program for Windows among what a run made (GitHub's list of its
-/// artifacts, as JSON), while GitHub keeps it, as nightly.link hands it out.
-fn bgfx_in(json: &str, line: &str) -> Option<Release> {
+/// The zip of `line`'s BGFX program for Windows, of that kind, among what a run made (GitHub's
+/// list of its artifacts, as JSON), while GitHub keeps it, as nightly.link hands it out.
+fn bgfx_in(json: &str, line: &str, kind: Kind) -> Option<Release> {
     use serde_json::Value;
     let list: Value = serde_json::from_str(json).ok()?;
     let start = format!("VPinballX_BGFX-{line}-");
     list.get("artifacts")?.as_array()?.iter().find_map(|a| {
         let name = a.get("name")?.as_str()?;
-        let made = name.strip_prefix(&start)?.strip_suffix("-windows-x64-Release.zip")?;
+        let made = name.strip_prefix(&start)?.strip_suffix(kind.zip_end())?;
         if a.get("expired").and_then(Value::as_bool) != Some(false) {
             return None;
         }
         let sha256 = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
         let build = made.split('-').next()?;
+        let standalone = if kind == Kind::Standalone { ", standalone" } else { "" };
         Some(Release {
-            tag: format!("v{line}-{made}"),
-            title: format!("VPX {line} build {build}, an automatic build of VPX's code"),
+            tag: format!("v{line}-{made}{}", kind.tag_end()),
+            title: format!("VPX {line} build {build}, an automatic build of VPX's code{standalone}"),
             prerelease: true,
             zip: name.to_string(),
             url: format!("https://nightly.link/vpinball/vpinball/actions/artifacts/{}.zip", a.get("id")?.as_u64()?),
@@ -972,16 +1125,34 @@ mod tests {
             {"id": 2, "name": "VPinballX_GL-10.8.1-6921-bdbccaf30-windows-x64-Release.zip", "size_in_bytes": 5, "expired": false, "digest": "sha256:bb"},
             {"id": 3, "name": "VPinballX_BGFX-10.8.1-6921-bdbccaf30-windows-x86-Release.zip", "size_in_bytes": 5, "expired": false, "digest": "sha256:cc"},
             {"id": 4, "name": "VPinballX_BGFX-10.8.1-6921-bdbccaf30-windows-x64-Debug.zip", "size_in_bytes": 5, "expired": false, "digest": "sha256:dd"},
+            {"id": 14406868244, "name": "VPinballX_BGFX-10.8.1-6921-bdbccaf30-windows-standalone-x64-Release.zip", "size_in_bytes": 120000000, "expired": false, "digest": "sha256:5A1E"},
             {"id": 14406868243, "name": "VPinballX_BGFX-10.8.1-6921-bdbccaf30-windows-x64-Release.zip", "size_in_bytes": 130262029, "expired": false, "digest": "sha256:3FE5"}]}"#;
-        let r = bgfx_in(made, "10.8.1").unwrap();
+        let r = bgfx_in(made, "10.8.1", Kind::Regular).unwrap();
         assert_eq!(
             (r.tag.as_str(), r.url.as_str(), r.size, r.sha256.as_str(), r.prerelease),
             ("v10.8.1-6921-bdbccaf30", "https://nightly.link/vpinball/vpinball/actions/artifacts/14406868243.zip", 130_262_029, "3fe5", true)
         );
         assert_eq!(r.title, "VPX 10.8.1 build 6921, an automatic build of VPX's code");
-        assert!(bgfx_in(made, "10.9.0").is_none());
-        assert!(bgfx_in(&made.replace(r#""expired": false, "digest": "sha256:3FE5""#, r#""expired": true, "digest": "sha256:3FE5""#), "10.8.1").is_none());
-        assert!(bgfx_in(&made.replace(r#""digest": "sha256:3FE5""#, r#""digest": null"#), "10.8.1").is_none());
+        // the standalone build: its own zip, its tag kept apart from the regular one's
+        let s = bgfx_in(made, "10.8.1", Kind::Standalone).unwrap();
+        assert_eq!((s.tag.as_str(), s.url.as_str(), s.sha256.as_str()), ("v10.8.1-6921-bdbccaf30-standalone", "https://nightly.link/vpinball/vpinball/actions/artifacts/14406868244.zip", "5a1e"));
+        assert_eq!(s.title, "VPX 10.8.1 build 6921, an automatic build of VPX's code, standalone");
+        assert!(bgfx_in(made, "10.9.0", Kind::Regular).is_none());
+        assert!(bgfx_in(&made.replace(r#""expired": false, "digest": "sha256:3FE5""#, r#""expired": true, "digest": "sha256:3FE5""#), "10.8.1", Kind::Regular).is_none());
+        assert!(bgfx_in(&made.replace(r#""digest": "sha256:3FE5""#, r#""digest": null"#), "10.8.1", Kind::Regular).is_none());
+    }
+
+    #[test]
+    fn vpxs_version_read_from_the_text_inside_its_program() {
+        assert_eq!(version_text_in(b"\0VPX 10.9.0.7267\0"), Some([10, 9, 0, 7267]));
+        // the newest where there are several, from 10.8 on, a build of at least a thousand
+        assert_eq!(version_text_in(b"10.8.1.5436\x0010.9.0.7267\0"), Some([10, 9, 0, 7267]));
+        assert_eq!(version_text_in(b"Windows 10.0.22621.0 SDK"), None);
+        assert_eq!(version_text_in(b"10.9.0.12\0"), None);
+        // inside a longer run of digits and dots: not a version of VPX's
+        assert_eq!(version_text_in(b"110.9.0.7267\0"), None);
+        assert_eq!(version_text_in(b"10.9.0.7267.5\0"), None);
+        assert_eq!(version_text_in(b"1.10.9.0.7267\0"), None);
     }
 
     /// VPX's newest automatic build of each line as GitHub lists them today (`VPI_VPX_LINES`, else
@@ -992,15 +1163,19 @@ mod tests {
     fn on_github_today() {
         let lines = std::env::var("VPI_VPX_LINES").unwrap_or_else(|_| "10.8.1,10.9.0".into());
         for line in lines.split(',') {
-            match newest_automatic(line.trim()).unwrap() {
-                Some(r) => {
-                    println!("newest {line}: {} · {} · {} bytes · {}", r.tag, r.url, r.size, r.sha256);
-                    assert_eq!(r.sha256.len(), 64);
+            for kind in [Kind::Regular, Kind::Standalone] {
+                match newest_automatic(line.trim(), kind).unwrap() {
+                    Some(r) => {
+                        println!("newest {line} {}: {} · {} · {} bytes · {}", kind.words(), r.tag, r.url, r.size, r.sha256);
+                        assert_eq!(r.sha256.len(), 64);
+                    }
+                    None => println!("newest {line} {}: none among the newest runs", kind.words()),
                 }
-                None => println!("newest {line}: none among the newest runs"),
             }
         }
-        println!("build {MADE_FOR} still kept: {:?}", made_for_kept());
+        for kind in [Kind::Regular, Kind::Standalone] {
+            println!("build {MADE_FOR} {} still kept: {:?}", kind.words(), made_for_kept(kind));
+        }
     }
 
     #[test]
@@ -1020,11 +1195,18 @@ mod tests {
 
     #[test]
     fn the_build_the_app_is_made_for() {
-        let r = made_for();
-        assert!(r.zip.contains(&format!("-{MADE_FOR}-")) && r.tag.contains(&format!("-{MADE_FOR}-")));
-        assert!(r.url.starts_with("https://nightly.link/vpinball/vpinball/actions/artifacts/"));
-        assert!(artifact_of(&r.url).is_some());
-        assert_eq!(r.sha256.len(), 64);
+        for kind in [Kind::Regular, Kind::Standalone] {
+            let r = made_for(kind);
+            assert!(r.zip.contains(&format!("-{MADE_FOR}-")) && r.tag.contains(&format!("-{MADE_FOR}-")));
+            // from VPX's release, where its files stay
+            assert!(r.url.starts_with(&format!("https://github.com/vpinball/vpinball/releases/download/{MADE_FOR_TAG}/")) && r.url.ends_with(&r.zip));
+            assert!(artifact_of(&r.url).is_none());
+            assert_eq!(r.sha256.len(), 64);
+            assert!(MADE_FOR_TAG.contains(&format!("-{MADE_FOR}-")));
+        }
+        // each kind's files kept apart when put in
+        assert_ne!(made_for(Kind::Regular).tag, made_for(Kind::Standalone).tag);
+        assert!(made_for(Kind::Standalone).zip.contains("-windows-standalone-x64-"));
         assert!(older_than_made_for([10, 8, 1, 5436]));
         assert!(older_than_made_for([10, 8, 1, 6758]));
         assert!(older_than_made_for([10, 9, 0, 6955]));
@@ -1108,6 +1290,17 @@ mod tests {
         let vpx = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\vpx-build\vpx-10.8.1-5436\VPinballX\VPinballX_BGFX64.exe");
         if vpx.is_file() {
             assert_eq!(version(&vpx), Some([10, 8, 1, 5436]));
+        }
+        // VPX 10.9.0 beta's two builds, where it holds them: the standalone one carrying its
+        // version only as text, and its own VBScript
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\vpx-build");
+        let (regular, standalone) = (build.join(r"vpx-10.9.0-7267\VPinballX_BGFX64.exe"), build.join(r"vpx-10.9.0-7267-standalone\VPinballX_BGFX64.exe"));
+        if regular.is_file() && standalone.is_file() {
+            assert_eq!(program_version(&regular), Some([10, 9, 0, 7267]));
+            assert_eq!(version(&standalone), None);
+            assert_eq!(program_version(&standalone), Some([10, 9, 0, 7267]));
+            assert!(!Vpx { program: regular, version: [10, 9, 0, 7267] }.standalone());
+            assert!(Vpx { program: standalone, version: [10, 9, 0, 7267] }.standalone());
         }
     }
 

@@ -24,9 +24,12 @@ pub enum GameNote {
     Screen { asked: String, used: String, fixed: bool },
     /// The table's script stopped with an error: its line and VPX's words for it; `ball_id` where
     /// that line sets a ball's ID, which VPX 10.8.1 refuses (a ball's ID kept unique, VPX's
-    /// `Ball::put_ID`) and 10.8.0 allowed; `older` where VPX 10.8.0 is in the library to play it with.
+    /// `Ball::put_ID`) and 10.8.0 allowed; `older` where VPX 10.8.0 is in the library to play it with;
+    /// `object`, the object the script couldn't create where that stopped it (`UltraDMD.DMDObject`),
+    /// and `standalone` where the game played in VPX's standalone build, which runs no classic
+    /// program.
     #[serde(rename = "script", rename_all = "camelCase")]
-    Script { line: u32, text: String, ball_id: bool, older: bool },
+    Script { line: u32, text: String, ball_id: bool, older: bool, object: Option<String>, standalone: bool },
     /// VPX tried to play in VR — its Enable VR setting (`[PlayerVR]` `AskToTurnOn`) on, or on
     /// Autodetect with a VR program on the PC — and couldn't, or VR went away during the game: the
     /// VR program VPX found (`SteamVR/OpenXR - 2.18.4`), and why where VPX's log tells (`why`):
@@ -139,9 +142,10 @@ fn script_error(run: &str) -> Option<(u32, String)> {
     })
 }
 
-/// Whether a script's line sets a ball's ID (`ball.ID = 3`, `BOT(i).ID = …`): a statement of its
-/// own starting with a name ending `.ID`, then `=`; a comparison after `If`, `ElseIf`, `While`,
-/// `Until` or `Case` doesn't count.
+/// Whether a script's line sets a ball's ID (`ball.ID = 3`, `BOT(i).ID = …`, a new ball's
+/// `Kicker1.CreateSizedBallWithMass(BallSize / 2, BallMass).ID = 5`): a statement of its own
+/// starting with a name ending `.ID`, a call's arguments in it, then `=`; a comparison after `If`,
+/// `ElseIf`, `While`, `Until` or `Case` doesn't count, nor text in quotes.
 pub fn sets_a_balls_id(line: &str) -> bool {
     line.split(':').any(|statement| {
         let s = statement.trim();
@@ -151,7 +155,7 @@ pub fn sets_a_balls_id(line: &str) -> bool {
         }
         let Some(eq) = lower.find('=') else { return false };
         let target = lower[..eq].trim_end();
-        target.ends_with(".id") && target.chars().all(|c| c.is_ascii_alphanumeric() || "_.()".contains(c))
+        target.ends_with(".id") && target.chars().all(|c| c.is_ascii_alphanumeric() || "_.(), /*+-".contains(c))
     })
 }
 
@@ -164,14 +168,26 @@ fn script_played(table: &Path) -> Option<String> {
 }
 
 /// The script error's note filled in: whether its line sets a ball's ID, read from the script that
-/// played; whether VPX 10.8.0 is there to play the table with (`older`, decided by the caller).
-pub fn fill_script(notes: &mut [GameNote], table: &Path, older: bool) {
+/// played; whether VPX 10.8.0 is there to play the table with (`older`), and whether the game
+/// played in VPX's standalone build (`standalone`), each decided by the caller.
+pub fn fill_script(notes: &mut [GameNote], table: &Path, older: bool, standalone: bool) {
     for n in notes {
-        if let GameNote::Script { line, ball_id, older: o, .. } = n {
+        if let GameNote::Script { line, ball_id, older: o, standalone: s, .. } = n {
             *ball_id = script_played(table).and_then(|s| s.lines().nth((*line as usize).saturating_sub(1)).map(sets_a_balls_id)).unwrap_or(false);
             *o = older;
+            *s = standalone;
         }
     }
+}
+
+/// The object a script couldn't create, as VBScript words it (`ActiveX component can't create
+/// object: 'UltraDMD.DMDObject'`): the name in quotes after it, where it gives one.
+fn object_not_made(text: &str) -> Option<String> {
+    let rest = &text[text.to_ascii_lowercase().find("create object")? + "create object".len()..];
+    let open = rest.find(['\'', '"'])?;
+    let quote = rest[open..].chars().next()?;
+    let name = &rest[open + 1..];
+    Some(name[..name.find(quote)?].trim().to_string()).filter(|n| !n.is_empty())
 }
 
 /// The notes VPX's log holds for its last run (from its last start): each kind once, each screen
@@ -180,7 +196,8 @@ pub fn from_log(text: &str, supersampling: f32) -> Vec<GameNote> {
     let run = text.rfind("Starting VPX").map_or(text, |at| &text[at..]);
     let mut notes = Vec::new();
     if let Some((line, text)) = script_error(run) {
-        notes.push(GameNote::Script { line, text, ball_id: false, older: false });
+        let object = object_not_made(&text);
+        notes.push(GameNote::Script { line, text, ball_id: false, older: false, object, standalone: false });
     }
     if run.contains("GPU memory budget reached") {
         notes.push(GameNote::Memory { supersampling });
@@ -343,7 +360,7 @@ mod tests {
         assert!(from_log(&format!("{log}2025-01-03 18:00:00.000 INFO  [Main] [VPApp::InitInstance@354] Starting VPX\nall well\n"), 1.0).is_empty());
         // a script stopped by an error: its first one, its line and words
         let stopped = format!("{log}2025-01-03 18:10:00.000 INFO  [Main] [VPApp::InitInstance@354] Starting VPX\n2025-01-03 18:10:05.000 ERROR [Main] [Player::OnScriptError@1663] Runtime error on line 1234, col 5: Unspecified error\n2025-01-03 18:10:06.000 ERROR [Main] [Player::OnScriptError@1663] Runtime error on line 99, col 1: Object required\n");
-        assert_eq!(from_log(&stopped, 1.0), vec![GameNote::Script { line: 1234, text: "Unspecified error".into(), ball_id: false, older: false }]);
+        assert_eq!(from_log(&stopped, 1.0), vec![GameNote::Script { line: 1234, text: "Unspecified error".into(), ball_id: false, older: false, object: None, standalone: false }]);
     }
 
     #[test]
@@ -403,12 +420,29 @@ mod tests {
     }
 
     #[test]
+    fn the_object_a_script_couldnt_create_is_read_from_its_error() {
+        assert_eq!(object_not_made("ActiveX component can't create object: 'UltraDMD.DMDObject'"), Some("UltraDMD.DMDObject".into()));
+        assert_eq!(object_not_made("ActiveX component can't create object: \"VPinMAME.Controller\""), Some("VPinMAME.Controller".into()));
+        // no name given, or another error
+        assert_eq!(object_not_made("ActiveX component can't create object"), None);
+        assert_eq!(object_not_made("Object required: 'PState(...)'"), None);
+        let log = "2025-01-04 18:00:00.000 INFO  [Main] Starting VPX\n2025-01-04 18:00:05.000 ERROR [Main] [Player::OnScriptError@1358] Runtime error on line 12, col 4: ActiveX component can't create object: 'B2S.Server'\n";
+        let mut notes = from_log(log, 1.0);
+        assert!(matches!(&notes[..], [GameNote::Script { line: 12, object: Some(o), standalone: false, .. }] if o == "B2S.Server"));
+        fill_script(&mut notes, Path::new("not there.vpx"), false, true);
+        assert!(matches!(&notes[..], [GameNote::Script { standalone: true, .. }]));
+    }
+
+    #[test]
     fn a_line_setting_a_balls_id_is_told_from_a_comparison() {
         assert!(sets_a_balls_id("    BOT(b).ID = b"));
         assert!(sets_a_balls_id("Set aBall = kicker1.CreateBall : aBall.ID = 3"));
         assert!(sets_a_balls_id("ball.id=7 ' its number"));
+        assert!(sets_a_balls_id("\tCapKicker1.CreateSizedBallWithMass (Ballsize/2,BallMass).ID=5"));
+        assert!(sets_a_balls_id("Kicker1.CreateSizedBallWithMass(BallSize / 2, BallMass * 1.1).ID = 1"));
         assert!(!sets_a_balls_id("If ball.ID = 3 Then PlaySound \"x\""));
         assert!(!sets_a_balls_id("id = ball.ID"));
         assert!(!sets_a_balls_id("Select Case ball.ID"));
+        assert!(!sets_a_balls_id("Debug.Print \"ball.ID = \" & ball.ID"));
     }
 }

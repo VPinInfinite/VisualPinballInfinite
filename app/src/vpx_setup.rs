@@ -1,8 +1,9 @@
 //! Settings › Library's VPX: the VPX the library plays its tables in (`library::vpx::find`), its
 //! program and version; VPX's folder kept where it isn't the one above the tables (`[VPI]`
-//! `VPXFolder`); and VPX 10.8.1 got: the build the app is made for (`library::vpx::made_for`, one of
-//! VPX's automatic builds), else, where GitHub no longer keeps it, VPX's newest automatic build of
-//! 10.8.1 (`library::vpx::newest_automatic`); downloaded in the background, checked against the
+//! `VPXFolder`); and VPX got: the build the app is made for (`library::vpx::made_for`, VPX's 10.9.0
+//! beta release), of either kind — its regular build, with its Windows editor and the classic
+//! programs, or its standalone build (`library::vpx::Kind`) — else, where GitHub no longer keeps
+//! it, VPX's newest automatic build of its line (`library::vpx::newest_automatic`); downloaded in the background, checked against the
 //! checksum GitHub keeps of it, and put in VPX's folder — the found VPX's, else the one above the
 //! tables — each file it replaces kept in the data folder (`VPX\Before <tag>`), with what's needed
 //! to put the VPX before back (`VPX\put back.json`).
@@ -28,12 +29,20 @@ pub struct Found {
     pub addons: bool,
     /// Its line, as `[VPI]` `PlayWith` names it (`10.8.0`).
     pub line: String,
+    /// Whether it's VPX's standalone build, where the classic programs can't run.
+    pub standalone: bool,
 }
 
 impl Found {
     fn of(v: &::library::vpx::Vpx) -> Found {
-        Found { program: v.program.display().to_string(), version: version_text(v.version), plays: v.plays(), addons: v.has_addons(), line: v.line() }
+        Found { program: v.program.display().to_string(), version: found_text(v), plays: v.plays(), addons: v.has_addons(), line: v.line(), standalone: v.standalone() }
     }
+}
+
+/// A VPX as Settings › Library names it: its version, its build, and its standalone build said.
+fn found_text(v: &::library::vpx::Vpx) -> String {
+    let text = version_text(v.version);
+    if v.standalone() { text.replace(')', ", standalone)") } else { text }
 }
 
 #[derive(Serialize)]
@@ -49,12 +58,24 @@ pub struct Status {
     pub get_into: Option<String>,
     /// The VPX that putting back brings back, where one was replaced: its version, or "none".
     pub put_back: Option<String>,
-    /// The VPX build the app is made for, as Get VPX brings it: `10.9.0 (build 7251)`.
+    /// The VPX build the app is made for, as Get VPX brings it: `10.9.0 beta (build 7267)`.
     pub made_for: String,
     /// That build's line: `10.9.0`.
     pub made_for_line: String,
+    /// That build's release, as VPX's team names it: `10.9.0 beta`.
+    pub made_for_name: String,
+    /// The size of each of its kinds' downloads, in megabytes.
+    pub regular_mb: u64,
+    pub standalone_mb: u64,
     /// Whether the library's newest VPX with add-ons is older than that build.
     pub older: bool,
+    /// The classic programs the parts play with now, which VPX's standalone build can't run.
+    pub classic_in_use: Vec<crate::addons::ClassicUse>,
+    /// Whether VPX 10.8.0 is kept beside, which plays with the classic programs in any case.
+    pub keeps_1080: bool,
+    /// The kind of the build the app is made for found in the library, where it is: Get VPX then
+    /// offers the other kind.
+    pub made_for_here: Option<::library::vpx::Kind>,
 }
 
 /// What putting the VPX before back needs.
@@ -95,10 +116,13 @@ fn write_put_backs(records: &[PutBack]) -> Result<(), String> {
 /// before that it drops, kept aside to put back (`Before <tag>`), remembered after any put in
 /// before it; then its add-ons, and the folders they look in, where the settings don't say yet.
 pub(crate) fn put_in(zip: &Path, tag: &str, folder: &Path, before: Option<String>, layout: &::library::plan::Layout) -> Result<(), String> {
-    let aside = vpx_folder().ok_or("no APPDATA folder")?.join(format!("Before {tag}"));
-    if aside.exists() {
-        return Err(format!("VPX {tag} was put in before, and what it replaced is still kept: {}", aside.display()));
-    }
+    // a build put in again (back from the other kind of the same build) keeps what it replaces
+    // apart from what it replaced the first time, numbered
+    let data = vpx_folder().ok_or("no APPDATA folder")?;
+    let aside = (1..)
+        .map(|n| data.join(if n == 1 { format!("Before {tag}") } else { format!("Before {tag} ({n})") }))
+        .find(|a| !a.exists())
+        .ok_or("no folder to keep VPX's files in")?;
     let mut records = read_put_backs();
     let brought_before = records.last().filter(|r| r.folder == folder).map(|r| ::library::vpx::came_in(&r.aside)).unwrap_or_default();
     ::library::vpx::install(zip, folder, &aside, &brought_before)?;
@@ -114,10 +138,12 @@ fn settle(folder: &Path, layout: &::library::plan::Layout) -> Result<(), String>
     ::library::vpx::follow(layout);
     // our add-on as this app carries it, at once, where this VPX loads it: one left from before
     // might not know this VPX's add-on interface, and VPX loads it in every game
-    if let Some(vpx) = ::library::vpx::newest_in(&[folder.to_path_buf()]).filter(::library::vpx::Vpx::has_addons) {
-        ::library::vpx_addon::put_in_for(&vpx, ::library::vpx::prefs_override().as_deref())?;
+    let put = ::library::vpx::newest_in(&[folder.to_path_buf()]).filter(::library::vpx::Vpx::has_addons);
+    if let Some(vpx) = &put {
+        ::library::vpx_addon::put_in_for(vpx, ::library::vpx::prefs_override().as_deref())?;
     }
-    crate::addons::decide_first()?;
+    // the add-ons it plays with: in its standalone build, VPX's own for every part
+    crate::addons::decide_first(put.as_ref().is_some_and(::library::vpx::Vpx::standalone))?;
     crate::addons::set_folders(layout)
 }
 
@@ -155,16 +181,27 @@ pub fn vpx_status(shared: State<'_, Shared>) -> Status {
         }
     }
     let put_back = read_put_backs().pop().map(|p| p.before.unwrap_or_else(|| "none".into()));
-    let newest_1081 = layout.as_ref().map(::library::vpx::all_for).unwrap_or_default().iter().filter(|v| v.has_addons()).map(|v| v.version).max();
+    let all = layout.as_ref().map(::library::vpx::all_for).unwrap_or_default();
+    let newest_1081 = all.iter().filter(|v| v.has_addons()).map(|v| v.version).max();
+    let mb = |kind| ::library::vpx::made_for(kind).size.div_ceil(1_000_000);
     Status {
         found: found.as_ref().map(Found::of),
         installed,
         play_with: layout.as_ref().and_then(|l| l.play_with.clone()),
         get_into: layout.as_ref().and_then(get_into).map(|p| p.display().to_string()),
         put_back,
-        made_for: version_text(::library::vpx::MADE_FOR_VERSION),
+        made_for: format!("{} (build {})", ::library::vpx::MADE_FOR_NAME, ::library::vpx::MADE_FOR),
         made_for_line: LINE.into(),
+        made_for_name: ::library::vpx::MADE_FOR_NAME.into(),
+        regular_mb: mb(::library::vpx::Kind::Regular),
+        standalone_mb: mb(::library::vpx::Kind::Standalone),
         older: newest_1081.is_some_and(::library::vpx::older_than_made_for),
+        classic_in_use: crate::addons::classic_in_use(),
+        keeps_1080: all.iter().any(|v| v.plays() && !v.has_addons()),
+        made_for_here: all
+            .iter()
+            .find(|v| v.version == ::library::vpx::MADE_FOR_VERSION)
+            .map(|v| if v.standalone() { ::library::vpx::Kind::Standalone } else { ::library::vpx::Kind::Regular }),
     }
 }
 
@@ -197,36 +234,37 @@ pub fn vpx_play_with(app: AppHandle, shared: State<'_, Shared>, line: String) ->
 }
 
 /// VPX 10.8.1 got in the background, told in the tasks bar: the build the app is made for
-/// downloaded (else, where GitHub no longer keeps it, VPX's newest automatic build of 10.8.1),
-/// checked, and put in VPX's folder (`get_into`), the files it replaces kept to put back; then the
-/// library read again.
+/// downloaded, of the kind asked for — the regular build where none is — (else, where GitHub no
+/// longer keeps it, VPX's newest automatic build of its line, of that kind), checked, and put in
+/// VPX's folder (`get_into`), the files it replaces kept to put back; then the library read again.
 #[tauri::command]
-pub fn vpx_get(app: AppHandle) -> Result<(), String> {
+pub fn vpx_get(app: AppHandle, kind: Option<::library::vpx::Kind>) -> Result<(), String> {
+    let kind = kind.unwrap_or(::library::vpx::Kind::Regular);
     let layout = app.state::<Shared>().0.lock().unwrap().layout.clone().ok_or("The library isn't read yet.")?;
     let folder = get_into(&layout).ok_or("There's no folder to put VPX in.")?;
-    let before = ::library::vpx::newest_in(std::slice::from_ref(&folder)).map(|v| version_text(v.version));
+    let before = ::library::vpx::newest_in(std::slice::from_ref(&folder)).map(|v| found_text(&v));
     let data = vpx_folder().ok_or("no APPDATA folder")?;
     let task = crate::tasks::begin(&app, format!("Getting VPX {LINE}"), 3);
     std::thread::Builder::new()
         .name("vpx-get".into())
         .spawn(move || {
             let got = (|| -> Result<(), String> {
-                let made_for = ::library::vpx::made_for();
-                task.step(0, Some(format!("Getting VPX {} (build {})", LINE, ::library::vpx::MADE_FOR)));
+                let made_for = ::library::vpx::made_for(kind);
+                task.step(0, Some(format!("Getting VPX {} (build {}), {}", ::library::vpx::MADE_FOR_NAME, ::library::vpx::MADE_FOR, kind.words())));
                 let mb = |b: u64| b / 1_000_000;
                 let fetch = |release: &::library::vpx::Release| {
                     ::library::vpx::download(release, &data.join("Downloads"), &|got| task.step(1, Some(format!("Downloading {} · {} of {} MB", release.tag, mb(got), mb(release.size)))))
                 };
                 let (release, zip) = match fetch(&made_for) {
                     Ok(zip) => (made_for, zip),
-                    // GitHub keeps an automatic build 90 days: where it no longer keeps this one,
+                    // where GitHub no longer keeps this one (VPX's team took its release down),
                     // VPX's newest automatic build of the line; merely out of reach, it's said so
                     Err(::library::vpx::NotKept::Unreachable(why)) => {
-                        if ::library::vpx::made_for_kept() != Some(false) {
+                        if ::library::vpx::made_for_kept(kind) != Some(false) {
                             return Err(why);
                         }
                         task.step(0, Some(format!("Build {} is no longer kept on GitHub: getting VPX's newest automatic build of {LINE} instead", ::library::vpx::MADE_FOR)));
-                        let release = ::library::vpx::newest_automatic(LINE)?.ok_or_else(made_for_gone)?;
+                        let release = ::library::vpx::newest_automatic(LINE, kind)?.ok_or_else(made_for_gone)?;
                         let zip = fetch(&release).map_err(|e| e.to_string())?;
                         (release, zip)
                     }
@@ -295,6 +333,14 @@ pub fn vpx_put_back(app: AppHandle) -> Result<(), String> {
     let record = records.pop().ok_or("There's no VPX to put back.")?;
     ::library::vpx::put_back(&record.folder, &record.aside, &|f| ::library::install::to_recycle_bin(f))?;
     write_put_backs(&records)?;
+    // the add-ons as the VPX back in place plays them, at once: the classic programs set back where
+    // a standalone build had set them aside (else at the next game)
+    let layout = app.state::<Shared>().0.lock().unwrap().layout.clone();
+    if let Some(layout) = layout
+        && let Err(e) = settle(&record.folder, &layout)
+    {
+        eprintln!("VPX put back; its add-ons are settled at the next game: {e}");
+    }
     library::start(app);
     Ok(())
 }
@@ -314,7 +360,7 @@ mod tests {
         let tag = std::env::var("VPI_VPX_TAG").expect("VPI_VPX_TAG");
         let layout = ::library::plan::Layout::from_folders(&vpi_settings::library_folders_now().expect("a library"));
         let folder = get_into(&layout).expect("VPX's folder");
-        let before = ::library::vpx::newest_in(std::slice::from_ref(&folder)).map(|v| version_text(v.version));
+        let before = ::library::vpx::newest_in(std::slice::from_ref(&folder)).map(|v| found_text(&v));
         if vpx_folder().unwrap().join(format!("Before {tag}")).exists() {
             // a run stopped after the build's files went in: the rest done
             settle(&folder, &layout).unwrap();

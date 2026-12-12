@@ -11,6 +11,7 @@
   import { listen } from '@tauri-apps/api/event';
   import Icon from './Icon.svelte';
   import FolderLayout from './FolderLayout.svelte';
+  import GetVpx from './GetVpx.svelte';
   import ForTag from './ForTag.svelte';
   import WebPanel from './WebPanel.svelte';
   import { app, savePrefs, savePlaylists, newPlaylist, tagPlaylists, notice, setHidden, answerRatings, openWeb, closeWeb, openLink, vps as browser } from './store.svelte.js';
@@ -146,7 +147,14 @@
       notice(String(e), { kind: 'problem' });
     }
   }
-  const getVpx = () => invoke('vpx_get').then(() => notice(`Getting VPX ${vpx?.madeFor ?? app.vpxMadeForLine}: the tasks bar shows how it’s going.`, { kind: 'info' })).catch((e) => notice(String(e), { kind: 'problem' }));
+  // Get VPX's choice between its standalone build and the one with its Windows editor (`GetVpx`)
+  let choosing = $state(false);
+  // the choice where there's a folder to put VPX in; else asked at once, so its notice says why not
+  const choose = () => (vpx?.getInto ? (choosing = true) : getVpx('regular'));
+  const getVpx = (kind) =>
+    invoke('vpx_get', { kind })
+      .then(() => notice(`Getting VPX ${vpx?.madeFor ?? app.vpxMadeForLine}, ${kind === 'standalone' ? 'standalone' : 'with its Windows editor'}: the tasks bar shows how it’s going.`, { kind: 'info' }))
+      .catch((e) => notice(String(e), { kind: 'problem' }));
   const putBackVpx = () => invoke('vpx_put_back').then(() => { notice('The VPX before is back.', { kind: 'done' }); readVpx(); }).catch((e) => notice(String(e), { kind: 'problem' }));
 
   // Future Pinball as the app finds it — beside VPX's folder, where its installer put it, or where
@@ -288,12 +296,16 @@
       {#if vpx}
         <div class="row">
           <button type="button" class="btn small" onclick={chooseVpx}><Icon name="folder" size={14} />Choose VPX’s folder…</button>
-          {#if !hasNewer || vpx.older}<button type="button" class="btn small" onclick={getVpx}>{hasNewer ? `Get VPX ${vpx.madeFor}` : `Get VPX ${vpx.madeForLine ?? app.vpxMadeForLine}`}</button>{/if}
+          {#if (!hasNewer || vpx.older) && !choosing}<button type="button" class="btn small" onclick={choose}>{hasNewer ? `Get VPX ${vpx.madeFor}…` : `Get VPX ${vpx.madeForLine ?? app.vpxMadeForLine}…`}</button>{/if}
+          {#if vpx.madeForHere && !choosing}<button type="button" class="btn small ghost" onclick={choose}>{vpx.madeForHere === 'standalone' ? 'Get the build with the Windows editor…' : 'Get the standalone build…'}</button>{/if}
           {#if lines.length <= 1}<button type="button" class="btn small ghost" onclick={() => compare()}><Icon name="help" size={14} />VPX {newerLine} or 10.8.0?</button>{/if}
           {#if vpx.putBack}<button type="button" class="btn small ghost" title={vpx.putBack === 'none' ? 'Takes out what Get VPX brought, to the Recycle Bin: the folder as it was.' : `Takes out what Get VPX brought, to the Recycle Bin, and puts back the files of VPX ${vpx.putBack} it replaced.`} onclick={putBackVpx}>Undo Get VPX</button>{/if}
         </div>
-        {#if (!hasNewer || vpx.older) && vpx.getInto}
-          <p class="what">{vpx.older ? `Your VPX ${newerLine} is older than the build this app is made for, VPX ${vpx.madeFor}. ` : ''}Get VPX downloads VPX {vpx.madeFor}, the build this app is made for: one of VPX’s automatic builds of its newest code, as VPX’s team hasn’t released it yet. It checks it against the checksum GitHub keeps of it and puts it in {vpx.getInto}. Each file it replaces is kept, so the VPX before can be put back{vpx.found?.plays && !hasNewer ? '; VPX 10.8.0 stays, and you choose which plays your tables' : ''}.</p>
+        {#if choosing && vpx.getInto}
+          <GetVpx {vpx} onget={(kind) => { choosing = false; getVpx(kind); }} oncancel={() => (choosing = false)} />
+        {/if}
+        {#if (!hasNewer || vpx.older || choosing) && vpx.getInto}
+          <p class="what">{vpx.older ? `Your VPX ${newerLine} is older than the build this app is made for, VPX ${vpx.madeFor}. ` : ''}Get VPX downloads VPX {vpx.madeFor}, the build this app is made for, from VPX’s releases on GitHub. It checks it against the checksum GitHub keeps of it and puts it in {vpx.getInto}. Each file it replaces is kept, so the VPX before can be put back{vpx.found?.plays && !hasNewer ? '; VPX 10.8.0 stays, and you choose which plays your tables' : ''}.</p>
         {/if}
       {/if}
     </div>
@@ -313,21 +325,26 @@
     {#if vpx?.found?.addons && addons.length}
       <div class="block">
         <h3 class="section-title">Its add-ons</h3>
-        <p class="what">VPX {vpx.found.line} carries its own add-ons. Each part uses VPX’s own, or the classic program installed for it.</p>
+        {#if addons.some((a) => a.standalone)}
+          <p class="what">VPX’s standalone build plays your tables, and it runs VPX’s own add-ons only: the classic programs can’t be chosen here. VPX with its Windows editor runs them (Get VPX, above).</p>
+        {:else}
+          <p class="what">VPX {vpx.found.line} carries its own add-ons. Each part uses VPX’s own, or the classic program installed for it.</p>
+        {/if}
         {#each addons as a (a.id)}
           <div class="row">
             <span class="name">{a.name}</span>
             <div class="seg" role="radiogroup" aria-label={a.name}>
               <button type="button" role="radio" aria-checked={a.own} onclick={() => setAddon(a, true)}>VPX’s own</button>
               {#if a.classic}
-                <button type="button" role="radio" aria-checked={!a.own} disabled={!a.classicInstalled && a.own} title={a.classicInstalled ? '' : `${a.classic} isn’t installed`} onclick={() => setAddon(a, false)}>{a.classic}</button>
+                <button type="button" role="radio" aria-checked={!a.own} disabled={a.standalone || ((!a.classicInstalled || a.needs) && a.own)} title={a.standalone ? `${a.classic} doesn’t run in VPX’s standalone build` : !a.classicInstalled ? `${a.classic} isn’t installed` : a.needs ? `${a.classic} goes with ${a.needs}, which isn’t installed` : ''} onclick={() => setAddon(a, false)}>{a.classic}</button>
               {:else}
                 <button type="button" role="radio" aria-checked={!a.own} onclick={() => setAddon(a, false)}>Off</button>
               {/if}
             </div>
-            {#if a.classic && !a.classicInstalled}<span class="what">{a.classic} isn’t installed</span>{/if}
+            {#if a.standalone}{:else if a.classic && !a.classicInstalled}<span class="what">{a.classic} isn’t installed</span>{:else if a.classic && a.needs}<span class="what">{a.classic} goes with {a.needs}, which isn’t installed</span>{/if}
           </div>
         {/each}
+        <p class="what">Machines’ ROMs and Backglasses switch together: VPX’s own backglass add-on runs a table’s machine only with VPX’s own PinMAME, and B2S Server only with VPinMAME.</p>
         <p class="what">Achievements are followed as you play by an add-on of VPI’s own, put in VPX’s plugins folder (vpi-achievements) the first time a table with achievements plays: it hears the game from VPX’s own PinMAME and B2S add-ons, and VPX shows each one earned. It does nothing unless VPI starts the game. With the classic programs, only scores and games count, once the game is over.</p>
       </div>
     {/if}

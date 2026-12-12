@@ -1,5 +1,5 @@
-//! A table's guide, for the pause menu: the pages of Pinball Primer (pinballprimer.github.io), a
-//! free site of guides to playing each pinball machine, that VPS lists among a game's tutorials. The
+//! A table's guide, for the pause menu: the pages of Pinball Primer (pinballprimer.org), a free
+//! site of guides to playing each pinball machine, that VPS lists among a game's tutorials. The
 //! menu shows the site's own page as the site draws it, loaded from the site each time it's opened:
 //! nothing of the site is kept on the PC, nor goes into the program or the repository. Here, the
 //! pages VPS lists for a game, and each page's own title, read once into memory, as VPS sometimes
@@ -12,7 +12,11 @@ use crate::reading;
 use crate::vps::{self, Game};
 
 /// Where the guides are: the menu's view of them goes nowhere else.
-pub const SITE: &str = "https://pinballprimer.github.io/";
+pub const SITE: &str = "https://pinballprimer.org/";
+
+/// The site's address before it took its own name, which VPS's links still give: each of its pages
+/// sends a browser on to the same page at `SITE`.
+pub const FORMER_SITE: &str = "https://pinballprimer.github.io/";
 
 /// The most read of a page for its title.
 const MOST_PAGE: u64 = 4 << 20;
@@ -36,20 +40,26 @@ pub fn address_of(name: &str) -> Option<String> {
 }
 
 /// Whether an address (as a browser writes it out: its scheme and host in small letters) is on the
-/// guides' site, by HTTPS.
+/// guides' site, by HTTPS: at its own address, or at its former one, which leads there.
 pub fn on_site(address: &str) -> bool {
-    address.starts_with(SITE)
+    address.starts_with(SITE) || address.starts_with(FORMER_SITE)
 }
 
-/// The guide pages VPS lists for a game, each once, by their files' names on the site.
+/// The guide pages VPS lists for a game, each once, by their files' names on the site, its links
+/// giving the site's address or its former one.
 pub fn pages_of(game: &Game) -> Vec<String> {
     let mut pages: Vec<String> = Vec::new();
-    for page in game.tutorial_files.iter().filter_map(|a| a.url.as_deref()).filter_map(|url| url.strip_prefix(SITE)).filter(|name| page_name(name)) {
+    for page in game.tutorial_files.iter().filter_map(|a| a.url.as_deref()).filter_map(name_on_site).filter(|name| page_name(name)) {
         if !pages.iter().any(|p| p == page) {
             pages.push(page.to_string());
         }
     }
     pages
+}
+
+/// What follows the site's address, or its former one, in a link to it.
+fn name_on_site(url: &str) -> Option<&str> {
+    url.strip_prefix(SITE).or_else(|| url.strip_prefix(FORMER_SITE))
 }
 
 /// A game's guide pages from those VPS lists for it, each with the title it gives itself, read from
@@ -220,32 +230,48 @@ mod tests {
         Game { tutorial_files: urls.iter().map(|u| Asset { url: Some(u.to_string()), ..Asset::default() }).collect(), ..Game::default() }
     }
 
-    /// Only the site's own pages, once each: a video or a misspelt link is no guide.
+    /// Only the site's own pages, once each, at its address or its former one: a video or a
+    /// misspelt link is no guide.
     #[test]
     fn the_pages_vps_lists() {
         let g = game(&[
             "https://www.youtube.com/watch?v=abc",
             "https://pinballprimer.github.io/one_A.html",
             "https://pinballprimer.github.io/one_A.html",
+            "https://pinballprimer.org/one_A.html",
             "https://pinballprimer.github.io/two_B.hrml",
             "https://pinballprimer.github.io/../secret.html",
             "http://pinballprimer.github.io/three_C.html",
+            "http://pinballprimer.org/three_C.html",
             "https://pinballprimer.github.io/four_D.html",
+            "https://pinballprimer.org/five_E.html",
+            "https://pinballprimer.org.example.com/six_F.html",
         ]);
-        assert_eq!(pages_of(&g), ["one_A.html", "four_D.html"]);
+        assert_eq!(pages_of(&g), ["one_A.html", "four_D.html", "five_E.html"]);
         assert!(pages_of(&Game::default()).is_empty());
     }
 
-    /// A page's address only for a page of the site, and the view kept to the site.
+    /// A page's address only for a page of the site, at its own address, and the view kept to the
+    /// site: its address, or its former one, which leads there.
     #[test]
     fn names_and_addresses_reach_nowhere_else() {
-        assert_eq!(address_of("afm_G4do5.html").as_deref(), Some("https://pinballprimer.github.io/afm_G4do5.html"));
+        assert_eq!(address_of("afm_G4do5.html").as_deref(), Some("https://pinballprimer.org/afm_G4do5.html"));
         for bad in ["../x.html", "a\\b.html", "a/b.html", ".html", "x.exe", "", "a b.html"] {
             assert!(address_of(bad).is_none(), "{bad}");
         }
-        assert!(on_site("https://pinballprimer.github.io/afm_G4do5.html"));
-        assert!(on_site("https://pinballprimer.github.io/"));
-        for away in ["http://pinballprimer.github.io/x.html", "https://pinballprimer.github.io.example.com/", "https://pinballprimer.github.io@example.com/", "https://example.com/pinballprimer.github.io/"] {
+        for here in ["https://pinballprimer.org/afm_G4do5.html", "https://pinballprimer.org/", "https://pinballprimer.github.io/afm_G4do5.html", "https://pinballprimer.github.io/"] {
+            assert!(on_site(here), "{here}");
+        }
+        for away in [
+            "http://pinballprimer.org/x.html",
+            "http://pinballprimer.github.io/x.html",
+            "https://pinballprimer.org.example.com/",
+            "https://pinballprimer.github.io.example.com/",
+            "https://pinballprimer.org@example.com/",
+            "https://pinballprimer.github.io@example.com/",
+            "https://www.pinballprimer.org/",
+            "https://example.com/pinballprimer.org/",
+        ] {
             assert!(!on_site(away), "{away}");
         }
     }
@@ -280,7 +306,7 @@ mod tests {
         // a page that can't be had left out while another can
         assert_eq!(kept(&["missing.html", "b.html"], None), ["b.html"]);
         let page = &pages_with(&names(&["a.html"]), None, &site).unwrap()[0];
-        assert_eq!((page.title.as_str(), page.address.as_str()), ("Name (Maker, 1991)", "https://pinballprimer.github.io/a.html"));
+        assert_eq!((page.title.as_str(), page.address.as_str()), ("Name (Maker, 1991)", "https://pinballprimer.org/a.html"));
         // a page with no title named by its file
         assert_eq!(pages_with(&names(&["untitled.html"]), None, &site).unwrap()[0].title, "untitled");
         // a name that isn't the site's own refused, nothing asked of the site

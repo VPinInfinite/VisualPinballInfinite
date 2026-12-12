@@ -28,7 +28,7 @@ For a table with more than one build, a **Play …** row for each, to choose whi
 
 ## When nobody plays
 
-**Through the tables by itself:** after a minute, 3 minutes (the usual), 5 or 10, it moves through the tables on its own until someone presses a button. Or never.
+**Through the tables by itself:** after a minute, 3 minutes (the usual), 5 or 10, it moves through the tables on its own until someone presses a button. Or never. Meanwhile the hints along the bottom and the Menu button are hidden, since they would otherwise stay in the same place on the screen while the pictures change (an OLED screen can keep a mark of them). They come back at the first press, or a tap or click anywhere.
 
 ## Its sound
 

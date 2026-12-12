@@ -519,6 +519,34 @@ fn vr_name(name: &str) -> bool {
     rest.is_empty() || rest.starts_with('_') || rest.starts_with(|c: char| c.is_ascii_digit()) || WORDS.iter().any(|w| rest.starts_with(w))
 }
 
+/// A part named for a backglass: `VR_Backglass`, `BGDark`, `VRBG_Light1`, `BackglassImage`.
+fn named_for_a_backglass(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low.contains("backglass") || low.contains("bglass") || low.starts_with("bg") || low.starts_with("vr_bg") || low.starts_with("vrbg")
+}
+
+/// Whether a table's parts hold a backglass of its own: parts named for one (a VR room's picture of
+/// it and its lights), or a flasher drawing VPX's backglass window (VPX's render mode for another
+/// window, its backglass's number, 1). A VR room with none was made for VPX to draw the backglass
+/// there itself, as VPX 10.8.0 drew the directb2s's picture in every VR game.
+fn backglass_of_its_own(items: &[vpin::vpx::gameitem::GameItemEnum]) -> bool {
+    use vpin::vpx::gameitem::GameItemEnum;
+    use vpin::vpx::gameitem::flasher::RenderMode;
+    items.iter().any(|i| match i {
+        GameItemEnum::Flasher(f) if f.render_mode == Some(RenderMode::ExtRender) && f.render_style == Some(1) => true,
+        _ => named_for_a_backglass(i.name()),
+    })
+}
+
+/// Whether a table file holds a backglass of its own (`backglass_of_its_own`), its parts read; none
+/// where they can't be.
+pub fn room_backglass(path: &Path) -> Option<bool> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut vpx = vpin::vpx::VpxFile::open(file).ok()?;
+    let items = vpx.read_gameitems().ok()?;
+    Some(backglass_of_its_own(&items))
+}
+
 /// Its VR room, from its script and, where they could be read, its parts.
 pub fn vr_facts(script: &str, items: Option<&[vpin::vpx::gameitem::GameItemEnum]>) -> VrFacts {
     use vpin::vpx::gameitem::GameItemEnum;
@@ -1011,6 +1039,51 @@ pub fn strip_comments(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// What each VR room listed shows for a backglass: the file's version, whether it holds one of
+    /// its own (`backglass_of_its_own`) and the parts that say so, else its room's parts, and
+    /// whether VPX shows the room by itself. `VPI_VR_TABLES_FILE=<a list of table files, one a
+    /// line> cargo test --release -p library --lib vr_rooms_backglasses_on_this_pc -- --ignored
+    /// --nocapture`
+    #[test]
+    #[ignore = "reads tables on this PC"]
+    fn vr_rooms_backglasses_on_this_pc() {
+        let Ok(list) = std::env::var("VPI_VR_TABLES_FILE") else { return };
+        let list = std::fs::read_to_string(list).unwrap();
+        for path in list.lines().filter(|l| !l.trim().is_empty()) {
+            let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+            let Ok(file) = std::fs::File::open(path) else {
+                println!("{name}: not there");
+                continue;
+            };
+            let Ok(mut vpx) = vpin::vpx::VpxFile::open(file) else {
+                println!("{name}: not read");
+                continue;
+            };
+            let version = vpx.read_version().map(|v| v.to_string()).unwrap_or_default();
+            let script = vpx.read_gamedata().map(|d| d.code.string).unwrap_or_default();
+            let items = vpx.read_gameitems().unwrap_or_default();
+            let own = super::backglass_of_its_own(&items);
+            let facts = super::vr_facts(&script, Some(&items));
+            let parts: Vec<&str> = if own {
+                items.iter().map(|i| i.name()).filter(|n| super::named_for_a_backglass(n)).take(6).collect()
+            } else {
+                items.iter().map(|i| i.name()).filter(|n| super::vr_name(n)).take(40).collect()
+            };
+            println!("{name} | {version} | by itself {} | its own backglass {own} | {parts:?}", facts.by_itself);
+        }
+    }
+
+    #[test]
+    fn a_rooms_backglass_told_by_its_parts_names() {
+        for name in ["VR_Backglass", "BGDark", "bgBright", "VRBG_Light1", "VR_BG_Flasher", "BackglassImage", "VRBGlass"] {
+            assert!(super::named_for_a_backglass(name), "{name}");
+        }
+        // a backbox, the room's other parts and the table's own: none of them a backglass
+        for name in ["VR_BackBox", "VR_Topper", "VR_Floor", "Bumper1", "LeftFlipper", "VR_Cab"] {
+            assert!(!super::named_for_a_backglass(name), "{name}");
+        }
+    }
+
     #[test]
     fn a_table_played_through_spike_2_vpx_needs_no_rom() {
         let script = "Const cGameName = \"godzilla_le\"\nExecuteGlobal GetTextFile(\"PADSPIKE2.vbs\")\nLoadVPM \"01000000\", \"PADSPIKE2.vbs\", 3.10\n";

@@ -349,6 +349,26 @@
       text: `The table fills ${main.name}; its score display shows where the table draws one itself.`,
       apply: { windows: [full('playfield', main), off('backglass'), off('scoreView'), off('topper')] },
     });
+    // one upright screen: the backglass across the top of the table's window, as VPX draws one
+    // inside it (4:3), the desktop's view below it, which a table made for one upright screen
+    // shows as its full single screen view; the score display where the backglass has a place for it
+    if (main.height > main.width) {
+      out.push({
+        name: 'Backglass above the table',
+        text: `For one upright screen: the table fills ${main.name}, its backglass across the top, inside the table’s window. In a game, VPX’s menu › Table View fits each table below it.`,
+        apply: {
+          windows: [
+            full('playfield', main),
+            { id: 'backglass', output: 'inside', screen: main.name, fullscreen: false, x: 0, y: 0, width: main.width, height: Math.round((main.width * 3) / 4) },
+            off('scoreView'),
+            off('topper'),
+          ],
+          view: 'desktop',
+          backglassDmd: 'auto',
+          showGrill: false,
+        },
+      });
+    }
     if (others.length >= 1) {
       out.push({
         name: 'Table and backglass',
@@ -425,9 +445,11 @@
     draft.windows = l.apply.windows.map((w) => ({ ...w, rotation: turned[w.id] || 0 }));
     if (l.apply.backglassDmd) draft.backglassDmd = l.apply.backglassDmd;
     if (l.apply.showGrill !== undefined) draft.showGrill = l.apply.showGrill;
-    // a portrait screen for the table: the cabinet's view, the playfield turned up it
+    // the layout's own view, else, a portrait screen for the table: the cabinet's view, the
+    // playfield turned up it
     const pf = screenOf(win('playfield'));
-    if (pf && pf.height > pf.width) draft.view = 'cabinet';
+    if (l.apply.view) draft.view = l.apply.view;
+    else if (pf && pf.height > pf.width) draft.view = 'cabinet';
     noteShapes();
   }
 

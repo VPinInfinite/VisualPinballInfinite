@@ -1172,8 +1172,9 @@
                   <Icon name="code" size={18} />
                   <div class="note-body">
                     <b>Its script stopped with an error</b>
-                    <span>Line {n.line}{n.text ? `: ${n.text}` : ''}.{n.ballId ? ' That line sets a ball’s ID, which VPX 10.8.1 and newer refuse, to keep every ball’s ID its own; VPX 10.8.0 allowed it.' : ''}{n.older ? ' VPX 10.8.0 is in your library and can play it instead.' : ''}</span>
+                    <span>Line {n.line}{n.text ? `: ${n.text}` : ''}.{n.ballId ? ' That line sets a ball’s ID, which VPX 10.8.1 and newer refuse, to keep every ball’s ID its own; VPX 10.8.0 allowed it.' : ''}{n.standalone && n.object ? ` ${n.object} comes from a program installed on Windows, and VPX’s standalone build, which plays your tables, runs VPX’s own add-ons only. VPX with its Windows editor can run it: Settings › Library › Get VPX.` : ''}{n.older ? ' VPX 10.8.0 is in your library and can play it instead.' : ''}</span>
                     <span class="note-buttons">
+                      {#if n.standalone && n.object}<button type="button" class="btn small ghost" onclick={() => openSettings('library')}>Open Settings › Library</button>{/if}
                       {#if n.older}<button type="button" class="btn small" onclick={() => playWith('10.8.0', n)}>Play it with VPX 10.8.0</button>{/if}
                       <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
                     </span>
