@@ -24,6 +24,8 @@
 
   const tile = $derived(app.prefs.vpsTile || 190);
   const panelWidth = $derived(app.prefs.vpsPanel || 460);
+  // the side panel's picture small, beside the machine's name, rather than across the panel
+  const smallPicture = $derived(!!app.prefs.vpsSmallPicture);
 
   const ERAS = [
     ['all', 'All eras'],
@@ -291,26 +293,35 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="grip" title="Drag to size the panel" onpointerdown={startDrag} onpointermove={drag} onpointerup={endDrag} onpointercancel={endDrag}></div>
       <div class="pbody">
-        <div class="ppicture">
-          {#if game?.picture && !failed[game.picture]}
-            <img src={game.picture} alt="" onerror={() => (failed = { ...failed, [game.picture]: true })} />
-          {:else if sel.picture && !failed[sel.picture]}
-            <img src={sel.picture} alt="" />
-          {:else}
-            <div class="named"><span class="display">{sel.name}</span></div>
-          {/if}
-        </div>
-        <h2 class="display">{sel.name}</h2>
-        <div class="facts">
-          {[sel.maker, sel.year, sel.kind !== sel.maker ? sel.kind : null, sel.players ? `${sel.players} players` : null].filter(Boolean).join(' · ')}
-          {#if sel.designers.length}<br />Designed by {sel.designers.join(', ')}{/if}
-          {#if sel.theme.length}<br />{sel.theme.join(', ')}{/if}
-        </div>
-        <div class="pbuttons">
-          {#if sel.mine}
-            <button type="button" class="btn small" onclick={() => openTable(sel.mine, [sel.mine])}><Icon name="book" size={14} />Open in my library</button>
-          {/if}
-          {#if game?.link}<button type="button" class="btn small ghost" onclick={() => openLink(game.link)}><Icon name="ext" size={14} />On VPS’s site</button>{/if}
+        <!-- the picture across the panel above the machine's name, facts and buttons, or small beside
+             them (`vpsSmallPicture`), the files below in sight sooner -->
+        <div class="ptop" class:small={smallPicture}>
+          <div class="ppicture">
+            {#if game?.picture && !failed[game.picture]}
+              <img src={game.picture} alt="" onerror={() => (failed = { ...failed, [game.picture]: true })} />
+            {:else if sel.picture && !failed[sel.picture]}
+              <img src={sel.picture} alt="" />
+            {:else}
+              <div class="named"><span class="display">{sel.name}</span></div>
+            {/if}
+            <button type="button" class="psize" onclick={() => setPref('vpsSmallPicture', !smallPicture)} title={smallPicture ? 'Show the picture large' : 'Show the picture small, beside the name'} aria-label={smallPicture ? 'Show the picture large' : 'Show the picture small'} aria-pressed={smallPicture}>
+              <Icon name={smallPicture ? 'expand' : 'shrink'} size={14} />
+            </button>
+          </div>
+          <div class="pinfo">
+            <h2 class="display">{sel.name}</h2>
+            <div class="facts">
+              {[sel.maker, sel.year, sel.kind !== sel.maker ? sel.kind : null, sel.players ? `${sel.players} players` : null].filter(Boolean).join(' · ')}
+              {#if sel.designers.length}<br />Designed by {sel.designers.join(', ')}{/if}
+              {#if sel.theme.length}<br />{sel.theme.join(', ')}{/if}
+            </div>
+            <div class="pbuttons">
+              {#if sel.mine}
+                <button type="button" class="btn small" onclick={() => openTable(sel.mine, [sel.mine])}><Icon name="book" size={14} />Open in my library</button>
+              {/if}
+              {#if game?.link}<button type="button" class="btn small ghost" onclick={() => openLink(game.link)}><Icon name="ext" size={14} />On VPS’s site</button>{/if}
+            </div>
+          </div>
         </div>
         {#if game}
           <p class="hint">Get shows a file’s page here: sign in on the site, and what you download waits for import.</p>
@@ -371,11 +382,31 @@
   }
   .grip { flex: 0 0 6px; cursor: ew-resize; touch-action: none; }
   .grip:hover { background: var(--hover); }
-  .pbody { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 20px 28px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .pbody { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 20px 0 14px; display: flex; flex-direction: column; gap: 12px; }
   /* each at its own height, the panel scrolling past them */
   .pbody > * { flex-shrink: 0; }
+  /* the files' own list scrolling down to the panel's foot, the space below its last row inside it */
+  .pbody :global(.kinds) { padding-bottom: 28px; }
+  .pbody > .quiet:last-child { padding-bottom: 28px; }
+  .ptop { display: flex; flex-direction: column; gap: 12px; }
+  .pinfo { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .ppicture { position: relative; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; background: var(--picture-bg); }
-  h2 { margin: 0; font-size: 28px; line-height: 1.05; }
+  /* small: the name and facts first, the picture beside them at the panel's right */
+  .ptop.small { flex-direction: row-reverse; align-items: flex-start; }
+  .ptop.small .ppicture { flex: 0 0 38%; max-width: 180px; border-radius: 10px; }
+  .ptop.small .pinfo { flex: 1; gap: 8px; }
+  .ptop.small h2 { font-size: 22px; }
+  .ptop.small .named { padding: 8px; }
+  .ptop.small .named span { font-size: 14px; }
+  .psize {
+    position: absolute; top: 6px; right: 6px; display: flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: rgba(8, 10, 15, 0.72); color: #dbe7ff;
+    opacity: 0; pointer-events: none; transition: opacity 0.15s ease;
+  }
+  /* shown only while the picture is pointed at, or the button reached from the keyboard */
+  .ppicture:hover .psize, .psize:focus-visible { opacity: 1; pointer-events: auto; }
+  .psize:hover { background: rgba(8, 10, 15, 0.9); }
+  h2 { margin: 0; font-size: 28px; line-height: 1.05; overflow-wrap: anywhere; }
   .facts { color: var(--fg-soft); font-size: 13px; line-height: 1.6; }
   .pbuttons { display: flex; flex-wrap: wrap; gap: 8px; }
   .quiet { color: var(--muted); margin: 0; }
