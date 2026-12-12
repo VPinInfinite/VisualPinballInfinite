@@ -121,6 +121,10 @@ pub struct User {
     /// The ROMs changed on a table's page, by table file's path (lower case): what was done, to go
     /// back on it.
     pub rom_changes: BTreeMap<String, ::library::rom_change::Changed>,
+    /// Whether the ROM changes made before a game's sets left out the sets that are no game were
+    /// looked over, and those to another machine's set put back (`put_back_base_sets`): once is
+    /// enough, as no change made since can be one.
+    pub base_sets_checked: bool,
     /// What was changed in a table's script in the app's script editor, by table file's path (lower
     /// case), to carry its options over when the table's own script changes.
     pub script_edits: BTreeMap<String, crate::script_editor::ScriptEdit>,
@@ -2642,22 +2646,35 @@ pub fn resolve_script_update(st: &mut State, id: &str, carry: bool) -> Result<St
 
 /// Tables whose ROM was changed here to a set that's no game — a system's own files, which PinMAME
 /// lists among its games and which once counted as another set of a game — put back to their own
-/// before the tables are read: VPX's PinMAME stops VPX starting one.
+/// before the tables are read: VPX's PinMAME stops VPX starting one. Done once (`base_sets_checked`):
+/// a game's sets no longer take in another's, so no change made since needs it, and telling one
+/// asks PinMAME for every game it knows. Done again at the next start where PinMAME couldn't be asked
+/// or a table there couldn't be put back.
 fn put_back_base_sets(user: &mut User) {
+    if user.base_sets_checked {
+        return;
+    }
+    // only the tables still there: one gone has no ROM to put back
+    let there = |k: &str| as_named(&PathBuf::from(k)).is_file();
+    let mut asked = true;
     // a set PinMAME knows as no game, or another game's: the sets of a game once took in every game
     // whose parent is a set that's no game, so a table could be given another machine's ROM. Told by
     // the set it came from where PinMAME knows it, else left as it is.
-    let other_game = |c: &::library::rom_change::Changed| {
+    let mut other_game = |c: &::library::rom_change::Changed| {
         if ::library::roms::is_base_set(&c.to) {
             return true;
+        }
+        // PinMAME asked once: where it can't be, no set is told another game's this time
+        if !asked || ::library::roms::all_sets().is_err() {
+            asked = false;
+            return false;
         }
         let same = ::library::roms::same_game(&c.from);
         !same.is_empty() && !same.iter().any(|k| k.set.eq_ignore_ascii_case(&c.to))
     };
-    let keys: Vec<String> = user.rom_changes.iter().filter(|(_, c)| other_game(c)).map(|(k, _)| k.clone()).collect();
-    if keys.is_empty() {
-        return;
-    }
+    let keys: Vec<String> = user.rom_changes.iter().filter(|(k, c)| there(k) && other_game(c)).map(|(k, _)| k.clone()).collect();
+    let mut done = asked;
+    let before = user.rom_changes.len();
     for k in keys {
         let Some(changed) = user.rom_changes.get(&k).cloned() else { continue };
         let table = as_named(&PathBuf::from(&k));
@@ -2670,9 +2687,17 @@ fn put_back_base_sets(user: &mut User) {
                 user.rom_changes.remove(&k);
                 eprintln!("{name}: its ROM put back to {}, from {}, a set that's no game of its own", changed.from, changed.to);
             }
-            Err(e) => eprintln!("{name}: its ROM couldn't go back to {}: {e}", changed.from),
+            Err(e) => {
+                done = false;
+                eprintln!("{name}: its ROM couldn't go back to {}: {e}", changed.from);
+            }
         }
     }
+    // kept only where something changed: done, or a table put back
+    if !done && user.rom_changes.len() == before {
+        return;
+    }
+    user.base_sets_checked = done;
     if let Err(e) = user.save() {
         eprintln!("the library's own wasn't kept: {e}");
     }
