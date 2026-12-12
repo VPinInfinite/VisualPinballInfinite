@@ -571,13 +571,20 @@ fn mark_in_parent(files: &mut [RomFile], parent: &[RomFile]) {
     }
 }
 
-/// A configuration with nothing to call back and no folders, for asking PinMAME about its games:
-/// no aliases looked up, nothing run. It lives on, as PinMAME keeps it.
+/// A configuration with nothing to call back, for asking PinMAME about its games: nothing run, no
+/// aliases found. It lives on, as PinMAME keeps it. Its folder is an empty one of its own on this
+/// PC (`empty_folder`): `PinmameGetGames` looks for every game's ROM in `<folder>roms`, which an
+/// empty folder makes `roms` in the folder the program runs in, a network share's where the app is
+/// on one — thousands of lookups for an answer the lists here never read.
 fn bare_config() -> &'static Config {
+    let mut vpm_path = [0; libpinmame::MAX_PATH];
+    if let Some(base) = empty_folder().map(|f| libpinmame::folder(&f)).filter(|b| b.len() <= libpinmame::MAX_PATH) {
+        vpm_path[..base.len()].copy_from_slice(&base);
+    }
     Box::leak(Box::new(Config {
         audio_format: libpinmame::AUDIO_FORMAT_INT16,
         sample_rate: 0,
-        vpm_path: [0; libpinmame::MAX_PATH],
+        vpm_path,
         on_state_updated: None,
         on_display_available: None,
         on_display_updated: None,
@@ -591,6 +598,15 @@ fn bare_config() -> &'static Config {
         on_log_message: None,
         on_sound_command: None,
     }))
+}
+
+/// The folder PinMAME is given when only asked about its games (`bare_config`): `vpi-pinmame
+/// query` in this PC's temporary folder, nothing ever put in it, so each ROM it looks for is
+/// missing at once. None where it can't be made.
+fn empty_folder() -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join("vpi-pinmame query");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
 }
 
 /// `vpi-pinmame --sets [--library <pinmame64.dll>]`: every game PinMAME knows — its set, the set
