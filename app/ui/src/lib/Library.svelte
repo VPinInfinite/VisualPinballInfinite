@@ -513,8 +513,8 @@
   .ctx .newpl input { flex: 1; min-width: 0; height: 32px; }
   aside {
     flex: 0 0 248px; padding: 18px 12px 28px; background: var(--side); border-right: 1px solid var(--line);
-    display: flex; flex-direction: column; gap: 20px; position: sticky; top: 61px; align-self: flex-start;
-    height: calc(100vh - 61px); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 20px; position: sticky; top: var(--bar-h, 61px); align-self: flex-start;
+    height: calc(100vh - var(--bar-h, 61px)); overflow-y: auto;
   }
   section { display: flex; flex-direction: column; gap: 2px; }
   section > .section-title { margin: 0 0 6px 10px; }

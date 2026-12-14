@@ -366,7 +366,7 @@
   .more { padding: 18px; text-align: center; color: var(--faint); font-size: 13px; }
   .empty { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 48px 24px; border: 1px dashed var(--control-line); border-radius: 14px; color: var(--muted); font-size: 15px; }
   .panel {
-    position: sticky; top: 61px; align-self: flex-start; height: calc(100vh - 61px); flex: 0 0 auto;
+    position: sticky; top: var(--bar-h, 61px); align-self: flex-start; height: calc(100vh - var(--bar-h, 61px)); flex: 0 0 auto;
     display: flex; background: var(--side); border-left: 1px solid var(--line);
   }
   .grip { flex: 0 0 6px; cursor: ew-resize; touch-action: none; }
