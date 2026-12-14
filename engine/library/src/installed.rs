@@ -354,6 +354,8 @@ pub struct Colour {
     /// Serum, PIN2DMD (.pac) or PIN2DMD.
     pub kind: &'static str,
     pub folder: PathBuf,
+    /// A Serum one, named for its ROM: what it is for the VPX that plays it (`serum`).
+    pub serum: Option<crate::serum::Look>,
 }
 
 /// One of a front end's media files for a table: PinUP Popper's, PinballX's or PinballY's.
@@ -410,6 +412,9 @@ pub struct Holds {
     pub script: Option<PathBuf>,
     /// PinUP Popper's media for it.
     pub media: Vec<Media>,
+    /// The sound kept for it in the same folders, its audio's (`Audio\<table>.mp3`) before its
+    /// launch's: heard in cabinet mode while it's chosen.
+    pub audio: Option<PathBuf>,
     /// The music its script plays, found where the player looks: the `music` folder beside it, then
     /// VPX's.
     pub music: Vec<PathBuf>,
@@ -681,25 +686,43 @@ pub fn pop_media(layout: &Layout) -> Option<PathBuf> {
 
 const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "apng", "gif"];
 const VIDEOS: [&str; 4] = ["mp4", "m4v", "webm", "mov"];
+/// Whether the app shows a video of this kind, by its ending.
+pub fn video_shown(ext: &str) -> bool {
+    VIDEOS.iter().any(|v| ext.eq_ignore_ascii_case(v))
+}
+const SOUNDS: [&str; 6] = ["mp3", "ogg", "wav", "m4a", "aac", "flac"];
+
+/// The files in one of Popper's folders named for a table, `<stem>.<ext>` or `<stem>01.<ext>` and
+/// on, with one of these endings, in their order.
+fn named_for<'a>(stem: &str, names: &'a [String], endings: &[&[&str]]) -> Vec<&'a String> {
+    let low = stem.to_lowercase();
+    let mut mine: Vec<&String> = names
+        .iter()
+        .filter(|n| {
+            let n = n.to_lowercase();
+            let Some((base, ext)) = n.rsplit_once('.') else { return false };
+            let rest = base.strip_prefix(low.as_str());
+            rest.is_some_and(|r| r.is_empty() || r.len() == 2 && r.bytes().all(|b| b.is_ascii_digit())) && endings.iter().any(|e| e.contains(&ext))
+        })
+        .collect();
+    mine.sort_by_key(|n| n.to_lowercase());
+    mine
+}
+
+/// The sound in Popper's folders named for a table: its audio's first, else its launch's.
+fn audio_for(stem: &str, folders: &[(String, PathBuf, Vec<String>)]) -> Option<PathBuf> {
+    ["Audio", "AudioLaunch"].iter().find_map(|kind| {
+        let (_, dir, names) = folders.iter().find(|(k, _, _)| k.eq_ignore_ascii_case(kind))?;
+        named_for(stem, names, &[&SOUNDS]).first().map(|n| dir.join(n))
+    })
+}
 
 /// Popper's media named for a table (`<stem>.png`, or `<stem>01.mp4` and on for more of a kind), in
 /// each of its kinds' folders. `folders` holds each kind's folder and the names in it.
 fn media_for(stem: &str, folders: &[(String, PathBuf, Vec<String>)]) -> Vec<Media> {
-    let low = stem.to_lowercase();
     let mut found = Vec::new();
     for (kind, dir, names) in folders {
-        let mut mine: Vec<&String> = names
-            .iter()
-            .filter(|n| {
-                let n = n.to_lowercase();
-                let Some((base, ext)) = n.rsplit_once('.') else { return false };
-                let rest = base.strip_prefix(low.as_str());
-                rest.is_some_and(|r| r.is_empty() || r.len() == 2 && r.bytes().all(|b| b.is_ascii_digit()))
-                    && (PICTURES.contains(&ext) || VIDEOS.contains(&ext))
-            })
-            .collect();
-        mine.sort_by_key(|n| n.to_lowercase());
-        for name in mine {
+        for name in named_for(stem, names, &[&PICTURES, &VIDEOS]) {
             let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
             found.push(Media { kind: kind.clone(), path: dir.join(name), video: VIDEOS.contains(&ext.as_str()), from: crate::frontends::Front::Popper });
         }
@@ -824,7 +847,7 @@ pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<
     let colour = rom_set.as_deref().and_then(|r| {
         [table_dir.join("serum").join(r), table_dir.join("vni").join(r), table_dir.join("pinmame").join("altcolor").join(r), layout.vpinmame.join("altcolor").join(r)]
             .into_iter()
-            .find_map(|folder| colour_kind(&folder).map(|kind| Colour { kind, folder }))
+            .find_map(|folder| colour_kind(&folder).map(|kind| Colour { kind, serum: if kind == "Serum" { crate::serum::look(&folder, r) } else { None }, folder }))
     });
     let (beside_files, beside_folders) = around.beside(&table_dir);
     // where the player looks for music: the `music` folder beside the table, then VPX's
@@ -892,6 +915,7 @@ pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<
             }
             found
         },
+        audio: audio_for(&stem, media).or_else(|| audio_for(around.popper_names.get(&listed_name(&layout.tables, path).to_lowercase())?, media)),
         music,
         music_missing,
         helpers,
@@ -969,6 +993,7 @@ pub fn holds_future_pinball(layout: &Layout, install: &crate::future_pinball::In
         backglasses: backglass_versions(&stem, files, &dir, "fpt"),
         pup_pack: pack.join("screens.pup").is_file().then_some(pack),
         media,
+        audio: audio_for(&stem, &around.media).or_else(|| audio_for(around.popper_names.get(&file)?, &around.media)),
         beside: beside_named(&stem, files, &dir, "fpt"),
         // its own media, kept beside it in `<table> media`, as a VPX table's: where the drop window
         // puts media nothing else places
@@ -977,6 +1002,36 @@ pub fn holds_future_pinball(layout: &Layout, install: &crate::future_pinball::In
         saved: existing(install.saved_games(path)),
         ..Holds::default()
     }
+}
+
+/// What's around Pinball FX's tables, read once for the library: where their media are kept, and
+/// what's there.
+#[derive(Default)]
+pub struct AroundPinballFx {
+    home: crate::pinball_fx::MediaHome,
+    media: Vec<(String, PathBuf, Vec<String>)>,
+}
+
+impl AroundPinballFx {
+    pub fn read(layout: &Layout) -> AroundPinballFx {
+        let home = crate::pinball_fx::MediaHome::of(layout).unwrap_or_default();
+        let media = media_folders_in(&home.folder);
+        AroundPinballFx { home, media }
+    }
+}
+
+/// What the library keeps for Pinball FX's table `number`, `name` in the library: the pictures,
+/// videos and sound named for it, or for Popper's own name for it. Its game's files are Pinball
+/// FX's own.
+pub fn holds_pinball_fx(around: &AroundPinballFx, number: u32, name: &str) -> Holds {
+    let own = crate::rename::vps_name(name, None, None);
+    let shown = around.home.name_for(number, name);
+    let mut media = media_for(&shown, &around.media);
+    if !own.eq_ignore_ascii_case(&shown) {
+        media.extend(media_for(&own, &around.media));
+    }
+    let audio = audio_for(&shown, &around.media).or_else(|| audio_for(&own, &around.media));
+    Holds { media, audio, ..Holds::default() }
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -1076,6 +1131,18 @@ mod tests {
         let found = media_for("Blood Machines 2.0", &folders);
         let got: Vec<String> = found.iter().map(|m| m.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(got, ["Blood Machines 2.0.png", "Blood Machines 2.001.png"]);
+    }
+
+    #[test]
+    fn the_sound_named_for_a_table() {
+        let folder = |kind: &str, names: &[&str]| (kind.to_string(), PathBuf::from(r"C:\m").join(kind), names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>());
+        let launch = folder("AudioLaunch", &["Taxi.mp3", "Other.wav"]);
+        let folders = vec![folder("Audio", &["Taxi Deluxe.mp3", "Taxi.png", "TAXI01.ogg", "Taxi.mp3"]), launch.clone(), folder("Wheel", &["Other.mp3"])];
+        // its audio before its launch's, the first of several, never a picture nor another table's
+        assert_eq!(audio_for("Taxi", &folders), Some(PathBuf::from(r"C:\m\Audio\Taxi.mp3")));
+        assert_eq!(audio_for("Taxi", &[launch]), Some(PathBuf::from(r"C:\m\AudioLaunch\Taxi.mp3")));
+        assert_eq!(audio_for("Other", &folders), Some(PathBuf::from(r"C:\m\AudioLaunch\Other.wav")));
+        assert_eq!(audio_for("Gorgar", &folders), None);
     }
 
     #[test]

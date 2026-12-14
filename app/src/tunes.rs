@@ -18,10 +18,8 @@ fn is_sound(p: &Path) -> bool {
 /// The table's music, by what it holds.
 pub fn of(holds: &Holds) -> Option<PathBuf> {
     holds
-        .media
-        .iter()
-        .find(|m| m.kind.eq_ignore_ascii_case("Audio") || m.kind.eq_ignore_ascii_case("AudioLaunch"))
-        .map(|m| m.path.clone())
+        .audio
+        .clone()
         .or_else(|| holds.music.iter().find(|p| is_sound(p)).cloned())
         .or_else(|| holds.altsound.as_deref().and_then(altsound))
         .or_else(|| holds.pup_pack.as_deref().and_then(pup))
@@ -84,6 +82,13 @@ fn first_sound(folder: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sound_kept_for_it_before_its_scripts_music() {
+        let holds = |audio: Option<&str>| Holds { audio: audio.map(PathBuf::from), ..Holds::default() };
+        assert_eq!(of(&holds(Some("C:/m/Audio/Taxi.mp3"))), Some(PathBuf::from("C:/m/Audio/Taxi.mp3")));
+        assert_eq!(of(&holds(None)), None);
+    }
 
     #[test]
     fn an_altsound_packs_main_theme_first() {

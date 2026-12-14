@@ -26,10 +26,14 @@ pub enum GameNote {
     /// that line sets a ball's ID, which VPX 10.8.1 refuses (a ball's ID kept unique, VPX's
     /// `Ball::put_ID`) and 10.8.0 allowed; `older` where VPX 10.8.0 is in the library to play it with;
     /// `object`, the object the script couldn't create where that stopped it (`UltraDMD.DMDObject`),
-    /// and `standalone` where the game played in VPX's standalone build, which runs no classic
-    /// program.
+    /// with the part of VPX's own that gives it where one does (`part`, in words), and `standalone`
+    /// where the game played in VPX's standalone build, which runs no classic program.
     #[serde(rename = "script", rename_all = "camelCase")]
-    Script { line: u32, text: String, ball_id: bool, older: bool, object: Option<String>, standalone: bool },
+    Script { line: u32, text: String, ball_id: bool, older: bool, object: Option<String>, part: Option<&'static str>, standalone: bool },
+    /// VPX's own add-ons whose file is gone from its folder, an antivirus's doing more often than
+    /// not, so VPX played without them: their parts in words, and their files.
+    #[serde(rename = "gone")]
+    Gone { parts: Vec<&'static str>, files: Vec<String> },
     /// VPX tried to play in VR — its Enable VR setting (`[PlayerVR]` `AskToTurnOn`) on, or on
     /// Autodetect with a VR program on the PC — and couldn't, or VR went away during the game: the
     /// VR program VPX found (`SteamVR/OpenXR - 2.18.4`), and why where VPX's log tells (`why`):
@@ -41,9 +45,11 @@ pub enum GameNote {
     #[serde(rename = "vr")]
     Vr { runtime: String, why: Option<String> },
     /// VPX crashed during the game: Windows' code it ended with (`0xC0000005`), the kind of error in
-    /// words, and the add-on whose thread it crashed on where its log tells one (`PinMAME`).
-    #[serde(rename = "crash")]
-    Crash { code: String, what: String, part: Option<String> },
+    /// words, and the add-on whose thread it crashed on where its log tells one (`PinMAME`); `no_avx`
+    /// where it's an instruction the processor doesn't have and this PC's has no AVX, which VPX's
+    /// 10.9.0 builds need (`library::vpx::MADE_FOR_NEEDS_AVX`).
+    #[serde(rename = "crash", rename_all = "camelCase")]
+    Crash { code: String, what: String, part: Option<String>, no_avx: bool },
     /// VPX's graphics library, BGFX, stopped VPX as it drew with Direct3D 12 — on an older graphics
     /// chip it can fail to make one of VPX's drawing steps (`Failed to create PSO!`), and VPX ends
     /// itself there (its `tBGFXCallback::fatal`): BGFX's words. VPX's Graphics Backend (`[Player]`
@@ -124,7 +130,7 @@ pub fn crash_of(code: Option<i32>, text: &str) -> Option<GameNote> {
         let own = line.and_then(|l| addon_of(l, &thread));
         run.lines().filter_map(|l| addon_of(l, &thread)).filter(|p| Some(p) != own.as_ref()).last()
     });
-    Some(GameNote::Crash { code: format!("0x{code:08X}"), what: what.to_string(), part })
+    Some(GameNote::Crash { code: format!("0x{code:08X}"), what: what.to_string(), part, no_avx: code == 0xC000_001D && !::library::vpx::has_avx() })
 }
 
 /// The first script error of VPX's last run, as `Player::OnScriptError` logs one: `Runtime error
@@ -197,7 +203,8 @@ pub fn from_log(text: &str, supersampling: f32) -> Vec<GameNote> {
     let mut notes = Vec::new();
     if let Some((line, text)) = script_error(run) {
         let object = object_not_made(&text);
-        notes.push(GameNote::Script { line, text, ball_id: false, older: false, object, standalone: false });
+        let part = object.as_deref().and_then(crate::addons::part_giving);
+        notes.push(GameNote::Script { line, text, ball_id: false, older: false, object, part, standalone: false });
     }
     if run.contains("GPU memory budget reached") {
         notes.push(GameNote::Memory { supersampling });
@@ -360,7 +367,7 @@ mod tests {
         assert!(from_log(&format!("{log}2025-01-03 18:00:00.000 INFO  [Main] [VPApp::InitInstance@354] Starting VPX\nall well\n"), 1.0).is_empty());
         // a script stopped by an error: its first one, its line and words
         let stopped = format!("{log}2025-01-03 18:10:00.000 INFO  [Main] [VPApp::InitInstance@354] Starting VPX\n2025-01-03 18:10:05.000 ERROR [Main] [Player::OnScriptError@1663] Runtime error on line 1234, col 5: Unspecified error\n2025-01-03 18:10:06.000 ERROR [Main] [Player::OnScriptError@1663] Runtime error on line 99, col 1: Object required\n");
-        assert_eq!(from_log(&stopped, 1.0), vec![GameNote::Script { line: 1234, text: "Unspecified error".into(), ball_id: false, older: false, object: None, standalone: false }]);
+        assert_eq!(from_log(&stopped, 1.0), vec![GameNote::Script { line: 1234, text: "Unspecified error".into(), ball_id: false, older: false, object: None, part: None, standalone: false }]);
     }
 
     #[test]
@@ -371,7 +378,7 @@ mod tests {
             2025-01-04 16:09:44.288 INFO  [17884] [PinMAME:PinMAME::OnLogMessage@256] osd_create_display: 60.00 fps\n\
             2025-01-04 16:11:11.574 WARN  [Main] [InputManager::OnFlipperRotateToEnd@1862] Late flip: right key\n\
             2025-01-04 16:12:13.781 INFO  [17884] [Serum:Serum::OnSerumLog@188] libserum fatal error in unhandled Windows exception: access violation (0xc0000005) while reading address 0000000277E94DF0 at 00007FF976B31B7B\n";
-        let access = |part: Option<&str>| GameNote::Crash { code: "0xC0000005".into(), what: crash_words(0xC000_0005).unwrap().into(), part: part.map(str::to_string) };
+        let access = |part: Option<&str>| GameNote::Crash { code: "0xC0000005".into(), what: crash_words(0xC000_0005).unwrap().into(), part: part.map(str::to_string), no_avx: false };
         assert_eq!(crash_of(Some(0xC000_0005_u32 as i32), log), Some(access(Some("PinMAME"))));
         // no code: told by the log alone
         assert_eq!(crash_of(None, log), Some(access(Some("PinMAME"))));
@@ -428,7 +435,10 @@ mod tests {
         assert_eq!(object_not_made("Object required: 'PState(...)'"), None);
         let log = "2025-01-04 18:00:00.000 INFO  [Main] Starting VPX\n2025-01-04 18:00:05.000 ERROR [Main] [Player::OnScriptError@1358] Runtime error on line 12, col 4: ActiveX component can't create object: 'B2S.Server'\n";
         let mut notes = from_log(log, 1.0);
-        assert!(matches!(&notes[..], [GameNote::Script { line: 12, object: Some(o), standalone: false, .. }] if o == "B2S.Server"));
+        // one VPX's own add-on gives: its part named, not a program to install
+        assert!(matches!(&notes[..], [GameNote::Script { line: 12, object: Some(o), part: Some("Backglasses"), standalone: false, .. }] if o == "B2S.Server"));
+        assert_eq!(crate::addons::part_giving("ultradmd.dmdobject"), Some("FlexDMD and UltraDMD"));
+        assert_eq!(crate::addons::part_giving("Scripting.FileSystemObject"), None);
         fill_script(&mut notes, Path::new("not there.vpx"), false, true);
         assert!(matches!(&notes[..], [GameNote::Script { standalone: true, .. }]));
     }

@@ -47,6 +47,7 @@ pub mod scores;
 pub mod script_edit;
 pub mod scripts_1080;
 pub mod settings_1080;
+pub mod serum;
 pub mod spike2;
 pub mod table;
 pub mod test;

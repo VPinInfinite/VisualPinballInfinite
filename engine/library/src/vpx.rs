@@ -437,6 +437,36 @@ pub fn from_directx(library: &str) -> bool {
         || numbered("d3dcompiler_", 33..=43)
 }
 
+/// One of VPX's add-ons whose library isn't in its folder any more, though its `plugin.cfg` there
+/// still names it: VPX plays without it. Deleted, or taken away by an antivirus, which can take one
+/// of VPX's files for something bad, as they carry no signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gone {
+    /// Its name in VPX's settings (`PUP`).
+    pub id: String,
+    pub file: PathBuf,
+}
+
+/// The add-ons beside `program` whose library is gone (`Gone`).
+pub fn addons_gone(program: &Path) -> Vec<Gone> {
+    let Some(plugins) = program.parent().map(|d| d.join("plugins")) else { return Vec::new() };
+    let key = if program.file_stem().is_some_and(|s| s.to_string_lossy().ends_with("64")) { "windows.x64" } else { "windows.x86" };
+    let mut gone: Vec<Gone> = std::fs::read_dir(plugins)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let dir = e.path();
+            let text = std::fs::read_to_string(dir.join("plugin.cfg")).ok()?;
+            let said = |name: &str| text.lines().find_map(|l| l.trim().strip_prefix(name)?.trim_start().strip_prefix('=')?.trim().strip_prefix('"')?.split('"').next().map(str::to_string));
+            let file = dir.join(said(key)?);
+            (!file.exists()).then_some(Gone { id: said("id")?, file })
+        })
+        .collect();
+    gone.sort_by(|a, b| a.id.cmp(&b.id));
+    gone
+}
+
 /// The libraries a program has Windows load as it starts that Windows won't find, looked for where
 /// Windows looks: beside it, in Windows' own folders (the 32-bit ones for a 32-bit program) and
 /// along `path` (PATH as the program is given it, with this app's folder where it lends
@@ -559,6 +589,43 @@ fn with_wizard_done(text: &str) -> Option<String> {
     Some(vpi_settings::edit(text, &[vpi_settings::Change::set("Frontend", "SetupDone", 1)]))
 }
 
+/// Whether VPX is left to choose what its BGFX program draws with: `[Player]` `GfxBackend` not set,
+/// or `Default`, as its settings `text` has it.
+fn chooses_its_graphics(text: &str) -> bool {
+    vpi_settings::get(&vpi_settings::parse_ini(text), "Player", "GfxBackend").is_none_or(|v| matches!(vpi_settings::vpx_trim(v), "" | "Default"))
+}
+
+/// Whether what this VPX draws with is left to it in its own settings, where its BGFX program takes
+/// Direct3D 12 wherever Windows has it.
+pub fn left_to_choose_its_graphics(vpx: &Vpx) -> bool {
+    vpx.has_addons() && chooses_its_graphics(&settings_text(vpx))
+}
+
+/// Direct3D 11 set for a VPX left to choose what it draws with, in its own settings, its preferences
+/// folder made ready first: for a PC whose graphics can't draw with VPX's Direct3D 12. What the user
+/// chose is left as it is. Whether it was set now.
+pub fn draw_with_direct3d11(vpx: &Vpx) -> Result<bool, String> {
+    if !left_to_choose_its_graphics(vpx) {
+        return Ok(false);
+    }
+    prefs_ready(vpx, None)?;
+    let Some(file) = settings_file(vpx) else {
+        return Ok(false);
+    };
+    let text = std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let Some(set) = with_direct3d11(&text) else {
+        return Ok(false);
+    };
+    std::fs::write(&file, set).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(true)
+}
+
+/// VPX's settings `text` with Direct3D 11 chosen (`[Player]` `GfxBackend`, its name letter for
+/// letter as VPX reads it), the rest as it was: none where something is chosen already.
+fn with_direct3d11(text: &str) -> Option<String> {
+    chooses_its_graphics(text).then(|| vpi_settings::edit(text, &[vpi_settings::Change::set("Player", "GfxBackend", "Direct3D11")]))
+}
+
 /// The settings file the VPX that plays reads: 10.8.1's and newer's in their preferences folder,
 /// their version's (`vpi_settings::vpx_settings_path_for`), which the app's settings pages keep
 /// for the one they follow (`follow`); 10.8.0's its own (`vpi_settings::vpx_1080_settings_path`).
@@ -660,14 +727,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The end of its zip's name after the version.
-    fn zip_end(self) -> &'static str {
-        match self {
-            Kind::Regular => "-windows-x64-Release.zip",
-            Kind::Standalone => "-windows-standalone-x64-Release.zip",
-        }
-    }
-
     /// The end of its tag, so that each kind put in keeps the files it replaced apart.
     fn tag_end(self) -> &'static str {
         match self {
@@ -685,29 +744,46 @@ impl Kind {
     }
 }
 
-/// The VPX build the app is made and checked with: VPX 10.9.0 beta, build 7267, VPX's release on
-/// its releases page, where its files stay, each checked against the checksum GitHub keeps of it.
-/// (Before it, VPX's newest code had no release: the app was made for one of its automatic builds,
-/// which GitHub keeps 90 days, and which Get VPX still falls back on.)
-pub const MADE_FOR: u16 = 7267;
+/// The VPX build the app is made and checked with: VPX 10.9.0 beta 2, build 7328, VPX's release on
+/// its releases page, each file checked against the checksum GitHub keeps of it. VPX's team takes a
+/// release's files down where it has a bad fault, as it did beta 1's: Get VPX then takes VPX's
+/// newest release of the line, else its newest automatic build, which GitHub keeps 90 days.
+pub const MADE_FOR: u16 = 7328;
 
 /// That build's whole version.
 pub const MADE_FOR_VERSION: [u16; 4] = [10, 9, 0, MADE_FOR];
+
+/// Whether that build needs a processor with AVX: the compiler VPX's 10.9.0 builds are made with puts
+/// an AVX instruction in its plain code (`vpxor`), so that without it VPX ends as a table loads, with
+/// Windows' 0xC000001D, betas 1 and 2 alike and in either kind. VPX means to play on any processor
+/// with SSE4.2: off again once a build of it does.
+pub const MADE_FOR_NEEDS_AVX: bool = true;
+
+/// Whether this PC's processor has AVX: Intel's Pentium and Celeron went without it long after its
+/// other processors had it (2011).
+pub fn has_avx() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
 
 /// That build's line, the newer one the app gets and plays tables in.
 pub const MADE_FOR_LINE: &str = "10.9.0";
 
 /// That build's release on VPX's releases page, and its name there.
-pub const MADE_FOR_TAG: &str = "v10.9.0-7267-6a54969e2";
-pub const MADE_FOR_NAME: &str = "10.9.0 beta";
+pub const MADE_FOR_TAG: &str = "v10.9.0-7328-01908a0fb";
+pub const MADE_FOR_NAME: &str = "10.9.0 beta 2";
 
 /// That build, of either kind, as Get VPX downloads it.
 pub fn made_for(kind: Kind) -> Release {
-    let (size, sha256) = match kind {
-        Kind::Regular => (126_933_093, "6f93321b6a18c515d9fc2d1a1517bc2074039af6b493e8ca1cfee635be9c16c1"),
-        Kind::Standalone => (122_604_183, "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f"),
+    // VPX's files as it names them since beta 2: its standalone build plainly, those with its
+    // Windows editor `Legacy_<renderer>` (`zip_among`)
+    let (start, size, sha256) = match kind {
+        Kind::Regular => ("VPinballX-Legacy_BGFX", 128_282_184, "cfea22c99203daf4489c00a8b9adf69a7814433ecabf79ac3284644e4a646d8b"),
+        Kind::Standalone => ("VPinballX", 123_671_367, "bd078e4e521caf45343747c940f2b003a9378ebe70f330904987cadacdfc1430"),
     };
-    let zip = format!("VPinballX_BGFX-10.9.0-7267-6a54969e2{}", kind.zip_end());
+    let zip = format!("{start}-{}-windows-x64-Release.zip", MADE_FOR_TAG.trim_start_matches('v'));
     Release {
         tag: format!("{MADE_FOR_TAG}{}", kind.tag_end()),
         title: format!("VPX {MADE_FOR_NAME} (build {MADE_FOR}), {}", kind.words()),
@@ -725,15 +801,24 @@ pub fn older_than_made_for(version: [u16; 4]) -> bool {
     version[..3] >= [10, 8, 1][..] && version[3] < MADE_FOR
 }
 
-/// Whether GitHub still keeps the build the app is made for: its release, which VPX's team could
-/// take down, or an automatic build, kept 90 days. `None` where GitHub can't tell.
+/// Whether a VPX's editor empties a folder a table is saved into as a folder (VPX's VPZ folders):
+/// its builds from 10.9.0 beta 1 (7267) to the last before its fix (`83584d705`, build 7282), which
+/// delete all the folder picked holds, whatever it is. VPX's team took beta 1's files down for it.
+/// Playing tables and saving them as files never do.
+pub fn editor_empties_folders(version: [u16; 4]) -> bool {
+    version[..3] == [10, 9, 0] && (7267..7282).contains(&version[3])
+}
+
+/// Whether GitHub still keeps the build the app is made for: its zip on its release's page, which
+/// VPX's team takes down with a release that has a bad fault, its page staying, or an automatic
+/// build, kept 90 days. `None` where GitHub can't tell.
 pub fn made_for_kept(kind: Kind) -> Option<bool> {
-    let url = made_for(kind).url;
+    let Release { url, zip, .. } = made_for(kind);
     let Some(id) = artifact_of(&url) else {
-        let (code, _) = github_get(&format!("https://api.github.com/repos/vpinball/vpinball/releases/tags/{MADE_FOR_TAG}")).ok()?;
+        let (code, body) = github_get(&format!("{RELEASES}/tags/{MADE_FOR_TAG}")).ok()?;
         return match code {
             404 | 410 => Some(false),
-            200 => Some(true),
+            200 => Some(zips_of(&serde_json::from_str(&body).ok()?).iter().any(|a| name_of(a) == zip)),
             _ => None,
         };
     };
@@ -748,6 +833,75 @@ pub fn made_for_kept(kind: Kind) -> Option<bool> {
 /// The automatic build a nightly.link address hands out: its number on GitHub.
 fn artifact_of(url: &str) -> Option<u64> {
     url.rsplit('/').next()?.strip_suffix(".zip")?.parse().ok()
+}
+
+/// VPX's releases page, as GitHub's API lists it to anyone, newest first.
+const RELEASES: &str = "https://api.github.com/repos/vpinball/vpinball/releases";
+
+/// The files a release or a run carries (GitHub's JSON of either), those there whole.
+fn zips_of(made: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let whole = |f: &&serde_json::Value| f.get("state").is_none_or(|s| s == "uploaded");
+    made.get("assets").or_else(|| made.get("artifacts")).and_then(|a| a.as_array()).into_iter().flatten().filter(whole).collect()
+}
+
+fn name_of(file: &serde_json::Value) -> &str {
+    file.get("name").and_then(|n| n.as_str()).unwrap_or_default()
+}
+
+/// The zip of `line`'s BGFX program for Windows, of that kind, among `files`, and the build it is
+/// (`7328-01908a0fb`). Since 10.9.0 beta 2 the builds with the Windows editor are named
+/// `VPinballX-Legacy_<renderer>-…` and `VPinballX-…` is the standalone one; before, `VPinballX-…`
+/// was the Direct3D 9 program and the BGFX ones `VPinballX_BGFX-…`, the standalone one's saying so
+/// in its end.
+fn zip_among<'a>(files: &[&'a serde_json::Value], line: &str, kind: Kind) -> Option<(&'a serde_json::Value, &'a str)> {
+    const END: &str = "-windows-x64-Release.zip";
+    let renamed = files.iter().any(|f| name_of(f).starts_with("VPinballX-Legacy_"));
+    let (start, end) = match (renamed, kind) {
+        (true, Kind::Regular) => ("VPinballX-Legacy_BGFX-", END),
+        (true, Kind::Standalone) => ("VPinballX-", END),
+        (false, Kind::Regular) => ("VPinballX_BGFX-", END),
+        (false, Kind::Standalone) => ("VPinballX_BGFX-", "-windows-standalone-x64-Release.zip"),
+    };
+    files.iter().find_map(|f| {
+        let made = name_of(f).strip_prefix(start)?.strip_prefix(line)?.strip_prefix('-')?.strip_suffix(end)?;
+        // a build's number and its commit alone: not its libraries' zip, `…-dev-third-party`
+        let (number, commit) = made.split_once('-')?;
+        let plain = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && !commit.is_empty() && commit.bytes().all(|b| b.is_ascii_hexdigit());
+        plain.then_some((*f, made))
+    })
+}
+
+/// VPX's newest release of `line` (`10.9.0`) for Windows, of that kind, on its releases page, for
+/// where the build the app is made for is taken down: its zip, with the checksum GitHub keeps of it.
+/// `None` where no release there has one of that line.
+pub fn newest_release(line: &str, kind: Kind) -> Result<Option<Release>, String> {
+    let (code, list) = github_get(&format!("{RELEASES}?per_page=20"))?;
+    if code != 200 {
+        return Err(format!("VPX's releases couldn't be read from GitHub (HTTP {code})."));
+    }
+    Ok(release_in(&list, line, kind))
+}
+
+/// The newest release of `line`, of that kind, in GitHub's list of VPX's releases (its JSON).
+fn release_in(json: &str, line: &str, kind: Kind) -> Option<Release> {
+    use serde_json::Value;
+    let list: Value = serde_json::from_str(json).ok()?;
+    list.as_array()?.iter().filter(|r| r.get("draft").and_then(Value::as_bool) != Some(true)).find_map(|r| {
+        let (file, made) = zip_among(&zips_of(r), line, kind)?;
+        let sha256 = file.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
+        let text = |key: &str| r.get(key).and_then(Value::as_str).unwrap_or_default();
+        // `Visual Pinball X 10.9.0 Beta 2`, as its page is titled
+        let title = text("name").trim_start_matches("Visual Pinball X").trim();
+        Some(Release {
+            tag: format!("{}{}", text("tag_name"), kind.tag_end()),
+            title: format!("VPX {} (build {}), {}", if title.is_empty() { line } else { title }, made.split('-').next()?, kind.words()),
+            prerelease: r.get("prerelease").and_then(Value::as_bool).unwrap_or(true),
+            zip: name_of(file).to_string(),
+            url: file.get("browser_download_url")?.as_str()?.to_string(),
+            size: file.get("size").and_then(Value::as_u64).unwrap_or(0),
+            sha256,
+        })
+    })
 }
 
 /// VPX's newest automatic build of `line` (`10.8.1`) for Windows, of that kind, for where GitHub no
@@ -797,25 +951,21 @@ fn run_ids(json: &str) -> Vec<u64> {
 fn bgfx_in(json: &str, line: &str, kind: Kind) -> Option<Release> {
     use serde_json::Value;
     let list: Value = serde_json::from_str(json).ok()?;
-    let start = format!("VPinballX_BGFX-{line}-");
-    list.get("artifacts")?.as_array()?.iter().find_map(|a| {
-        let name = a.get("name")?.as_str()?;
-        let made = name.strip_prefix(&start)?.strip_suffix(kind.zip_end())?;
-        if a.get("expired").and_then(Value::as_bool) != Some(false) {
-            return None;
-        }
-        let sha256 = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
-        let build = made.split('-').next()?;
-        let standalone = if kind == Kind::Standalone { ", standalone" } else { "" };
-        Some(Release {
-            tag: format!("v{line}-{made}{}", kind.tag_end()),
-            title: format!("VPX {line} build {build}, an automatic build of VPX's code{standalone}"),
-            prerelease: true,
-            zip: name.to_string(),
-            url: format!("https://nightly.link/vpinball/vpinball/actions/artifacts/{}.zip", a.get("id")?.as_u64()?),
-            size: a.get("size_in_bytes").and_then(Value::as_u64).unwrap_or(0),
-            sha256,
-        })
+    let (a, made) = zip_among(&zips_of(&list), line, kind)?;
+    if a.get("expired").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    let sha256 = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
+    let build = made.split('-').next()?;
+    let standalone = if kind == Kind::Standalone { ", standalone" } else { "" };
+    Some(Release {
+        tag: format!("v{line}-{made}{}", kind.tag_end()),
+        title: format!("VPX {line} build {build}, an automatic build of VPX's code{standalone}"),
+        prerelease: true,
+        zip: name_of(a).to_string(),
+        url: format!("https://nightly.link/vpinball/vpinball/actions/artifacts/{}.zip", a.get("id")?.as_u64()?),
+        size: a.get("size_in_bytes").and_then(Value::as_u64).unwrap_or(0),
+        sha256,
     })
 }
 
@@ -1143,6 +1293,58 @@ mod tests {
     }
 
     #[test]
+    fn an_add_on_whose_library_is_gone_is_told() {
+        let top = std::env::temp_dir().join(format!("vpi-addons-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let program = top.join("VPinballX_BGFX64.exe");
+        for (folder, id) in [("pup", "PUP"), ("b2s", "B2S")] {
+            let dir = top.join("plugins").join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("plugin.cfg"), format!("[configuration]\nid = \"{id}\"\nname = \"x\"\n\n[libraries]\nwindows.x86 = \"plugin-{folder}.dll\"\nwindows.x64 = \"plugin-{folder}64.dll\"\n")).unwrap();
+            std::fs::write(dir.join(format!("plugin-{folder}64.dll")), b"x").unwrap();
+        }
+        assert!(addons_gone(&program).is_empty());
+        // one taken away: the file VPX loads in this program, whatever else is in its folder
+        let pup = top.join("plugins").join("pup").join("plugin-pup64.dll");
+        std::fs::remove_file(&pup).unwrap();
+        assert_eq!(addons_gone(&program), [Gone { id: "PUP".into(), file: pup }]);
+        // a VPX without add-ons has none to lose
+        assert!(addons_gone(&top.join("nowhere").join("VPinballX64.exe")).is_empty());
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn vpxs_newest_release_found_where_the_one_before_is_taken_down() {
+        // VPX's releases page as GitHub lists it: 10.9.0 beta 2, its files named anew, over beta 1,
+        // whose files were taken down, over 10.8.0
+        let file = |name: &str, size: u64, digest: &str| serde_json::json!({ "name": name, "state": "uploaded", "size": size, "digest": digest, "browser_download_url": format!("https://github.com/vpinball/vpinball/releases/download/v10.9.0-7328-01908a0fb/{name}") });
+        let beta2 = serde_json::json!({ "tag_name": "v10.9.0-7328-01908a0fb", "name": "Visual Pinball X 10.9.0 Beta 2", "draft": false, "prerelease": true, "assets": [
+            file("VPinballX-Legacy_GL-10.9.0-7328-01908a0fb-windows-x64-Release.zip", 122_789_691, "sha256:3810"),
+            file("VPinballX-Legacy_BGFX-10.9.0-7328-01908a0fb-windows-x86-Release.zip", 123_263_634, "sha256:c4a4"),
+            file("VPinballX-Legacy_BGFX-10.9.0-7328-01908a0fb-windows-x64-Release.zip", 128_282_184, "sha256:CFEA"),
+            file("VPinballX-10.9.0-7328-01908a0fb-dev-third-party-windows-x64-Release.zip", 5, "sha256:0000"),
+            file("VPinballX-10.9.0-7328-01908a0fb-windows-x64-Release.zip", 123_671_367, "sha256:bd07"),
+            file("VPinballX-10.9.0-7328-01908a0fb-linux-x64-Release.tar.gz", 5, "sha256:1111")
+        ] });
+        let beta1 = serde_json::json!({ "tag_name": "v10.9.0-7267-6a54969e2", "name": "Visual Pinball X 10.9.0 Beta 1", "draft": false, "prerelease": true, "assets": [] });
+        let older = serde_json::json!({ "tag_name": "v10.8.0-2051-28dd6c3", "name": "Visual Pinball X 10.8.0", "draft": false, "prerelease": false, "assets": [{ "name": "VPinballX_GL-10.8.0-2051-28dd6c3-Release-win-x64.zip", "state": "uploaded", "size": 1 }] });
+        let page = serde_json::json!([beta2, beta1, older]).to_string();
+        let standalone = release_in(&page, "10.9.0", Kind::Standalone).unwrap();
+        assert_eq!((standalone.zip.as_str(), standalone.size, standalone.sha256.as_str()), ("VPinballX-10.9.0-7328-01908a0fb-windows-x64-Release.zip", 123_671_367, "bd07"));
+        assert_eq!((standalone.tag.as_str(), standalone.title.as_str()), ("v10.9.0-7328-01908a0fb-standalone", "VPX 10.9.0 Beta 2 (build 7328), standalone"));
+        assert!(standalone.url.ends_with("/v10.9.0-7328-01908a0fb/VPinballX-10.9.0-7328-01908a0fb-windows-x64-Release.zip"));
+        let regular = release_in(&page, "10.9.0", Kind::Regular).unwrap();
+        assert_eq!((regular.zip.as_str(), regular.sha256.as_str(), regular.tag.as_str()), ("VPinballX-Legacy_BGFX-10.9.0-7328-01908a0fb-windows-x64-Release.zip", "cfea", "v10.9.0-7328-01908a0fb"));
+        // a release whose files are gone has none to give, though its page is still there
+        assert!(zips_of(&beta1).is_empty());
+        assert!(release_in(&serde_json::json!([beta1, older]).to_string(), "10.9.0", Kind::Standalone).is_none());
+        // before the names changed, `VPinballX-…` was the Direct3D 9 program: never taken for the standalone build
+        let before = serde_json::json!({ "assets": [{ "name": "VPinballX-10.8.1-6921-bdbccaf30-windows-x64-Release.zip" }, { "name": "VPinballX_BGFX-10.8.1-6921-bdbccaf30-windows-x64-Release.zip" }] });
+        assert!(zip_among(&zips_of(&before), "10.8.1", Kind::Standalone).is_none());
+        assert_eq!(zip_among(&zips_of(&before), "10.8.1", Kind::Regular).map(|(_, made)| made), Some("6921-bdbccaf30"));
+    }
+
+    #[test]
     fn vpxs_version_read_from_the_text_inside_its_program() {
         assert_eq!(version_text_in(b"\0VPX 10.9.0.7267\0"), Some([10, 9, 0, 7267]));
         // the newest where there are several, from 10.8 on, a build of at least a thousand
@@ -1175,6 +1377,7 @@ mod tests {
         }
         for kind in [Kind::Regular, Kind::Standalone] {
             println!("build {MADE_FOR} {} still kept: {:?}", kind.words(), made_for_kept(kind));
+            println!("the newest release of {MADE_FOR_LINE}: {:?}", newest_release(MADE_FOR_LINE, kind));
         }
     }
 
@@ -1194,6 +1397,23 @@ mod tests {
     }
 
     #[test]
+    fn vpx_left_to_choose_its_graphics_given_direct3d_11() {
+        let drawn_with = |text: &str| with_direct3d11(text).map(|t| vpi_settings::get(&vpi_settings::parse_ini(&t), "Player", "GfxBackend").map(str::to_string));
+        // not set, or its own default: left to it, so Direct3D 11, the rest kept
+        let text = "[Player]\r\nAAFactor = 1.000000\r\n[Editor]\r\nEnableLog = 1\r\n";
+        let set = with_direct3d11(text).unwrap();
+        assert!(set.starts_with("[Player]\r\nAAFactor = 1.000000\r\n") && set.ends_with("[Editor]\r\nEnableLog = 1\r\n"), "{set}");
+        for left in [text, "", "[Player]\nGfxBackend = \n", "[Player]\nGfxBackend = Default\n"] {
+            assert_eq!(drawn_with(left), Some(Some("Direct3D11".into())), "{left}");
+        }
+        // chosen, by the user or before: left as it is
+        for chosen in ["Direct3D11", "Direct3D12", "OpenGL", "Vulkan"] {
+            assert_eq!(drawn_with(&format!("[Player]\nGfxBackend = {chosen}\n")), None, "{chosen}");
+        }
+        assert_eq!(with_direct3d11(&set), None);
+    }
+
+    #[test]
     fn the_build_the_app_is_made_for() {
         for kind in [Kind::Regular, Kind::Standalone] {
             let r = made_for(kind);
@@ -1206,11 +1426,20 @@ mod tests {
         }
         // each kind's files kept apart when put in
         assert_ne!(made_for(Kind::Regular).tag, made_for(Kind::Standalone).tag);
-        assert!(made_for(Kind::Standalone).zip.contains("-windows-standalone-x64-"));
+        // named as VPX names each kind's zip, the one `zip_among` takes of a release's files
+        let files: Vec<serde_json::Value> = [Kind::Regular, Kind::Standalone].into_iter().map(|k| serde_json::json!({ "name": made_for(k).zip })).collect();
+        for kind in [Kind::Regular, Kind::Standalone] {
+            let (file, made) = zip_among(&files.iter().collect::<Vec<_>>(), MADE_FOR_LINE, kind).unwrap();
+            assert_eq!((name_of(file), format!("v{MADE_FOR_LINE}-{made}")), (made_for(kind).zip.as_str(), MADE_FOR_TAG.to_string()));
+        }
         assert!(older_than_made_for([10, 8, 1, 5436]));
         assert!(older_than_made_for([10, 8, 1, 6758]));
         assert!(older_than_made_for([10, 9, 0, 6955]));
+        assert!(older_than_made_for([10, 9, 0, 7267]));
         assert!(!older_than_made_for(MADE_FOR_VERSION));
+        // beta 1, whose editor empties a folder, and the builds before its fix; not the one it's made for
+        assert!([7267, 7281].iter().all(|&b| editor_empties_folders([10, 9, 0, b]) && older_than_made_for([10, 9, 0, b])));
+        assert!(![[10, 9, 0, 7251], [10, 9, 0, 7282], MADE_FOR_VERSION, [10, 8, 1, 5436]].iter().any(|&v| editor_empties_folders(v)));
         assert!(!older_than_made_for([10, 9, 0, MADE_FOR + 1]));
         assert!(!older_than_made_for([10, 8, 0, 2051]));
         assert_eq!(MADE_FOR_LINE, format!("{}.{}.{}", MADE_FOR_VERSION[0], MADE_FOR_VERSION[1], MADE_FOR_VERSION[2]));
@@ -1291,7 +1520,7 @@ mod tests {
         if vpx.is_file() {
             assert_eq!(version(&vpx), Some([10, 8, 1, 5436]));
         }
-        // VPX 10.9.0 beta's two builds, where it holds them: the standalone one carrying its
+        // VPX 10.9.0 beta 1's two builds, where it holds them: the standalone one carrying its
         // version only as text, and its own VBScript
         let build = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\vpx-build");
         let (regular, standalone) = (build.join(r"vpx-10.9.0-7267\VPinballX_BGFX64.exe"), build.join(r"vpx-10.9.0-7267-standalone\VPinballX_BGFX64.exe"));
@@ -1301,6 +1530,13 @@ mod tests {
             assert_eq!(program_version(&standalone), Some([10, 9, 0, 7267]));
             assert!(!Vpx { program: regular, version: [10, 9, 0, 7267] }.standalone());
             assert!(Vpx { program: standalone, version: [10, 9, 0, 7267] }.standalone());
+        }
+        // beta 2's: its standalone build carries its version as a program does
+        let (regular, standalone) = (build.join(r"vpx-10.9.0-7328\VPinballX_BGFX64.exe"), build.join(r"vpx-10.9.0-7328-standalone\VPinballX_BGFX64.exe"));
+        if regular.is_file() && standalone.is_file() {
+            assert_eq!((program_version(&regular), version(&standalone)), (Some([10, 9, 0, 7328]), Some([10, 9, 0, 7328])));
+            assert!(!Vpx { program: regular, version: [10, 9, 0, 7328] }.standalone());
+            assert!(Vpx { program: standalone, version: [10, 9, 0, 7328] }.standalone());
         }
     }
 

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use library::drop::{Download, Known, Tie, places};
+use library::frontends::Plays;
 use library::install::{Added, Already, install_rows, to_recycle_bin};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -82,7 +83,7 @@ fn liken(st: &State, downloads: &mut [Download]) {
     let layout = st.layout.clone().unwrap_or_else(library::plan::Layout::reference);
     for d in downloads.iter_mut() {
         let Some(stem) = d.for_table.as_deref() else { continue };
-        let Some(file) = st.tables.iter().find(|t| t.stem.eq_ignore_ascii_case(stem)).and_then(|t| t.holds.backglass.clone()) else { continue };
+        let Some(file) = table_named(st, stem, d.plays).and_then(|t| t.holds.backglass.clone()) else { continue };
         let unplaced = |m: &library::drop::MediaRow| m.kind == "picture" && (m.guess.is_none() || m.why == Some("shape"));
         if !d.rows.iter().any(|r| r.media.as_ref().is_some_and(unplaced)) {
             continue;
@@ -167,11 +168,10 @@ fn releases_of(st: &State, game: Option<&str>, stem: &str, future_pinball: bool)
         .map(|t| (t.id.clone(), t.stem.clone())).collect()
 }
 
-/// The library's tables as a drop's files are tied to them: not Pinball FX's, which take no files.
+/// The library's tables as a drop's files are tied to them.
 fn known(st: &State) -> Vec<(String, Known)> {
     st.tables
         .iter()
-        .filter(|t| t.fx.is_none())
         .map(|t| {
             (
                 t.id.clone(),
@@ -185,17 +185,41 @@ fn known(st: &State) -> Vec<(String, Known)> {
                     file: Some(t.path.clone()),
                     future_pinball: library::future_pinball::is_table(&t.path),
                     waiting: t.waiting,
+                    fx: t.fx,
                 },
             )
         })
         .collect()
 }
 
+/// The library's table named `stem` that `plays` plays: a VPX table, a Future Pinball table and one
+/// of Pinball FX's can have one name, that of the machine each is of.
+fn table_named<'a>(st: &'a State, stem: &str, plays: Plays) -> Option<&'a crate::library::Table> {
+    st.tables.iter().find(|t| match plays {
+        Plays::PinballFx(number) => t.fx == Some(number),
+        _ => t.fx.is_none() && library::future_pinball::is_table(&t.path) == (plays == Plays::FuturePinball) && t.stem.eq_ignore_ascii_case(stem),
+    })
+}
+
+/// The path the library knows the table a download's files are for by: its table file's, in the
+/// folder it's in, or the name one of Pinball FX's goes by (`pinball_fx::path_of`).
+fn table_of(d: &Download, layout: &library::plan::Layout) -> Option<PathBuf> {
+    let stem = d.stem.as_deref()?;
+    let file = |ext: &str| d.table_dir.clone().unwrap_or_else(|| layout.tables.clone()).join(format!("{stem}.{ext}"));
+    Some(match d.plays {
+        Plays::PinballFx(number) => crate::pinball_fx::path_of(number),
+        Plays::FuturePinball => file("fpt"),
+        Plays::Vpx => file("vpx"),
+    })
+}
+
 fn views(st: &State, downloads: &[Download]) -> serde_json::Value {
     let layout = st.layout.clone().unwrap_or_else(library::plan::Layout::reference);
-    let id_of = |stem: &str| st.tables.iter().find(|t| t.fx.is_none() && t.stem.eq_ignore_ascii_case(stem)).map(|t| t.id.clone());
     // a table being added: the library's of the same name, else its own
-    let new_id = |stem: &str| id_of(stem).or_else(|| downloads.iter().any(|d| d.table.as_ref().is_some_and(|t| t.stem.eq_ignore_ascii_case(stem))).then(|| format!("{NEW}{stem}")));
+    let new_id = |stem: &str, plays: Plays| {
+        let being_added = || downloads.iter().any(|d| d.plays == plays && d.table.as_ref().is_some_and(|t| t.stem.eq_ignore_ascii_case(stem)));
+        table_named(st, stem, plays).map(|t| t.id.clone()).or_else(|| being_added().then(|| format!("{NEW}{stem}")))
+    };
     let out: Vec<View> = downloads
         .iter()
         .enumerate()
@@ -204,12 +228,9 @@ fn views(st: &State, downloads: &[Download]) -> serde_json::Value {
             media_key: media_key(d),
             download: d,
             places: places(d, &layout).into_iter().map(|(k, label, _)| (k, label)).collect(),
-            for_table_id: d.new_page.as_ref().map(|p| format!("{PAGE}{}", p.game)).or_else(|| d.for_table.as_deref().and_then(new_id)),
+            for_table_id: d.new_page.as_ref().map(|p| format!("{PAGE}{}", p.game)).or_else(|| d.for_table.as_deref().and_then(|stem| new_id(stem, d.plays))),
             // the library's table of the same name, played by the same program
-            installed_id: d.table.as_ref().and_then(|t| {
-                let fp = library::future_pinball::is_table(Path::new(&t.file));
-                st.tables.iter().find(|x| x.fx.is_none() && x.stem.eq_ignore_ascii_case(&t.stem) && library::future_pinball::is_table(&x.path) == fp).map(|x| x.id.clone())
-            }),
+            installed_id: d.table.as_ref().and_then(|t| table_named(st, &t.stem, d.plays)).map(|t| t.id.clone()),
             same_machine: d.table.as_ref().map(|t| releases_of(st, t.game_id.as_deref(), &t.stem, library::future_pinball::is_table(Path::new(&t.file)))).unwrap_or_default(),
         })
         .collect();
@@ -366,13 +387,13 @@ pub fn take_out(app: &AppHandle, index: usize) -> Result<serde_json::Value, Stri
     let layout = st.layout.clone().unwrap_or_else(library::plan::Layout::reference);
     if let Some(stem) = gone.table.as_ref().map(|t| t.stem.clone())
         && !w.downloads.iter().any(|d| d.table.as_ref().is_some_and(|t| t.stem.eq_ignore_ascii_case(&stem)))
-        && !st.tables.iter().any(|t| t.stem.eq_ignore_ascii_case(&stem))
+        && table_named(&st, &stem, gone.plays).is_none()
         && let Some(db) = st.db.clone()
     {
         let brought_now = brought(&w.downloads);
         let library_known: Vec<Known> = known(&st).into_iter().map(|(_, k)| k).collect();
         let all_known = library::drop::known_with(&brought_now, &library_known);
-        for d in w.downloads.iter_mut().filter(|d| d.table.is_none() && d.for_table.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(&stem))) {
+        for d in w.downloads.iter_mut().filter(|d| d.table.is_none() && d.plays == gone.plays && d.for_table.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(&stem))) {
             *d = library::drop::again(d, &db, &all_known, &brought_now, &layout);
         }
     }
@@ -543,7 +564,7 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
                 // what was put in place remembered for its table: the one the download brought, else
                 // the one its files are named for (a table already there, the library's it was for,
                 // a page made for its game)
-                let table = added.tables.first().cloned().or_else(|| page.as_ref().map(|(_, path)| path.clone())).or_else(|| d.stem.as_ref().map(|stem| layout.tables.join(format!("{stem}.vpx"))));
+                let table = added.tables.first().cloned().or_else(|| page.as_ref().map(|(_, path)| path.clone())).or_else(|| table_of(d, &layout));
                 if let Some(table) = table
                     && let Err(e) = crate::added::remember(&table, &added.placed)
                 {
@@ -606,7 +627,7 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
     // has, where the one its script asks for isn't here, once the library's read again (VPX's
     // alone: a Future Pinball table plays no ROM)
     let mut tables: Vec<PathBuf> = results.iter().flat_map(|r| r.added.iter().flat_map(|a| a.tables.iter().cloned())).filter(|t| !library::future_pinball::is_table(t)).collect();
-    tables.extend(downloads.iter().filter_map(|d| d.stem.as_ref().map(|stem| d.table_dir.clone().unwrap_or_else(|| layout.tables.clone()).join(format!("{stem}.vpx")))));
+    tables.extend(downloads.iter().filter(|d| d.plays == Plays::Vpx).filter_map(|d| table_of(d, &layout)));
     // a page waiting for its table file has no script to set a ROM in
     tables.retain(|t| t.is_file());
     crate::library::fit_roms_after(tables);
@@ -621,4 +642,74 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
 pub fn forget(app: &AppHandle) {
     let w = std::mem::take(&mut *app.state::<Dropped>().0.lock().unwrap());
     library::drop::let_go(w.downloads.iter().map(|d| d.source.as_path()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use library::installed::{Holds, OnVps, Read};
+
+    /// A library holding one machine three times, every table of one name: VPX's, Future Pinball's
+    /// and Pinball FX's.
+    fn one_machine_three_ways(top: &Path) -> State {
+        const NAME: &str = "Medieval Madness (Williams 1997)";
+        let layout = library::plan::Layout { future_pinball: Some(top.join("Future Pinball")), ..library::plan::Layout::under(top) };
+        std::fs::create_dir_all(&layout.tables).unwrap();
+        std::fs::create_dir_all(&layout.pup_videos).unwrap();
+        let on_vps = OnVps { game: Some("mm".into()), table_file: None, found: None, sure: true };
+        let table = |path: PathBuf| crate::library::Table {
+            id: crate::library::id_of(&path),
+            path,
+            stem: NAME.into(),
+            read: Read::default(),
+            on_vps: on_vps.clone(),
+            holds: Holds::default(),
+            added: 0,
+            other: Vec::new(),
+            kept: Default::default(),
+            waiting: false,
+            fx: None,
+        };
+        let fx = crate::library::FxTable { game: "mm".into(), file: "f1".into(), number: 109, name: NAME.into(), mode: None, added: 1 };
+        library::frontends::keep_own_media(&layout);
+        let tables = vec![
+            table(layout.tables.join(format!("{NAME}.vpx"))),
+            table(top.join("Future Pinball").join("Tables").join(format!("{NAME}.fpt"))),
+            crate::library::fx_table(&fx, &Default::default(), &Default::default()),
+        ];
+        State { layout: Some(layout), tables, ..State::default() }
+    }
+
+    #[test]
+    fn files_go_to_the_table_chosen_whatever_others_are_named_as_it() {
+        let top = std::env::temp_dir().join(format!("vpi-app-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let st = one_machine_three_ways(&top);
+        let layout = st.layout.clone().unwrap();
+        std::fs::create_dir_all(top.join("got")).unwrap();
+        let [wheel, backglass] = ["wheel.png", "Medieval Madness (Williams 1997).directb2s"].map(|n| top.join("got").join(n));
+        std::fs::write(&wheel, b"w").unwrap();
+        std::fs::write(&backglass, b"b").unwrap();
+        let db = library::vps::Database { games: Vec::new() };
+        let known = known(&st);
+        assert_eq!(known.len(), 3, "each can be chosen");
+        let media = layout.pup_videos.parent().unwrap().join("POPMedia");
+        let folders = ["Visual Pinball X", "Future Pinball", "Pinball FX"];
+        for ((id, k), folder) in known.iter().zip(folders) {
+            let d = library::drop::inspect(std::slice::from_ref(&wheel), &db, &[], &layout, Tie::On(k), &[]);
+            // shown for that one, its wheel in its own program's folder, what's added kept for it
+            assert_eq!(views(&st, &d)[0]["forTableId"], serde_json::json!(id), "{folder}");
+            let place = places(&d[0], &layout).into_iter().find(|(key, _, _)| *key == "media:Wheel").map(|(_, _, p)| p);
+            assert_eq!(place, Some(media.join(folder).join("Wheel")));
+            let path = st.tables.iter().find(|t| &t.id == id).unwrap().path.clone();
+            assert_eq!(table_of(&d[0], &layout), Some(path), "{folder}");
+        }
+        // by themselves files never go to Pinball FX's, though it's the only one of their name
+        let all: Vec<Known> = known.into_iter().map(|(_, k)| k).collect();
+        let found = library::drop::inspect(std::slice::from_ref(&backglass), &db, &all, &layout, Tie::Found, &[]);
+        assert_eq!((found[0].for_table.as_deref(), found[0].plays), (Some("Medieval Madness (Williams 1997)"), Plays::Vpx));
+        let fx_alone = library::drop::inspect(std::slice::from_ref(&backglass), &db, &all[2..], &layout, Tie::Found, &[]);
+        assert_eq!(fx_alone[0].for_table, None);
+        let _ = std::fs::remove_dir_all(&top);
+    }
 }

@@ -4,11 +4,12 @@
   // in the background) and then played (`colour_record`: PLAY), every new frame kept as coloring
   // programs read a frame dump (the recordings so far, `colour_recordings`, their folder shown in
   // Explorer, `colour_show`); colored in a coloring program of its own, neither ours —
-  // ColorizingDMD, the one that works today, downloaded by the user and opened from where they
-  // chose it (`colorizingdmd_open`, the place kept in `prefs.colorizingDmd`), the recordings written
-  // out as it opens them (`colour_for_colorizingdmd`); or PPUC's, not released yet — and the
-  // finished coloring put where VPX reads it: dropped on the table's page or its row, or
-  // chosen here (`colour_use`), then played. On a table's page and from Tools › Color DMD.
+  // ColorizingDMD, or PPUC's Colorizing DMD, which takes its place: each installed from its makers'
+  // page or opened from where the user chose it (`colorizingdmd_open`, the place kept in
+  // `prefs.colorizingDmd`), the recordings written out as both open them
+  // (`colour_for_colorizingdmd`) — and the finished coloring put where VPX reads it: dropped on the
+  // table's page or its row, or chosen here (`colour_use`), then played. On a table's page and from
+  // Tools › Color DMD.
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import Icon from './Icon.svelte';
@@ -72,10 +73,10 @@
 
   const show = () => invoke('colour_show', { id: t.id }).catch((e) => notice(String(e), { kind: 'problem' }));
 
-  async function forColorizingDmd() {
+  async function saveRecordings(name, how) {
     try {
       await invoke('colour_for_colorizingdmd', { id: t.id });
-      notice(`${t.rom}.txt is ready for ColorizingDMD: its folder is open. In ColorizingDMD, open that file.`, { kind: 'done' });
+      notice(`${t.rom}.txt is ready for ${name}: its folder is open. In ${name}, ${how}.`, { kind: 'done' });
     } catch (e) {
       notice(String(e), { kind: 'problem' });
     }
@@ -125,21 +126,22 @@
           <b>Color it in a coloring program</b>
           <span class="what">Coloring is done by hand, scene by scene, in a program made for table authors. Both below are separate programs by other people — not part of Visual Pinball Infinite: we don’t make them, and we don’t control what they do.</span>
           <div class="prog">
-            <div class="ptitle"><b>ColorizingDMD</b><span class="tag good">Works today</span></div>
-            <span class="what">The program most colorings were made with; free, for Windows. The first time, Install fetches it from its makers’ page and unpacks it into this app’s folder. It opens a recording as one plain text file named for the ROM ({t.rom}.txt): Save the recordings for it makes that file and shows where it is.</span>
+            <div class="ptitle"><b>ColorizingDMD</b></div>
+            <span class="what">The program most colorings were made with; free, for Windows. The first time, Install fetches it from its makers’ page and unpacks it into this app’s folder. It opens a recording as one plain text file named for the ROM ({t.rom}.txt): Save the recordings for it makes that file and shows where it is. Its colorings play in every VPX, the app getting them ready for the newest.</span>
             <div class="row">
               <button type="button" class="btn small go" disabled={!pc || !!colourPrograms.installing} title={pc?.installed ? 'Opens it: a program of its own' : 'Fetches it from its makers’ page on GitHub and unpacks it into this app’s folder, the first time'} onclick={() => openColourProgram(pc)}>{colourPrograms.installing === 'colorizingdmd' ? 'Installing…' : pc?.installed ? 'Open ColorizingDMD' : 'Install ColorizingDMD'}</button>
-              <button type="button" class="btn small" disabled={!recordings?.length} onclick={forColorizingDmd}>Save the recordings for it</button>
+              <button type="button" class="btn small" disabled={!recordings?.length} onclick={() => saveRecordings('ColorizingDMD', 'open that file')}>Save the recordings for it</button>
               <button type="button" class="btn small ghost" onclick={() => openLink(COLORIZINGDMD)}>Its page<Icon name="ext" size={13} /></button>
             </div>
           </div>
           <div class="prog">
-            <div class="ptitle"><b>PPUC’s Colorizing DMD</b><span class="tag warn">Program not released yet</span></div>
-            <span class="what">The new coloring program from the people who make Serum, meant to replace ColorizingDMD. Only test versions exist so far, and they save a newer kind of file that no player can play yet.</span>
+            <div class="ptitle"><b>PPUC’s Colorizing DMD</b><span class="tag good">New</span></div>
+            <span class="what">The new coloring program from the people who make Serum, made to replace ColorizingDMD: free, with a handbook, and it opens ColorizingDMD’s projects too. It makes a project from the same text file (New Project From Dump). Its colorings (Export .cROMc) play in VPX 10.9.0 beta 2 and newer, not in an older VPX.</span>
             <div class="row">
               {#if pp && (pp.released || pp.installed)}
-                <button type="button" class="btn small" disabled={!!colourPrograms.installing} onclick={() => openColourProgram(pp)}>{colourPrograms.installing === 'ppuc' ? 'Installing…' : pp.installed ? 'Open PPUC' : 'Install PPUC'}</button>
+                <button type="button" class="btn small go" disabled={!!colourPrograms.installing} title={pp.installed ? 'Opens it: a program of its own' : 'Fetches it from its makers’ page on GitHub and unpacks it into this app’s folder, the first time'} onclick={() => openColourProgram(pp)}>{colourPrograms.installing === 'ppuc' ? 'Installing…' : pp.installed ? 'Open PPUC' : 'Install PPUC'}</button>
               {/if}
+              <button type="button" class="btn small" disabled={!recordings?.length} onclick={() => saveRecordings('PPUC’s Colorizing DMD', 'choose File, New Project From Dump, and that file')}>Save the recordings for it</button>
               <button type="button" class="btn small ghost" onclick={() => openLink(PPUC)}>Its page<Icon name="ext" size={13} /></button>
             </div>
           </div>
@@ -149,7 +151,7 @@
         <span class="n">3</span>
         <div class="body">
           <b>Put the finished coloring in place</b>
-          <span class="what">The coloring program saves a file named for the ROM ({t.rom}.cRZ). Drop that file onto this table’s page, or its row in Tools › Color DMD, and it goes where VPX finds it — or choose it here. A coloring there before goes to the Recycle Bin.</span>
+          <span class="what">ColorizingDMD saves a file named for the ROM ({t.rom}.cRZ), and PPUC’s exports one ({t.rom}.cROMc). Drop that file onto this table’s page, or its row in Tools › Color DMD, and it goes where VPX finds it — or choose it here. A coloring there before goes to the Recycle Bin.</span>
           <div class="row">
             <button type="button" class="btn small go" onclick={use}>Choose the finished file…</button>
             <button type="button" class="btn small" onclick={() => play(t)}><Icon name="play" size={13} fill />Play it</button>
@@ -177,5 +179,4 @@
   .ptitle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .tag { padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; }
   .tag.good { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
-  .tag.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 </style>

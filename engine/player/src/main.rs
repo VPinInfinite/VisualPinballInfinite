@@ -885,6 +885,17 @@ fn main() -> ExitCode {
             }
         };
     }
+    // the graphics chip VPX gets from Windows, and whether its Direct3D 12 can draw VPX's tables
+    if args.first().is_some_and(|a| a == "--graphics-check") {
+        let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        return match player::graphics_check::run(&text) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("vpi-player: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // the desktop's parts captured as they show: a table's media made from another program's windows
     // (and, before, the game shown there waited for until it plays)
     if args.first().is_some_and(|a| a == "--capture" || a == "--wait-playing") {

@@ -160,6 +160,7 @@ pub fn check(vpx: &::library::vpx::Vpx, table: &Path, text: &str, crlf: bool) ->
         std::fs::copy(&file, dir.join("before.vbs")).map_err(|e| format!("The script beside the table couldn't be kept aside: {e}"))?;
     }
     std::fs::write(dir.join("put back.txt"), format!("{}\n{}\n", file.display(), if had { "kept" } else { "new" })).map_err(|e| e.to_string())?;
+    crate::direct3d::before_vpx(vpx);
     // VPinMAME's folders where the script reads them, as for a game
     let vpinmame_folders = crate::vpm_folders::for_game(table, None);
     let found = std::fs::write(&file, if crlf { text.replace('\n', "\r\n") } else { text.to_string() })

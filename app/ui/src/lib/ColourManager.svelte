@@ -10,7 +10,7 @@
   import Icon from './Icon.svelte';
   import ColourIt from './ColourIt.svelte';
   import SearchBox from './SearchBox.svelte';
-  import { app, drop, notice, openTable, colourPrograms, loadColourPrograms, openColourProgram } from './store.svelte.js';
+  import { app, colorsNot, drop, notice, openTable, colourPrograms, loadColourPrograms, openColourProgram } from './store.svelte.js';
 
   // the coloring programs, other people's: Install the first time, then Open
   $effect(() => {
@@ -155,6 +155,8 @@
               <span class="state">
                 {#if t.holds.colour && locked(t)}
                   <button type="button" class="filelink locked" title="Show it in Explorer" onclick={() => show(t)}>Locked: PIN2DMD .pac</button><span class="sub" title={t.holds.colour.folder}>VPX plays it once it’s unpacked with your PIN2DMD key</span>
+                {:else if colorsNot(t)}
+                  <button type="button" class="filelink locked" title="Show it in Explorer" onclick={() => show(t)}>{t.holds.colour.kind}, {colorsNot(t)[0]}</button><span class="sub wrap">{colorsNot(t)[1]}{#if t.vpsHas?.colour && t.holds.colour.serum === 'firstFormat'}{' '}<button type="button" class="minilink" onclick={() => find(t)}>Find on VPS</button>{/if}</span>
                 {:else if t.holds.colour}
                   <button type="button" class="filelink good" title="Show it in Explorer" onclick={() => show(t)}><Icon name="check" size={15} width={2.4} />{t.holds.colour.kind}</button><span class="sub" title={t.holds.colour.folder}>{folderName(t.holds.colour.folder)}, in {where(t)}</span>
                 {:else if t.vpsHas?.colour}
@@ -216,10 +218,11 @@
   .row.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
   .filelink { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; text-decoration-color: var(--control-line); text-underline-offset: 3px; }
   .filelink.good { color: var(--good); }
-  .filelink.locked { color: var(--warn, #e8b44a); }
+  .filelink.locked { color: var(--warn, #e8b44a); text-align: left; }
   .filelink:hover { color: var(--accent); }
   .tname { min-width: 0; font-size: 14px; }
   .sub { display: block; color: var(--faint); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub.wrap { white-space: normal; }
   .mono { font: 13px ui-monospace, Consolas, monospace; color: var(--fg-soft); }
   .state { min-width: 0; font-size: 13px; }
   .good { display: inline-flex; align-items: center; gap: 6px; color: var(--good); font-weight: 600; }

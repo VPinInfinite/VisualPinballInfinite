@@ -5,7 +5,9 @@
   // is said in its own words, and where the player's parts use a classic program now, those are
   // named, with what takes each one's place. Chosen by default: the other kind where the build the
   // app is made for is here already, else the regular build where a classic program is in use, else
-  // the standalone build. Settings › Library and first setup show it.
+  // the standalone build. A processor that can't run either (`runsHere`), and the tables whose color
+  // DMDs neither plays any more, are said first.
+  // Settings › Library and first setup show it.
   import Icon from './Icon.svelte';
 
   /** @type {{ vpx: any, onget: (kind: string) => void, oncancel?: () => void }} */
@@ -18,6 +20,10 @@
   $effect.pre(() => {
     kind = here ? (here === 'standalone' ? 'regular' : 'standalone') : inUse.length ? 'regular' : 'standalone';
   });
+  // the tables whose color DMDs the VPX to get plays no more, its own add-ons coloring them: named,
+  // the first few
+  const lost = $derived(kind === 'regular' && inUse.some((c) => c.classic === 'VPinMAME') ? [] : (vpx?.colorsLost ?? []));
+  const lostNames = $derived(lost.length > 6 ? `${lost.slice(0, 5).join(', ')} and ${lost.length - 5} more` : lost.length > 1 ? `${lost.slice(0, -1).join(', ')} and ${lost.at(-1)}` : lost[0]);
   const named = $derived(inUse.map((c) => `${c.classic} (${c.part})`).join(', '));
   const words = (k) => (k === 'standalone' ? 'standalone' : 'with its Windows editor');
 </script>
@@ -37,12 +43,30 @@
       <span class="size">{vpx?.regularMb} MB</span>
     </button>
   </div>
+  {#if vpx?.runsHere === false}
+    <div class="warn" role="note">
+      <Icon name="alert" size={17} />
+      <div>
+        <b>This PC’s processor can’t run it yet</b>
+        <span>VPX {vpx?.madeForName} needs a processor with AVX, which this one doesn’t have: VPX would crash as each table loads. VPX’s team knows, so a later build may run here. VPX 10.8.0 plays your tables on this PC{vpx?.keeps1080 ? ': Settings › Library chooses it' : ', from its installer on VPX’s releases page on GitHub'}.</span>
+      </div>
+    </div>
+  {/if}
   {#if kind === 'standalone' && inUse.length}
     <div class="warn" role="note">
       <Icon name="alert" size={17} />
       <div>
         <b>Your classic programs won’t run in the standalone build</b>
         <span>You play with {named}. With the standalone build, the app switches each to VPX’s own add-on instead: your ROMs, backglasses and packs stay where they are. Back on VPX with its Windows editor (Get VPX again, or Undo Get VPX), the app sets your classic programs back.{vpx?.keeps1080 ? ' VPX 10.8.0, kept beside, still plays with them.' : ''}</span>
+      </div>
+    </div>
+  {/if}
+  {#if lost.length}
+    <div class="warn" role="note">
+      <Icon name="palette" size={17} />
+      <div>
+        <b>{lost.length === 1 ? 'One color DMD won’t play in it' : `${lost.length} color DMDs won’t play in it`}</b>
+        <span>{lostNames}: {lost.length === 1 ? 'its coloring is' : 'their colorings are'} in Serum’s first format, which VPX {vpx?.madeForName} no longer plays, so {lost.length === 1 ? 'its score display shows' : 'their score displays show'} one color, as the machine did. A newer coloring of the same game brings the colors back. The app gets your other colorings ready by itself.</span>
       </div>
     </div>
   {/if}

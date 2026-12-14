@@ -13,10 +13,13 @@
 //! vpi-colour --link <name> --serum <folder> --rom <rom> [--no-cache] [--library <serum64.dll>] [--parent <pid>]
 //! vpi-colour --link <name> --vni-pal <file> [--vni <file>] [--library <vni64.dll>] [--parent <pid>]
 //! vpi-colour --link <name> --vni-pac <file> [--library <vni64.dll>] [--parent <pid>]
+//! vpi-colour --convert <folder> --rom <rom> [--library <serum64.dll>]
 //! ```
 //!
 //! `--serum` names the folder holding `<rom>\<rom>.cROMc` or `.cRZ`;
 //! `--no-cache` keeps libserum from writing a `.cROMc` beside a `.cRZ`.
+//! `--convert` has it write that `.cROMc`, no game, and ends: the file VPX's
+//! later builds play a coloring from alone.
 //! `--vni-pac` names PIN2DMD's locked file, opened with the user's own key,
 //! which the player hands over in `VPI_PAC_KEY` (not on the command line,
 //! which other programs can read): its palette and animations come out of
@@ -41,7 +44,7 @@ use std::time::{Duration, Instant};
 use colour_link::{Link, STATE_FAILED, STATE_READY};
 
 const USAGE: &str =
-    "vpi-colour --link <name> (--serum <folder> --rom <rom> [--no-cache] | --vni-pal <file> [--vni <file>] | --vni-pac <file>) [--library <dll>] [--parent <pid>]";
+    "vpi-colour --link <name> (--serum <folder> --rom <rom> [--no-cache] | --vni-pal <file> [--vni <file>] | --vni-pac <file>) [--library <dll>] [--parent <pid>]\nvpi-colour --convert <folder> --rom <rom> [--library <dll>]";
 
 enum Source {
     Serum { folder: PathBuf, rom: String, cache: bool },
@@ -127,6 +130,20 @@ fn load_pac(library: &std::path::Path, pac: &std::path::Path) -> Result<vni::Vni
     loaded
 }
 
+/// `--convert <folder> --rom <rom>`: the `.cROMc` written beside the game's `.cRZ` or `.cROM` by
+/// libserum as it loads it; None where the command line asks for something else.
+fn convert() -> Option<Result<(), String>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    let folder = PathBuf::from(value("--convert")?);
+    let converted = || {
+        let rom = value("--rom").ok_or(USAGE)?;
+        let library = value("--library").map(PathBuf::from).or_else(|| find_library("serum64.dll")).ok_or("serum64.dll wasn't found")?;
+        serum::Serum::load(&library, &folder, rom, true).map(|_| ())
+    };
+    Some(converted())
+}
+
 /// What colours the frames.
 enum Colourer {
     Serum(serum::Serum),
@@ -134,6 +151,15 @@ enum Colourer {
 }
 
 fn main() -> ExitCode {
+    if let Some(done) = convert() {
+        return match done {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("vpi-colour: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let options = match options() {
         Ok(o) => o,
         Err(e) => {

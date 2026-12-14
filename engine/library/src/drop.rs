@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::analysis::{Contents, Kind, analyse};
 use crate::archive::{self, Listing, Source};
+use crate::frontends::Plays;
 use crate::matcher::{self, Clues};
 use crate::plan::{Layout, Step, There, common_folder, plan, there};
 use crate::vps::Database;
@@ -38,6 +39,21 @@ pub struct Known {
     /// A page made for its game on VPS, its table file not here yet (`file` the one it will be): a
     /// table file of its game joins it as it's added.
     pub waiting: bool,
+    /// One of Pinball FX's tables, by its number there: played through Steam from no file here, it
+    /// takes pictures, videos and sounds alone (`for_pinball_fx`). Files are tied to one only where
+    /// they're dropped on it or it's chosen for them, never by what they are.
+    pub fx: Option<u32>,
+}
+
+impl Known {
+    /// The program that plays it.
+    fn plays(&self) -> Plays {
+        match (self.fx, self.future_pinball) {
+            (Some(number), _) => Plays::PinballFx(number),
+            (None, true) => Plays::FuturePinball,
+            (None, false) => Plays::Vpx,
+        }
+    }
 }
 
 /// A page to be made for a download's game: VPS knows the game its files are for, and the library
@@ -117,6 +133,7 @@ impl From<&TableFound> for Known {
             file: t.on_disk.clone(),
             future_pinball: crate::future_pinball::is_table(Path::new(&t.file)),
             waiting: false,
+            fx: None,
         }
     }
 }
@@ -340,6 +357,9 @@ pub struct Download {
     /// The folder its table is in, or goes in: where the table's own media go.
     #[serde(skip)]
     pub table_dir: Option<PathBuf>,
+    /// The program that plays its table: whose folders its media go in.
+    #[serde(skip)]
+    pub plays: Plays,
     /// Its media rows' pictures, read for their cards.
     #[serde(skip)]
     pub previews: Previews,
@@ -1019,9 +1039,23 @@ fn backglass_of_another(contents: &Contents, game: Option<&str>, db: &Database) 
 
 /// The places a file nothing placed can be put, by the screens' name for each, for a download:
 /// the table's folder, its music folder, VPX's scripts, its PinUP pack's folder, its machine's
-/// AltSound, colour and ROM folders — those the download's table and machine allow.
+/// AltSound, colour and ROM folders — those the download's table and machine allow. For one of
+/// Pinball FX's tables, its pictures', videos' and sounds' alone.
 pub fn places(d: &Download, layout: &Layout) -> Vec<(&'static str, String, PathBuf)> {
-    let mut out = vec![("tables", "Beside the table".to_string(), layout.tables.clone()), ("music", "The table's music folder".into(), layout.tables.join("music")), ("scripts", "VPX's scripts".into(), layout.scripts.clone())];
+    // a kind of media in words, as the table's own: `Its wheel`
+    let its = |label: &str| format!("Its {}", label.trim_start_matches("PinUP Popper: "));
+    if matches!(d.plays, Plays::PinballFx(_)) {
+        let Some(home) = crate::pinball_fx::MediaHome::of(layout) else { return Vec::new() };
+        return crate::plan::MEDIA_FOLDERS.iter().map(|&(k, label, folder)| (k, its(label), home.folder.join(folder))).collect();
+    }
+    // the folder its table is in: Future Pinball's own tables folder, a game's, or the tables' own
+    let dir = d.table_dir.clone().unwrap_or_else(|| layout.tables.clone());
+    let mut out = vec![("tables", "Beside the table".to_string(), dir.clone())];
+    // VPX's alone: the music its table's script plays, the scripts its tables share
+    if d.plays == Plays::Vpx {
+        out.push(("music", "The table's music folder".into(), dir.join("music")));
+        out.push(("scripts", "VPX's scripts".into(), layout.scripts.clone()));
+    }
     // names from the table's script or the download, each one plain name: none climbs out of the
     // folder it's for
     let plain = |n: &&str| crate::installed::plain_name(n);
@@ -1039,7 +1073,6 @@ pub fn places(d: &Download, layout: &Layout) -> Vec<(&'static str, String, PathB
     }
     // the table's own media, beside it, shown on its page; and its screenshots
     if let Some(stem) = d.stem.as_deref().filter(plain) {
-        let dir = d.table_dir.clone().unwrap_or_else(|| layout.tables.clone());
         out.push(("tableMedia", "The table's media".into(), dir.join(format!("{stem} media"))));
         if let Some(data) = std::env::var_os("APPDATA") {
             out.push(("screenshots", "The table's screenshots".into(), PathBuf::from(data).join("Visual Pinball Infinite").join("Screenshots").join(stem)));
@@ -1048,11 +1081,11 @@ pub fn places(d: &Download, layout: &Layout) -> Vec<(&'static str, String, PathB
     // the media folders of the front end a drop's media go in, for media nothing could tell the
     // screen of: its files named for the table as they go in
     if d.stem.is_some() {
-        match crate::frontends::media_target(layout) {
+        match crate::frontends::media_target_for(layout, d.plays) {
             // the library's own, where there's no PinUP Popper (`frontends::own_media`): the
             // table's own wheel, playfield and the rest
             Some(crate::frontends::Target::Popper(root)) if crate::frontends::own_media(layout) => {
-                out.extend(crate::plan::MEDIA_FOLDERS.iter().map(|&(k, label, folder)| (k, format!("Its {}", label.trim_start_matches("PinUP Popper: ")), root.join(folder))))
+                out.extend(crate::plan::MEDIA_FOLDERS.iter().map(|&(k, label, folder)| (k, its(label), root.join(folder))))
             }
             Some(crate::frontends::Target::Popper(root)) => out.extend(crate::plan::MEDIA_FOLDERS.iter().map(|&(k, label, folder)| (k, label.to_string(), root.join(folder)))),
             Some(crate::frontends::Target::Other(fe)) => {
@@ -1172,6 +1205,36 @@ fn beside_future_pinball_table(steps: &mut [Step], layout: &Layout, stem: &str) 
     }
 }
 
+/// A download's files for one of Pinball FX's tables, which plays from no file here: its media, told
+/// by the words in their names, in the library's folders for Pinball FX's tables, named for the
+/// table (`name`) and numbered as PinUP Popper numbers them; every other file a table would have
+/// left out, saying why; a read-me, and what nothing told, as they were.
+fn for_pinball_fx(steps: &mut [Step], layout: &Layout, name: &str) {
+    let home = crate::pinball_fx::MediaHome::of(layout);
+    let mut named: std::collections::HashMap<(&'static str, String), usize> = std::collections::HashMap::new();
+    for s in steps.iter_mut() {
+        match (s.kind, crate::plan::media_folder(&s.from), &home) {
+            (Kind::Media, Some(folder), Some(home)) => {
+                let ext = s.from.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
+                let n = named.entry((folder, ext.to_lowercase())).or_insert(0);
+                let file = if *n == 0 { format!("{name}.{ext}") } else { format!("{name}{:02}.{ext}", *n) };
+                *n += 1;
+                s.to = Some(home.folder.join(folder).join(file));
+                s.note = Some(format!("the table's own {} media, named for its table", crate::plan::media_label(folder)));
+            }
+            (Kind::Media, ..) => {
+                s.to = None;
+                s.note = Some("which of its pictures or videos it is, to choose".into());
+            }
+            (Kind::Other | Kind::Readme, ..) => {}
+            _ => {
+                s.to = None;
+                s.note = Some("not for one of Pinball FX's tables, which takes pictures, videos and sounds alone: its game's files are Pinball FX's own".into());
+            }
+        }
+    }
+}
+
 /// A Future Pinball table's front-end media where the front ends keep its program's, the plan
 /// having put them in their VPX ones: PinUP Popper's Future Pinball emulator's folders (its
 /// `DirMedia`, `POPMedia\Future Pinball` as Popper sets it up), PinballX's and PinballY's Future
@@ -1180,10 +1243,7 @@ fn beside_future_pinball_table(steps: &mut [Step], layout: &Layout, stem: &str) 
 fn media_for_future_pinball(steps: &mut [Step], layout: &Layout) {
     let Some(fp_tables) = layout.future_pinball.as_ref().map(|f| f.join("Tables")) else { return };
     let popper_vpx = crate::installed::pop_media(layout);
-    let popper_fp = crate::popper::database(layout)
-        .and_then(|db| crate::popper::media_dir(&db, &fp_tables))
-        .or_else(|| layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Future Pinball")))
-        .filter(|d| d.is_dir());
+    let popper_fp = crate::frontends::popper_folder(layout, Plays::FuturePinball);
     let vpx_fronts = crate::frontends::find(layout);
     let fp_fronts = crate::frontends::find_future_pinball(layout, &fp_tables);
     for s in steps.iter_mut().filter(|s| s.kind == Kind::Media) {
@@ -1417,6 +1477,7 @@ pub fn inspect(paths: &[PathBuf], db: &Database, known: &[Known], layout: &Layou
                 listing: None,
                 steps: Vec::new(),
                 table_dir: None,
+                plays: Plays::default(),
                 previews: Previews::default(),
             }),
         }
@@ -1458,10 +1519,11 @@ fn other_rom_note(rom: &str) -> String {
     format!("Its script asks for its ROM as {rom}")
 }
 
-/// The tables being added, then the library's: a table being added counts once, before the
-/// library's own of the same name.
+/// The tables files are tied to by what they are: those being added, then the library's — a table
+/// being added counts once, before the library's own of the same name. None of Pinball FX's: named
+/// as VPS names their games, one would take the files of a VPX table of the same machine.
 pub fn known_with(brought: &[Known], known: &[Known]) -> Vec<Known> {
-    brought.iter().cloned().chain(known.iter().filter(|k| !brought.iter().any(|b| b.stem.eq_ignore_ascii_case(&k.stem))).cloned()).collect()
+    brought.iter().cloned().chain(known.iter().filter(|k| k.fx.is_none() && !brought.iter().any(|b| b.stem.eq_ignore_ascii_case(&k.stem))).cloned()).collect()
 }
 
 /// A download sorted out again for the table the user chose for it.
@@ -1533,7 +1595,7 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
         if let Some(page) = &joins {
             notes.push(format!("it joins its page in your library, {page}, made for the game before its table: the files there take the table's name"));
         }
-        let (table, for_table_stem, for_note, rom, pup, helpers, music, table_file, home, future_pinball) = match table {
+        let (table, for_table_stem, for_note, rom, pup, helpers, music, table_file, home, plays) = match table {
             Some((t, note)) => {
                 notes.extend(note);
                 notes.extend(backglass_of_another(&contents, t.game_id.as_deref(), db));
@@ -1545,7 +1607,7 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
                 // a Future Pinball table goes in Future Pinball's own tables folder, never a game's
                 let fp = crate::future_pinball::is_table(Path::new(&t.file));
                 let home = if fp { None } else { game_folder(layout, db, t.game_id.as_deref(), &stem) };
-                (Some(t), Some(stem), None, rom, pup, helpers, music, file, home, fp)
+                (Some(t), Some(stem), None, rom, pup, helpers, music, file, home, if fp { Plays::FuturePinball } else { Plays::Vpx })
             }
             None => {
                 let (k, how) = match tie {
@@ -1564,28 +1626,36 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
                         Err(why) => (None, Some(why.said())),
                     },
                 };
-                if k.is_some() {
+                // one of Pinball FX's tables plays no music from here: a sound is its own media
+                if k.is_some_and(|k| k.fx.is_none()) {
                     crate::analysis::loose_music_for_a_table(&mut contents);
                 }
                 notes.extend(backglass_of_another(&contents, k.and_then(|k| k.vps_game.as_deref()), db));
-                let rom = k.and_then(|k| k.game_name.clone()).or_else(|| contents.rom_hints().into_iter().next());
+                let plays = k.map(Known::plays).unwrap_or_default();
+                // one of Pinball FX's tables has no ROM, whatever the files speak of
+                let hints = if matches!(plays, Plays::PinballFx(_)) { Vec::new() } else { contents.rom_hints() };
+                let rom = k.and_then(|k| k.game_name.clone()).or_else(|| hints.into_iter().next());
                 let pup = k.and_then(|k| k.pup_names.first().cloned());
                 let helpers = k.map(|k| k.helpers.clone()).unwrap_or_default();
                 let music = k.map(|k| k.music.clone()).unwrap_or_default();
                 // its file: as the table being added knows it, else the library's, named for it
-                let file = k.and_then(|k| k.file.clone().or_else(|| Some(layout.tables.join(format!("{}.vpx", k.stem))).filter(|p| p.is_file())));
+                let file = k.filter(|k| k.fx.is_none()).and_then(|k| k.file.clone().or_else(|| Some(layout.tables.join(format!("{}.vpx", k.stem))).filter(|p| p.is_file())));
                 // a table being added (not in the library yet): its game's folder, where it'll go
-                let home = k.filter(|k| !k.future_pinball && !file.as_ref().is_some_and(|f| f.starts_with(&layout.tables))).and_then(|k| game_folder(layout, db, k.vps_game.as_deref(), &k.stem));
-                (None, k.map(|k| k.stem.clone()), how, rom, pup, helpers, music, file, home, k.is_some_and(|k| k.future_pinball))
+                let home = k.filter(|k| k.plays() == Plays::Vpx && !file.as_ref().is_some_and(|f| f.starts_with(&layout.tables))).and_then(|k| game_folder(layout, db, k.vps_game.as_deref(), &k.stem));
+                (None, k.map(|k| k.stem.clone()), how, rom, pup, helpers, music, file, home, plays)
             }
         };
         let mut steps = plan(&contents, &listing.source, for_table_stem.as_deref(), rom.as_deref(), pup.as_deref(), &helpers, layout);
-        if future_pinball && let Some(stem) = for_table_stem.as_deref() {
-            beside_future_pinball_table(&mut steps, layout, stem);
+        // the name its media go under, where it isn't its file's: the front end's own for the table
+        let media_name = for_table_stem.as_deref().and_then(|stem| crate::frontends::media_name_for(layout, stem, plays));
+        match (plays, for_table_stem.as_deref()) {
+            (Plays::FuturePinball, Some(stem)) => beside_future_pinball_table(&mut steps, layout, stem),
+            (Plays::PinballFx(_), Some(stem)) => for_pinball_fx(&mut steps, layout, media_name.as_deref().unwrap_or(stem)),
+            _ => {}
         }
         let mut left_out = Vec::new();
-        // what a VPX table's script and folder decide: none of it a Future Pinball table's
-        if let Some(stem) = for_table_stem.as_deref().filter(|_| !future_pinball) {
+        // what a VPX table's script and folder decide: none of it another program's table's
+        if let Some(stem) = for_table_stem.as_deref().filter(|_| plays == Plays::Vpx) {
             script_by_its_name(&mut steps, &listing, &contents, stem, &helpers, layout);
             music_as_its_script_plays(&mut steps, &music, layout);
             pictures_for_the_table(&mut steps, table_file.as_deref(), stem, layout);
@@ -1616,10 +1686,13 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
         }
         // media placed: in the front end's folders they go in, by its name
         if rows.iter().any(|r| r.kind == "media" && r.folder.is_some())
-            && let Some(target) = crate::frontends::media_target(layout)
         {
-            for row in rows.iter_mut().filter(|r| r.kind == "media" && r.folder.is_some()) {
-                row.folder = Some(format!("{}'s media", target.front().name()));
+            let own = matches!(plays, Plays::PinballFx(_)) || crate::frontends::own_media(layout);
+            let whose = if own { Some("Its own media".to_string()) } else { crate::frontends::media_target(layout).map(|t| format!("{}'s media", t.front().name())) };
+            if let Some(whose) = whose {
+                for row in rows.iter_mut().filter(|r| r.kind == "media" && r.folder.is_some()) {
+                    row.folder = Some(whose.clone());
+                }
             }
         }
         // another machine's colour file or pack: not ticked
@@ -1662,7 +1735,7 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
             .or_else(|| goes_to.clone().filter(|_| table.is_some()))
             .or_else(|| table_file.as_deref().and_then(Path::parent).filter(|d| in_library(d)).map(Path::to_path_buf))
             .or(goes_to)
-            .or_else(|| layout.future_pinball.as_ref().filter(|_| future_pinball).map(|fp| fp.join("Tables")));
+            .or_else(|| layout.future_pinball.as_ref().filter(|_| plays == Plays::FuturePinball).map(|fp| fp.join("Tables")));
         let mut d = Download {
             source,
             name,
@@ -1674,7 +1747,7 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
             for_note,
             rom,
             pup,
-            media_name: for_table_stem.as_deref().and_then(|s| crate::frontends::media_name_for(layout, s)),
+            media_name,
             stem: for_table_stem.clone(),
             notes,
             rows,
@@ -1684,6 +1757,7 @@ fn sorted(name: String, source: PathBuf, listing: Listing, mut contents: Content
             listing: None,
             steps,
             table_dir,
+            plays,
             previews: Previews::default(),
         };
         // each picture, video and sound nothing placed a row of its own, guessed where it goes
@@ -1978,7 +2052,8 @@ pub fn media_apart(downloads: &mut [Download]) {
             let d = &mut downloads[i];
             let Some(to) = d.rows[k].to.clone() else { continue };
             let (Some(dir), Some(stem), ext) = (to.parent(), to.file_stem().map(|s| s.to_string_lossy().into_owned()), to.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()) else { continue };
-            let popper = d.rows[k].folder.as_deref().is_some_and(|f| f.contains("PinUP Popper"));
+            // PinballX's and PinballY's folders told by their names; the rest laid out as Popper's
+            let popper = !crate::frontends::is_media_folder(dir);
             let size = d.rows[k].size;
             let from = d.steps[d.rows[k].steps[0]].from.clone();
             let place = (1..100)
@@ -2380,6 +2455,28 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_nothing_placed_goes_with_the_program_its_table_plays_in() {
+        let d = scratch("media-by-program");
+        let fp = d.join("Future Pinball");
+        std::fs::create_dir_all(fp.join("Tables")).unwrap();
+        let layout = Layout { future_pinball: Some(fp.clone()), ..Layout::under(&d.join("layout")) };
+        std::fs::create_dir_all(&layout.pup_videos).unwrap();
+        crate::frontends::keep_own_media(&layout);
+        let media = layout.pup_videos.parent().unwrap().join("POPMedia");
+        touch(&d.join("retro.png"));
+        let wheel_of = |known: &Known| {
+            let got = inspect(&[d.join("retro.png")], &Database::default(), &[], &layout, Tie::On(known), &[]);
+            places(&got[0], &layout).into_iter().find(|(k, _, _)| *k == "media:Wheel").map(|(_, label, folder)| (label, folder))
+        };
+        let vpx = Known { stem: "RetroFlair".into(), file: Some(layout.tables.join("RetroFlair.vpx")), ..Known::default() };
+        assert_eq!(wheel_of(&vpx), Some(("Its wheel".into(), media.join("Visual Pinball X").join("Wheel"))));
+        // a Future Pinball table's where its page looks for it
+        let theirs = Known { stem: "RetroFlair".into(), file: Some(fp.join("Tables").join("RetroFlair.fpt")), future_pinball: true, ..Known::default() };
+        assert_eq!(wheel_of(&theirs), Some(("Its wheel".into(), media.join("Future Pinball").join("Wheel"))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_table_brought_from_a_folder_gets_its_media_where_it_goes() {
         let d = scratch("table-dir");
         let layout = Layout::under(&d.join("layout"));
@@ -2692,6 +2789,7 @@ mod tests {
             listing: None,
             steps: Vec::new(),
             table_dir: None,
+            plays: Plays::default(),
             previews: Previews::default(),
         };
         let mut table = download("Star Wars Trilogy.vpx");

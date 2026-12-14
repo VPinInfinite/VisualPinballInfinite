@@ -60,6 +60,36 @@ pub fn install_with(steam: &Path) -> Option<Install> {
     })
 }
 
+/// Where the pictures, videos and sounds of Pinball FX's tables are kept, the only files the library
+/// keeps for them: laid out as PinUP Popper lays out a system's (`<folder>\Wheel\<name>.png`), in
+/// the folder Popper's own list names for Pinball FX where it's there, else in
+/// `POPMedia\Pinball FX` beside the library's PinUP packs, made as the first goes in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MediaHome {
+    pub folder: PathBuf,
+    /// Whether that's PinUP Popper's own folder, the one its list names: Popper shows what's there.
+    pub popper: bool,
+    /// PinUP Popper's own names for its Pinball FX games, by their tables' numbers: the names it
+    /// looks for their media under.
+    pub popper_names: std::collections::HashMap<u32, String>,
+}
+
+impl MediaHome {
+    pub fn of(layout: &crate::plan::Layout) -> Option<MediaHome> {
+        let (popper, popper_names) = crate::popper::database(layout).map(|db| crate::popper::pinball_fx(&db)).unwrap_or_default();
+        let theirs = popper.filter(|d| d.is_dir());
+        let popper = theirs.is_some();
+        let folder = theirs.or_else(|| Some(layout.pup_videos.parent()?.join("POPMedia").join("Pinball FX")))?;
+        Some(MediaHome { folder, popper, popper_names })
+    }
+
+    /// The name a table's files go under: Popper's own for it, else `name`, the table's in the
+    /// library, without what Windows won't have in a file's name.
+    pub fn name_for(&self, number: u32, name: &str) -> String {
+        self.popper_names.get(&number).cloned().unwrap_or_else(|| crate::rename::vps_name(name, None, None))
+    }
+}
+
 /// Whether two folders are the same, as Windows compares their names.
 fn same_folder(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
@@ -136,6 +166,36 @@ pub fn running() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn its_media_where_popper_keeps_them_under_poppers_names() {
+        let top = std::env::temp_dir().join(format!("vpi-fx-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let layout = crate::plan::Layout::under(&top);
+        let beside = layout.pup_videos.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&beside).unwrap();
+        // no PinUP Popper: the library's own folder, the table's name as a file's
+        let own = MediaHome::of(&layout).unwrap();
+        assert_eq!(own.folder, beside.join("POPMedia").join("Pinball FX"));
+        assert!(!own.popper);
+        assert_eq!(own.name_for(22, "Marvel: Deadpool (Zen Studios 2014)"), "Marvel Deadpool (Zen Studios 2014)");
+        // Popper's list: its folder for Pinball FX, once that's there, and its names for its games
+        let theirs = beside.join("POPMedia").join("PinballFX");
+        let c = rusqlite::Connection::open(beside.join("PUPDatabase.db")).unwrap();
+        c.execute_batch("CREATE TABLE Emulators (EMUID INTEGER, EmuName TEXT, EmuDisplay TEXT, DirGames TEXT, DirMedia TEXT); CREATE TABLE Games (GameID INTEGER, EMUID INTEGER, GameName TEXT, GameFileName TEXT, GameDisplay TEXT);").unwrap();
+        c.execute("INSERT INTO Emulators VALUES (3, 'Pinball FX3', 'Pinball FX Classic', NULL, 'C:\\elsewhere')", []).unwrap();
+        c.execute("INSERT INTO Emulators VALUES (6, 'PinballFX', 'Pinball FX', NULL, ?1)", [theirs.to_string_lossy()]).unwrap();
+        c.execute("INSERT INTO Games VALUES (1, 6, 'Deadpool FX', 'Table 22', 'Deadpool'), (2, 3, 'Not this one', 'Table 31', 'Rome')", []).unwrap();
+        drop(c);
+        assert_eq!(MediaHome::of(&layout).unwrap().folder, own.folder);
+        std::fs::create_dir_all(&theirs).unwrap();
+        let home = MediaHome::of(&layout).unwrap();
+        assert_eq!(home.folder, theirs);
+        assert!(home.popper);
+        assert_eq!(home.name_for(22, "Marvel: Deadpool (Zen Studios 2014)"), "Deadpool FX");
+        assert_eq!(home.name_for(31, "Rome (Zen Studios 2010)"), "Rome (Zen Studios 2010)");
+        let _ = std::fs::remove_dir_all(&top);
+    }
 
     #[test]
     fn steams_libraries_and_an_apps_record_read() {

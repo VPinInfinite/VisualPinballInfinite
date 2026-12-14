@@ -312,7 +312,7 @@ fn now_ms() -> i64 {
 /// asked for (`app_menu`). Played in VR (`vr`, or VPX's switch always on): VPX's VR switched on for
 /// the game, its sharpening off (it draws a line in the headset); and wherever VPX may play it in
 /// VR, the headset's resolution kept for the VR program it plays with (`vr::res_factor_change`).
-fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, recording: bool, app_menu: bool, vr: bool, vr_room: bool) -> Vec<Change> {
+fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, recording: Option<&Path>, app_menu: bool, vr: bool, vr_room: bool) -> Vec<Change> {
     let main = vpi_settings::read_all();
     let mut changes = Vec::new();
     if !vpx.has_addons() {
@@ -403,10 +403,13 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
     if vpi_settings::get(&main, "Plugin.DOF", "Enable").and_then(vpi_settings::vpx_bool) == Some(true) && !crate::dof_config::vpx_finds_one(&main, vpi_settings::vpx_prefs_folder_for(vpx.version), table, vpx.program.parent()) {
         changes.push(Change::set("Plugin.DOF", "Enable", 0));
     }
-    if recording {
+    if let Some(folder) = recording {
         let on = vpi_settings::get(&main, "Plugin.DMDUtil", "Enable").and_then(vpi_settings::vpx_bool).unwrap_or(false);
         changes.push(Change::set("Plugin.DMDUtil", "Enable", 1));
         changes.push(Change::set("Plugin.DMDUtil", "DumpDMDTxt", 1));
+        // written where VPX starts in the builds before `DUMPS_EVERY_DISPLAY_FROM`, in the folder
+        // this names since: the same one
+        changes.push(Change::set("Plugin.DMDUtil", "DumpPath", folder.display().to_string()));
         if !on {
             changes.push(Change::set("Plugin.DMDUtil", "FindDisplays", 0));
         }
@@ -438,7 +441,7 @@ fn vpx_for_vr(layout: Option<&::library::plan::Layout>) -> Result<::library::vpx
 }
 
 /// Whether a VPX program is its BGFX one, the one that plays in VR.
-fn is_bgfx(program: &Path) -> bool {
+pub(crate) fn is_bgfx(program: &Path) -> bool {
     program.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(::library::vpx::PROGRAMS[0]))
 }
 
@@ -585,8 +588,13 @@ fn run_folder(name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The first VPX build whose DMDUtil add-on writes every machine's display down as the machine sends
+/// it, whatever colours it, in the folder `DumpPath` names.
+const DUMPS_EVERY_DISPLAY_FROM: u16 = 7311;
+
 /// The frames VPX's DMDUtil add-on wrote down in `folder` (`<ROM set>-<time>.txt`, the colouring
-/// editor's text: each frame its time as `0x` and eight hex digits, then a line for each row)
+/// editor's text: each frame its time as `0x` and eight hex digits, then a line for each row; its
+/// other dumps, `….lum.txt` and `….888.txt`, where the user's settings ask for them too, left out)
 /// gzipped into `to`, how many it holds written beside it (`<to>.frames`). Whether there were any.
 fn collect_recording(folder: &Path, to: &Path) -> Result<bool, String> {
     use std::io::Write as _;
@@ -595,7 +603,10 @@ fn collect_recording(folder: &Path, to: &Path) -> Result<bool, String> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("txt")))
+        .filter(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            name.ends_with(".txt") && !name.ends_with(".lum.txt") && !name.ends_with(".888.txt")
+        })
         .max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
     else {
         return Ok(false);
@@ -734,6 +745,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         // the PC's fast graphics chip for VPX's program, where it has more than one and none is
         // chosen for it: VPX's BGFX builds don't ask for it themselves
         crate::gpu_preference::before_play(&vpx.program);
+        // Direct3D 11 for VPX where this PC's graphics can't draw with its Direct3D 12
+        crate::direct3d::before_vpx(&vpx);
         // the add-ons VPX plays with, decided the first time, and the folders they look in: VPX
         // 10.8.1's, as 10.8.0 takes none
         if vpx.has_addons() {
@@ -794,8 +807,10 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         let vpx_settings = ::library::vpx::settings_text(&vpx);
         // Play Hardcore: what makes it softcore set aside for the game
         let (table_ini, hardcore_changes) = if hardcore { crate::hardcore::set_aside(&path, rom.as_deref(), rom_only, &vpi_settings::parse_ini(&vpx_settings))? } else { (None, Vec::new()) };
+        // a recording made where VPX starts, a folder of its own
+        let folder = if recording.is_some() { Some(run_folder("vpx-recording")?) } else { None };
         // VPX's settings for this game alone, where a preset, a recording or Play Hardcore changes them
-        let mut changes = run_changes(&vpx, &path, preset, recording.is_some(), crate::pause_menu::ours(&app), matches!(run, Run::Vr), vr_room);
+        let mut changes = run_changes(&vpx, &path, preset, folder.as_deref(), crate::pause_menu::ours(&app), matches!(run, Run::Vr), vr_room);
         changes.extend(hardcore_changes);
         let ini = if changes.is_empty() {
             None
@@ -812,8 +827,6 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             let table = table_ini.clone().unwrap_or_else(|| path.with_extension("ini"));
             note_hardcore_files(asked, main.into_iter().chain([table]).collect());
         }
-        // a recording made where VPX starts, a folder of its own
-        let folder = if recording.is_some() { Some(run_folder("vpx-recording")?) } else { None };
         if let Run::TryLayout(trying) = &run {
             crate::pup_packs::put_in_place(trying)?;
         }
@@ -850,6 +863,11 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
     std::thread::Builder::new()
         .name("vpx".into())
         .spawn(move || {
+            // a Serum coloring made into the file this VPX reads, where it has only the older one:
+            // here, as the window's own thread answers the app meanwhile
+            if let (Some(folder), Some(rom)) = (&colour_folder, rom.as_deref()) {
+                crate::colouring::make_before_play(&app, &vpx, folder, rom, &name);
+            }
             // VPinMAME's folders where a table's script reads them from Windows' registry, written
             // for the game — its machine's first start too — where the classic VPinMAME isn't
             // installed, and taken out when it ends
@@ -875,6 +893,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             // in 10.8.1's capture mode, whichever VPX plays: the machine's memory is where both keep it
             if let Some(quiet) = (first_start && vpinmame_problem.is_none()).then(|| vpx_with_addons(layout.as_ref(), "A machine's first start").ok()).flatten() {
                 let _ = app.emit("vpx-first-start", &name);
+                crate::direct3d::before_vpx(&quiet);
                 if let Err(e) = ::library::vpx_test::first_start(&quiet, &path, &vpi_settings::vpx_settings_text()) {
                     eprintln!("{name}'s machine's first start: {e}");
                 }
@@ -1075,11 +1094,20 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                 eprintln!("{e}");
             }
             if let (Some(folder), Some(dump)) = (&folder, &recording) {
-                match collect_recording(folder, dump) {
-                    Ok(true) => {}
-                    Ok(false) => eprintln!("VPX's DMDUtil add-on wrote no frames for {name}"),
-                    Err(e) => eprintln!("the recording of {name} couldn't be kept: {e}"),
+                let problem = match collect_recording(folder, dump) {
+                    Ok(true) => None,
+                    // the builds before its add-on's dumps were reworked write down only some machines'
+                    Ok(false) if vpx.version[3] < DUMPS_EVERY_DISPLAY_FROM => Some(format!(
+                        "Nothing of {name}'s display was recorded: your VPX build doesn't write every machine's down. VPX {} does, from Settings › Library. Record it by itself needs no game.",
+                        ::library::vpx::MADE_FOR_NAME
+                    )),
+                    Ok(false) => Some(format!("Nothing of {name}'s display was recorded: VPX wrote none of it down.")),
+                    Err(e) => Some(format!("The recording of {name}'s display couldn't be kept: {e}")),
+                };
+                if let Some(problem) = &problem {
+                    eprintln!("{problem}");
                 }
+                let _ = app.emit("colour-recorded", serde_json::json!({ "id": id, "problem": problem }));
                 let _ = std::fs::remove_dir_all(folder);
             }
             // what the game left: a machine's last game, from its memory where VPX's PinMAME keeps
@@ -1141,7 +1169,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                 && !notes.iter().any(|n| matches!(n, crate::game_notes::GameNote::Graphics { .. }))
                 && let Some(crash) = crate::game_notes::crash_of(code, &log_text)
             {
-                if let crate::game_notes::GameNote::Crash { code, what, part } = &crash {
+                if let crate::game_notes::GameNote::Crash { code, what, part, .. } = &crash {
                     eprintln!("{name}: VPX crashed during the game, Windows' code {code} ({what}){}", part.as_ref().map(|p| format!(", on its {p} add-on's thread")).unwrap_or_default());
                 }
                 notes.insert(0, crash);
@@ -1150,6 +1178,14 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             // VPX 10.8.0, which allowed that, is there to play the table with instead
             let older = vpx.has_addons() && layout.as_ref().is_some_and(|l| ::library::vpx::all_for(l).iter().any(|v| v.plays() && !v.has_addons()));
             crate::game_notes::fill_script(&mut notes, &path, older, vpx.standalone());
+            // one of VPX's own add-ons gone from its folder: said first, as what it plays is missing
+            // (VPX 10.8.0 plays with none of them, though a newer VPX's may be beside it)
+            let gone = if vpx.has_addons() { crate::addons::parts_gone(&vpx.program) } else { Vec::new() };
+            if !gone.is_empty() {
+                eprintln!("{name}: VPX played without its add-ons whose files are gone: {}", gone.iter().map(|(_, f)| f.as_str()).collect::<Vec<_>>().join(", "));
+                let (parts, files) = gone.into_iter().unzip();
+                notes.insert(0, crate::game_notes::GameNote::Gone { parts, files });
+            }
             // a screen named alone, as builds before 5515 named one: named again as this VPX names
             // screens, in every file VPX reads one from
             if notes.iter().any(|n| matches!(n, crate::game_notes::GameNote::Screen { .. }))

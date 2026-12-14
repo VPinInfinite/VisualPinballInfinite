@@ -75,7 +75,7 @@
       <div>
         <h1 id="rm-title" class="display">Remove {t.short}?</h1>
         {#if fx}
-          <p>One of Pinball FX’s tables: it’s taken out of your library, and nothing on your PC goes. Its plays are kept, for when you add it again.</p>
+          <p>One of Pinball FX’s tables: it’s taken out of your library, and nothing on your PC goes. Its plays and the pictures you gave it are kept, for when you add it again.</p>
         {:else}
           <p>Ticked files go to the Recycle Bin, where you can get them back. Anything another table uses too starts unticked.</p>
         {/if}

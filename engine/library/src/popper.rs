@@ -70,6 +70,35 @@ pub fn media_dir(db: &Path, tables: &Path) -> Option<PathBuf> {
     dir.map(|d| PathBuf::from(d.trim())).filter(|d| !d.as_os_str().is_empty())
 }
 
+/// Pinball FX in Popper's list: its emulator's media folder, where one's named, and Popper's own
+/// names for its games by the numbers of their tables (`Table 109`, as their files are named). The
+/// emulator is told by its name, with a space or without (`PinballFX`, shown as `Pinball FX`): FX2's
+/// and FX3's are others.
+pub fn pinball_fx(db: &Path) -> (Option<PathBuf>, std::collections::HashMap<u32, String>) {
+    let mut names = std::collections::HashMap::new();
+    let Ok(c) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return (None, names) };
+    let is_it = |n: &Option<String>| n.as_deref().is_some_and(|n| n.chars().filter(|c| !c.is_whitespace()).collect::<String>().eq_ignore_ascii_case("pinballfx"));
+    let found: Option<(i64, Option<String>)> = c
+        .prepare("SELECT EMUID, EmuName, EmuDisplay, DirMedia FROM Emulators")
+        .and_then(|mut q| {
+            let rows = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)))?;
+            Ok(rows.flatten().find(|(_, name, display, _)| is_it(name) || is_it(display)).map(|(id, _, _, media)| (id, media)))
+        })
+        .ok()
+        .flatten();
+    let Some((emu, media)) = found else { return (None, names) };
+    if let Ok(mut q) = c.prepare("SELECT GameName, GameFileName FROM Games WHERE EMUID = ?1")
+        && let Ok(rows) = q.query_map(params![emu], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)))
+    {
+        for (name, file) in rows.flatten() {
+            if let (Some(name), Some(number)) = (name.filter(|n| !n.trim().is_empty()), file.as_deref().and_then(crate::pinball_fx::number_of)) {
+                names.entry(number).or_insert(name);
+            }
+        }
+    }
+    (media.map(|d| PathBuf::from(d.trim())).filter(|d| !d.as_os_str().is_empty()), names)
+}
+
 /// The game for the table file `file` (its name alone), case aside.
 pub fn game_for(db: &Path, tables: &Path, file: &str) -> Result<Option<Game>, String> {
     Ok(games(db, tables)?.into_iter().find(|g| g.file.eq_ignore_ascii_case(file)))
@@ -214,6 +243,11 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
 /// Pictures Popper can't show that are turned into PNGs on their way into its folders: VPS's pictures
 /// are WebP, which it refuses.
 const CONVERTED: [&str; 3] = ["webp", "bmp", "tga"];
+
+/// Whether a picture of this kind, by its ending, goes into the front ends' folders as a PNG.
+pub fn shown_as_png(ext: &str) -> bool {
+    CONVERTED.iter().any(|c| ext.eq_ignore_ascii_case(c))
+}
 
 /// `chosen` made the one Popper shows for a kind of a game's media: in Popper's `folder` for the kind, named for Popper's
 /// own name for the game, `name` (`Name.png`); the one Popper showed there kept beside it, numbered

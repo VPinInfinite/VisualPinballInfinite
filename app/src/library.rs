@@ -49,6 +49,14 @@ pub struct State {
     /// PinUP Popper's own names for its games, by their table files' names in lower case: its media
     /// are named for them.
     pub popper_names: HashMap<String, String>,
+    /// What the Serum add-on of the VPX that plays the library reads; none where it has none, or it's
+    /// off.
+    pub serum_reads: Option<::library::serum::Reads>,
+    /// Where the pictures and videos of Pinball FX's tables are kept, and Popper's own names for
+    /// its Pinball FX games.
+    pub fx_media: ::library::pinball_fx::MediaHome,
+    /// PinballX's and PinballY's Future Pinball systems that play Future Pinball's tables.
+    pub fp_fronts: Vec<::library::frontends::Found>,
     /// PinballX's and PinballY's media folders and their names for the tables, where either plays
     /// the library's tables.
     pub fronts: Vec<::library::frontends::Found>,
@@ -344,6 +352,7 @@ pub fn test_path(layout: Option<&Layout>, path: &Path) -> Result<Tested, String>
     {
         eprintln!("VPX's add-ons' folders couldn't be set: {e}");
     }
+    crate::direct3d::before_vpx(&vpx);
     let by = vpx.version.iter().map(u16::to_string).collect::<Vec<_>>().join(".");
     // VPinMAME's folders where its script reads them, as for a game
     let _vpinmame_folders = crate::vpm_folders::for_game(path, layout);
@@ -644,12 +653,18 @@ fn load(app: &AppHandle) -> Result<(), String> {
     // follow a moment later
     {
         let around = ::library::installed::Around::read(&layout);
+        let fx_media = ::library::pinball_fx::MediaHome::of(&layout).unwrap_or_default();
+        let fp_fronts = layout.future_pinball.as_ref().map(|fp| ::library::frontends::read_all_future_pinball(&layout, &fp.join("Tables"))).unwrap_or_default();
+        let serum_reads = ::library::vpx::to_play(&layout).and_then(|v| crate::colouring::serum_reads(&v));
         let shared = app.state::<Shared>();
         let mut st = shared.0.lock().unwrap();
         st.vps_pictures = db.as_deref().map(vps_pictures).unwrap_or_default();
         st.db = db;
         st.tables = tables.clone();
         st.popper_names = around.popper_names;
+        st.fx_media = fx_media;
+        st.fp_fronts = fp_fronts;
+        st.serum_reads = serum_reads;
         st.fronts = around.fronts;
         st.front_ratings = around.ratings;
         st.status = Status { phase: "ready", problem, vps_fetched: fetched, ..Default::default() };
@@ -718,6 +733,12 @@ fn load(app: &AppHandle) -> Result<(), String> {
     crate::newer_vpx::start(app);
     // the score display placed over each backglass's picture, for a VPX that keeps it in the file
     crate::backglass_dmd::start(app);
+    // the Serum colorings a newer VPX no longer reads as they are made into the file it does
+    crate::colouring::make_ready(app);
+    // how far the graphics go asked ahead of the first game, which would wait for the answer
+    if let Some(vpx) = ::library::vpx::to_play(&layout) {
+        crate::direct3d::ask_ahead(&vpx);
+    }
 
     // a day-old database fetched afresh, the tables matched again with it
     if vps::is_stale(&vps_path)
@@ -825,9 +846,12 @@ fn build(layout: &Layout, db: Option<&Database>, user: &User, record: &added::Ad
         let other = record.tables.get(&key(&w.path)).map(|files| not_shown(&holds, &w.path, files)).unwrap_or_default();
         tables.push(Table { id: id_of(&w.path), path: w.path.clone(), stem, read, on_vps, holds, added: w.added, other, kept: BTreeMap::new(), waiting: true, fx: None });
     }
-    // Pinball FX's tables the player added (`User::fx_tables`): each a table of its VPS game, holding
-    // nothing on this PC, played through Steam by its number
-    tables.extend(user.fx_tables.values().map(fx_table));
+    // Pinball FX's tables the player added (`User::fx_tables`): each a table of its VPS game, played
+    // through Steam by its number, holding the pictures, videos and sounds the player gave it
+    if !user.fx_tables.is_empty() {
+        let around = installed::AroundPinballFx::read(layout);
+        tables.extend(user.fx_tables.values().map(|fx| fx_table(fx, &around, record)));
+    }
     // the versions kept of each one's packs and files
     for t in &mut tables {
         t.kept = crate::versions::kept_of(t, layout);
@@ -847,13 +871,16 @@ fn fp_match_of(db: Option<&Database>, user: &User, path: &Path) -> OnVps {
     }
 }
 
-/// One of Pinball FX's tables the player added, as a table of the library: its VPS game, holding
-/// nothing on this PC, its path a name of its own (`pinball_fx::path_of`).
-pub fn fx_table(fx: &FxTable) -> Table {
+/// One of Pinball FX's tables the player added, as a table of the library: its VPS game, its path a
+/// name of its own (`pinball_fx::path_of`), holding the pictures and videos kept for it and, among
+/// its other files, what else the drop window added for it (`record`).
+pub fn fx_table(fx: &FxTable, around: &installed::AroundPinballFx, record: &added::Added) -> Table {
     let path = crate::pinball_fx::path_of(fx.number);
+    let holds = installed::holds_pinball_fx(around, fx.number, &fx.name);
+    let other = record.tables.get(&key(&path)).map(|files| not_shown(&holds, &path, files)).unwrap_or_default();
     let read = Read { modified: fx.added, ..Default::default() };
-    let on_vps = OnVps { game: Some(fx.game.clone()), table_file: Some(fx.file.clone()).filter(|f| !f.is_empty()), found: Some("added from VPS's Pinball FX tables"), sure: true };
-    Table { id: id_of(&path), path, stem: fx.name.clone(), read, on_vps, holds: Holds::default(), added: fx.added, other: Vec::new(), kept: BTreeMap::new(), waiting: false, fx: Some(fx.number) }
+    let on_vps = OnVps { game: Some(fx.game.clone()), table_file: Some(fx.file.clone()).filter(|f| !f.is_empty()), found: Some("among its Pinball FX tables"), sure: true };
+    Table { id: id_of(&path), path, stem: fx.name.clone(), read, on_vps, holds, added: fx.added, other, kept: BTreeMap::new(), waiting: false, fx: Some(fx.number) }
 }
 
 /// What the drop window added for a table that none of its page's other rows shows — not the table,
@@ -1353,7 +1380,10 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
         Some(if pick.starts_with("vps:") { "VPS" } else { "ours" })
     };
     let listed = st.layout.as_ref().map(|l| ::library::installed::listed_name(&l.tables, &t.path)).unwrap_or_default();
-    let popper_name = st.popper_names.get(&listed.to_lowercase()).cloned().unwrap_or_else(|| t.stem.clone());
+    let popper_name = match t.fx {
+        Some(number) => st.fx_media.name_for(number, &t.stem),
+        None => st.popper_names.get(&listed.to_lowercase()).cloned().unwrap_or_else(|| t.stem.clone()),
+    };
     // the name each front end's media for it go under: Popper's own name for the game, PinballX's
     // and PinballY's descriptions of it, else its file's name
     let file_name = t.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1380,8 +1410,10 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     let mut add = |kind: &str, url: String, video: bool, from: &'static str, pick: String, front: bool, file: Option<PathBuf>| {
         if !media.iter().any(|v| v.url == url) && !copied(&pick) {
             let contain = kind == "wheel" || (from == "ours" && (kind == "backglass" || kind == "dmd"));
-            // a front end's playfield pictures and videos made for a cabinet lie on their side
-            let side = FRONT_ENDS.contains(&from) && kind.starts_with("playfield") && file.as_deref().is_some_and(|f| crate::media_facts::on_its_side(f, video));
+            // a front end's playfield pictures and videos made for a cabinet lie on their side; one
+            // of Pinball FX's tables', kept in no front end's folder, stands as it is (a screenshot
+            // of its own is wide, the table upright in it)
+            let side = FRONT_ENDS.contains(&from) && (t.fx.is_none() || st.fx_media.popper) && kind.starts_with("playfield") && file.as_deref().is_some_and(|f| crate::media_facts::on_its_side(f, video));
             // the user's word for any picture or video; else Popper's on their side stood up
             let turn = match (turns.and_then(|m| m.get(&pick)), side) {
                 (Some(&said), _) => said,
@@ -2743,6 +2775,14 @@ pub fn delete_media(st: &mut State, id: &str, url: &str) -> Result<&'static str,
             t.holds.media.remove(n);
             Ok("deleted")
         }
+        // one of its own media, kept in `<table> media` beside it
+        ["x", table, n] if *table == id => {
+            let n: usize = n.parse().map_err(|_| "That isn't one of the table's pictures.")?;
+            let path = t.holds.own_media.get(n).ok_or("That picture isn't there any more.")?;
+            ::library::install::to_recycle_bin(path)?;
+            t.holds.own_media.remove(n);
+            Ok("deleted")
+        }
         ["o", table, kind] if *table == id => {
             let (path, _) = crate::own_pictures::made(id, kind).ok_or("That picture isn't there any more.")?;
             ::library::install::to_recycle_bin(&path)?;
@@ -3079,7 +3119,7 @@ mod tests {
             on_vps: OnVps::default(),
             holds: Holds {
                 pup_pack: Some(pups.join("mm_109b")),
-                colour: colour.then(|| installed::Colour { kind: "Serum", folder: vpm.join("altcolor").join("mm_109b") }),
+                colour: colour.then(|| installed::Colour { kind: "Serum", folder: vpm.join("altcolor").join("mm_109b"), serum: None }),
                 ..Holds::default()
             },
             added: 0,

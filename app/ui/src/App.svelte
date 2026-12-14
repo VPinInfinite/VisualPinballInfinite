@@ -3,7 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
-  import { app, vps, drop, dropFiles, addDrop, start, notice, dismiss, dropToast, openTable, testTable, makePictures, remember, goBack, goForward, lookForUpdate, loadReports, checkReports, lookForNotices, toggleFullscreen, guard, leaving } from './lib/store.svelte.js';
+  import { app, vps, drop, dropFiles, addDrop, start, notice, dismiss, dropToast, openTable, testTable, makePictures, remember, goBack, goForward, lookForUpdate, loadReports, checkReports, lookForNotices, savePrefs, toggleFullscreen, guard, leaving } from './lib/store.svelte.js';
   import { listen } from '@tauri-apps/api/event';
   import { startPad } from './lib/gamepad.js';
 
@@ -125,6 +125,15 @@
           app.vpxOlder = !!v?.found && !v.found.addons;
           app.vpxInstalled = v?.installed || [];
           app.vpxMadeForLine = v?.madeForLine || app.vpxMadeForLine;
+          // a VPX whose editor can empty a folder: said once
+          if (v?.emptiesFolders && app.prefs.vpxWarnedOf !== v.emptiesFolders) {
+            app.prefs.vpxWarnedOf = v.emptiesFolders;
+            savePrefs();
+            notice(`Your VPX ${v.emptiesFolders} has a bug in its editor: saving a table as a folder deletes everything already in the folder you pick. Playing your tables is safe. Settings › Library gets the fixed one, VPX ${v.madeFor}.`, {
+              kind: 'update',
+              action: { label: 'Settings › Library', run: () => { app.settingsPage = 'library'; app.page = 'settings'; } },
+            });
+          }
           if (v?.found?.plays) {
             if (!v.found.addons) return;
             // the settings VPI kept for its own player, not in VPX's file yet: offered once a start
@@ -252,7 +261,7 @@
     }
     // a last game's notes as VPX's log would give them, there being no game in the test mode
     if (shot.lastGameNotes && app.page === 'table') {
-      app.lastNotes = { id: app.tableId, notes: [{ kind: 'script', line: 812, text: 'Unspecified error', ballId: true, older: true }, { kind: 'memory', supersampling: 2 }, { kind: 'screen', asked: 'Wide Screen', used: 'Main Screen', fixed: true }] };
+      app.lastNotes = { id: app.tableId, notes: [{ kind: 'crash', code: '0xC000001D', what: 'an instruction the processor doesn’t have', part: null, noAvx: true }, { kind: 'gone', parts: ['PinUP packs'], files: ['plugin-pup64.dll'] }, { kind: 'script', line: 812, text: 'Unspecified error', ballId: true, older: true }, { kind: 'memory', supersampling: 2 }, { kind: 'screen', asked: 'Wide Screen', used: 'Main Screen', fixed: true }] };
       await tick();
       await sleep(300);
     }

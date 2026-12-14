@@ -45,7 +45,7 @@ table-physics = { path = "../table-physics" }
 # two weeks, as every package added)
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
 # VPS's WebP pictures turned into PNGs for PinUP Popper's folders (the player's own image library)
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tga"] }
 
 [[bin]]
 name = "vpi-library"

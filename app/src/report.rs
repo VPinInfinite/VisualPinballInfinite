@@ -250,6 +250,11 @@ fn pinball_programs(app: &AppHandle) -> String {
                 Some(v) => {
                     lines.push(format!("VPX the tables play in: {}", shown(&v)));
                     lines.push(format!("Its graphics in Windows: {}", crate::gpu_preference::said(&v.program)));
+                    lines.push(format!("The graphics chip it draws on: {}", crate::direct3d::said(&v.program)));
+                    let gone = ::library::vpx::addons_gone(&v.program);
+                    if !gone.is_empty() {
+                        lines.push(format!("Its add-ons whose file is gone: {}", gone.iter().map(|g| format!("{} ({})", g.id, g.file.display())).collect::<Vec<_>>().join(", ")));
+                    }
                 }
                 None => lines.push("VPX the tables play in: none found".into()),
             }

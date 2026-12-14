@@ -4,6 +4,31 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { drawWheel } from './wheel.js';
 
+/** What plays a table where that isn't VPX, in words: tables of one machine are told apart by it. */
+export const playedBy = (t) => ({ fp: 'Future Pinball', fx: 'Pinball FX' })[t?.format] || '';
+
+/** Why a table's Serum coloring doesn't play in the VPX that plays it, where it doesn't
+ *  (`library::serum`): [what it is, why and what helps, the word for its row], else null. */
+export function colorsNot(t) {
+  const look = t?.playWith === '10.8.0' ? null : t?.holds?.colour?.serum;
+  if (app.serumReads === 'either')
+    return look === 'newer' ? ['made for a newer VPX', 'Colorings made with Serum’s newest program play in VPX 10.9.0 beta 2 and newer: Settings › Library gets it.', 'Doesn’t play'] : null;
+  if (app.serumReads !== 'cromcAlone') return null;
+  if (look === 'firstFormat') return ['in Serum’s first format', 'VPX no longer plays that format, from 10.9.0 beta 2 on, so the score display shows one color. A newer coloring of this game brings the colors back.', 'Doesn’t play'];
+  if (look === 'unread') return ['of a version your VPX can’t read', 'Get the coloring’s current file from where it came.', 'Doesn’t play'];
+  if (look === 'notMade') return ['not ready for your VPX', 'The app couldn’t make it into the file your VPX plays (.cROMc). It tries again the next time it starts.', 'Doesn’t play'];
+  if (look === 'toMake') return ['being made ready for your VPX', 'The app makes it into the file your VPX plays (.cROMc) by itself, and keeps the one you have.', 'Getting ready'];
+  return null;
+}
+
+/** A picture or video by its kind, in a sentence (`wheel`, `playfield video`): one of a table's own
+ *  media, placed for no screen, by what it is. */
+export const mediaWord = (m) => (m.kind !== 'media' ? m.label.toLowerCase() : m.video ? 'video' : 'picture');
+
+/** Whether a table's media folders are the library's own, shown in no PinUP Popper: what's in them
+ *  is the user's own. */
+export const ownMediaOf = (t) => (t?.format === 'fx' ? app.ownMediaFx : app.ownMedia);
+
 export const app = $state({
   // a video's sound heard (the speaker on a table's video): off until turned on, for this run
   videoSound: false,
@@ -82,6 +107,11 @@ export const app = $state({
   popper: false,
   // the library's media folders in PinUP Popper's layout are its own, no Popper beside them
   ownMedia: false,
+  /** the same of the media of Pinball FX's tables: no PinUP Popper shows them */
+  ownMediaFx: false,
+  /** what the Serum add-on of the VPX that plays reads: 'either' kind of file, 'cromcAlone', or
+   *  null where it has none or it's off */
+  serumReads: null,
   /** the front ends whose lists the ratings given here can go in too, by name */
   ratingFronts: [],
   /** the first rating given, the user asked whether ratings go in those lists too: { name } */
@@ -311,9 +341,15 @@ export const vps = $state({
 });
 
 let webAsks = 0;
+// the table each machine's files were last got for, by its page: a machine can be in the library
+// several times (builds, a VPX table and one of Pinball FX's)
+const gotFor = new Map();
 /** A file's page shown in the in-app browser: `game`, the VPS machine it's for (what's downloaded
- *  there then finds its table); `from`, the screen showing it (`browser`, `table`). */
-export function openWeb(url, game, from) {
+ *  there then finds its table); `from`, the screen showing it (`browser`, `table`); `table`, the
+ *  table whose page it was asked on. */
+export function openWeb(url, game, from, table = null) {
+  if (game && table) gotFor.set(game, table);
+  else if (game) gotFor.delete(game);
   vps.ask = { url, game: game ?? null, n: ++webAsks };
   vps.web = { url, loading: true, from };
 }
@@ -327,8 +363,12 @@ export function closeWeb() {
  *  rest to join. */
 export async function importWaiting() {
   const ready = vps.inbox.filter((w) => !w.downloading);
-  // a download goes to a table that takes files: not one of Pinball FX's
-  const tableOf = (game) => (game && app.tables.find((t) => t.onVps?.sure && t.onVps.game === game && t.format !== 'fx')?.id) || null;
+  // the table whose page it was got on, else the machine's VPX or Future Pinball table, else
+  // Pinball FX's, which takes pictures, videos and sounds alone
+  const tableOf = (game) => {
+    const of = game ? app.tables.filter((t) => t.onVps?.sure && t.onVps.game === game) : [];
+    return (of.find((t) => t.id === gotFor.get(game)) ?? of.find((t) => t.format !== 'fx') ?? of[0])?.id ?? null;
+  };
   const groups = new Map();
   for (const w of ready) {
     const id = tableOf(w.game);
@@ -378,12 +418,20 @@ function setDownloads(downloads, reset = -1) {
   // keeping both, for a kind kept in versions, is another version of it
   const fit = (r) => (first === 'keepBoth' && versioned(r) ? 'version' : first === 'keepBoth' && isPack(r) ? 'append' : first === 'append' && !isPack(r) ? 'replace' : first);
   const asked = (d) => Object.fromEntries(d.rows.map((r, k) => [k, r]).filter(([, r]) => r.state === 'replace' || r.state === 'some').map(([k, r]) => [k, fit(r)]).filter(([, v]) => v !== 'ask'));
-  // a media card's place to begin with: the app's guess, else the table's own media
-  const placed = (d) => Object.fromEntries(d.rows.map((r, k) => [k, r]).filter(([, r]) => r.media).map(([k, r]) => [k, r.media.guess || 'tableMedia']));
+  // a media card's place to begin with: the app's guess, else the table's own media (none for one
+  // of Pinball FX's tables, which has no folder of its own: left for the user to place)
+  const own = (d) => (d.places.some(([key]) => key === 'tableMedia') ? 'tableMedia' : undefined);
+  const placed = (d) => Object.fromEntries(d.rows.map((r, k) => [k, r]).filter(([, r]) => r.media).map(([k, r]) => [k, r.media.guess || own(d)]).filter(([, key]) => key));
   // a table the library has another release of: another build of its table, the one it plays from
   // now (`plays`, that table's ID), unless the user chooses otherwise
   const plays = (d) => (d.sameMachine?.length && d.table && !d.installedId ? d.sameMachine[0][0] : null);
-  drop.choices = downloads.map((d, i) => (i !== reset && kept.get(at(d))) || { include: d.rows.map((r) => r.include), put: placed(d), already: asked(d), keepWindows: {}, plays: plays(d), fresh: true });
+  drop.choices = downloads.map((d, i) => {
+    const before = i !== reset && kept.get(at(d));
+    if (before) return before;
+    const put = placed(d);
+    // a media card with no place yet isn't added until it's given one
+    return { include: d.rows.map((r, k) => r.include && (!r.media || !!put[k])), put, already: asked(d), keepWindows: {}, plays: plays(d), fresh: true };
+  });
   // a file going where one ticked before it goes (two backglasses for one table): left unticked
   const taken = new Set();
   downloads.forEach((d, i) =>
@@ -852,6 +900,8 @@ function take(reply) {
   app.playlists = reply.playlists;
   app.popper = reply.popper;
   app.ownMedia = reply.ownMedia;
+  app.ownMediaFx = reply.ownMediaFx;
+  app.serumReads = reply.serumReads;
   app.ratingFronts = reply.ratingFronts || [];
   app.loaded = reply.status.phase === 'ready';
   // in the same moment as the tables, so the page never shows a table that's gone
@@ -935,6 +985,7 @@ export async function start() {
     notice(`${name} plays through SPIKE 2 VPX with your Stern card.`, { kind: 'done', action: { label: 'Open it', run: open } });
   });
   // a machine's first start, unseen, before its first game in VPX
+  await listen('coloring-before-play', (e) => notice(`Getting ${e.payload}’s color DMD ready for your VPX, which takes a few seconds. The game follows.`, { kind: 'info' }));
   await listen('vpx-first-start', (e) => notice(`Starting ${e.payload}’s machine for the first time, which takes a few seconds. The game follows.`, { kind: 'info' }));
   await listen('player-ended', (e) => {
     const { id, name, code, earned, problem, notes } = e.payload;

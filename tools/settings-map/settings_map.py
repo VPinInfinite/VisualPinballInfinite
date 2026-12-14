@@ -30,8 +30,8 @@ VPX = ROOT / "vpx-build" / "vpinball-5436"
 # the VPX the app is made for (library::vpx::MADE_FOR): its settings make the app's catalog, for the
 # Advanced page, while the map and the public list stay those of VPX 5436 beside our player. Its
 # source, sparse (src/core and plugins), at the build's commit: `git fetch --depth 1 --filter=blob:none`
-VPX_APP = ROOT / "vpx-build" / "vpinball-7267"
-VPX_APP_NAME = "VPX 10.9.0 build 7267"
+VPX_APP = ROOT / "vpx-build" / "vpinball-7328"
+VPX_APP_NAME = "VPX 10.9.0 build 7328"
 STATUS = pathlib.Path(__file__).resolve().parent / "status.json"
 OUT = ROOT / "docs" / "private" / "settings-map.md"
 CATALOG = ROOT / "app" / "ui" / "src" / "lib" / "settings-catalog.json"
@@ -310,6 +310,9 @@ def number(arg):
     """A C++ number argument as a number (casts, suffixes and comments taken off), else None."""
     text = re.sub(r"/\*.*?\*/", "", arg).strip()
     text = re.sub(r"\((?:int|float|double|unsigned int)\)", "", text)
+    # a default of its own on phones and tablets (`g_isMobile ? 0 : 7`, `!g_isMobile`): Windows'
+    text = re.sub(r"^g_isMobile\s*\?[^:]*:\s*", "", text)
+    text = {"g_isMobile": "false", "!g_isMobile": "true"}.get(text, text)
     if text in ("true", "false"):
         return text == "true"
     text = re.sub(r"(?<=[0-9.])[fF]\b", "", text).replace("u", "") if re.fullmatch(r"[-+*/(). 0-9eEfFu]+", text) else text

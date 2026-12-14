@@ -940,6 +940,7 @@ fn drop_report(paths: &[PathBuf], db: &Database, on: Option<&str>) -> Result<(),
                 file: Some(PathBuf::from(path)),
                 future_pinball: false,
                 waiting: false,
+                fx: None,
             }
         })
         .collect();

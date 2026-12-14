@@ -163,11 +163,15 @@ pub fn is_media_folder(folder: &Path) -> bool {
     })
 }
 
-/// The name a table's media go under where a drop's media go in PinballX's or PinballY's folders:
-/// its description in their game list, else its file's name (`stem`); None where they go in PinUP
-/// Popper's, or nowhere.
-pub fn media_name_for(layout: &Layout, stem: &str) -> Option<String> {
-    match media_target(layout)? {
+/// The name a table's media go under, by the program that plays it, where it isn't as PinUP Popper
+/// names them (`popper::media_name_in`): in PinballX's or PinballY's folders its description in
+/// their game list, else its file's name (`stem`); for one of Pinball FX's tables the name its
+/// files are kept under (`pinball_fx::MediaHome`). None where they go in Popper's, or nowhere.
+pub fn media_name_for(layout: &Layout, stem: &str, plays: Plays) -> Option<String> {
+    if let Plays::PinballFx(number) = plays {
+        return crate::pinball_fx::MediaHome::of(layout).map(|home| home.name_for(number, stem));
+    }
+    match media_target_for(layout, plays)? {
         Target::Other(fe) => Some(fe.media_names().get(&stem.to_lowercase()).cloned().unwrap_or_else(|| stem.to_string())),
         Target::Popper(_) => None,
     }
@@ -801,6 +805,47 @@ pub fn media_target(layout: &Layout) -> Option<Target> {
         }
     };
     layout.media_front.and_then(pick).or_else(|| [Front::Popper, Front::PinballX, Front::PinballY].into_iter().find_map(pick))
+}
+
+/// The program that plays a table, whose media a front end keeps in folders of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Plays {
+    #[default]
+    Vpx,
+    FuturePinball,
+    /// Pinball FX, through Steam: the table's number there.
+    PinballFx(u32),
+}
+
+/// PinUP Popper's media folder for the tables `plays` plays, where it's there: its VPX one
+/// (`installed::pop_media`); Future Pinball's, its Future Pinball emulator's (its `DirMedia`,
+/// `POPMedia\Future Pinball` as Popper sets it up). None for Pinball FX's tables, whose media have
+/// a place of their own (`pinball_fx::MediaHome`).
+pub fn popper_folder(layout: &Layout, plays: Plays) -> Option<PathBuf> {
+    match plays {
+        Plays::Vpx => crate::installed::pop_media(layout),
+        Plays::FuturePinball => {
+            let tables = layout.future_pinball.as_ref()?.join("Tables");
+            crate::popper::database(layout)
+                .and_then(|db| crate::popper::media_dir(&db, &tables))
+                .or_else(|| layout.pup_videos.parent().map(|p| p.join("POPMedia").join("Future Pinball")))
+                .filter(|d| d.is_dir())
+        }
+        Plays::PinballFx(_) => None,
+    }
+}
+
+/// Where the media of a table `plays` plays go, in the front end a drop's media go in: a VPX
+/// table's in `media_target`; a Future Pinball table's in that front end's folders for Future
+/// Pinball — PinUP Popper's (`popper_folder`), PinballX's or PinballY's for a system playing its
+/// tables — none where it keeps none. None for Pinball FX's tables (`pinball_fx::MediaHome`).
+pub fn media_target_for(layout: &Layout, plays: Plays) -> Option<Target> {
+    match (plays, media_target(layout)?) {
+        (Plays::Vpx, target) => Some(target),
+        (Plays::FuturePinball, Target::Popper(_)) => popper_folder(layout, plays).map(Target::Popper),
+        (Plays::FuturePinball, Target::Other(fe)) => find_future_pinball(layout, &layout.future_pinball.as_ref()?.join("Tables")).into_iter().find(|f| f.front == fe.front).map(Target::Other),
+        (Plays::PinballFx(_), _) => None,
+    }
 }
 
 /// Where a drop's front-end media go.

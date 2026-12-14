@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
+use ::library::frontends::Plays;
+
 use crate::library::{Shared, State, Table};
 
 /// Whether it's on for PinUP Popper.
@@ -59,6 +61,15 @@ pub fn jobs(st: &State, t: &Table, only: Option<&str>, asked: bool) -> Vec<Job> 
     out
 }
 
+/// The program that plays a table, and its tables folder: whose folders in the front ends its
+/// media go in. None where a Future Pinball table's Future Pinball isn't found.
+fn played_by(layout: &::library::plan::Layout, t: &Table) -> Option<(Plays, PathBuf)> {
+    if ::library::future_pinball::is_table(&t.path) {
+        return Some((Plays::FuturePinball, layout.future_pinball.as_ref()?.join("Tables")));
+    }
+    Some((Plays::Vpx, layout.tables.clone()))
+}
+
 /// Where a choice comes from: a file, or VPS's picture to fetch first.
 fn source(st: &State, t: &Table, pick: &str) -> Option<From> {
     if let Some(id) = pick.strip_prefix("vps:") {
@@ -73,12 +84,15 @@ fn source(st: &State, t: &Table, pick: &str) -> Option<From> {
 }
 
 /// The chosen of each kind (or `only` that kind) put in front in PinballX's and PinballY's folders,
-/// where either plays the library's tables: but one each shows already.
+/// where either plays the library's tables — a Future Pinball table's where it plays Future
+/// Pinball's: but one each shows already.
 fn front_jobs(st: &State, t: &Table, only: Option<&str>) -> Vec<Job> {
+    let Some((plays, _)) = st.layout.as_ref().and_then(|l| played_by(l, t)) else { return Vec::new() };
     let file_name = t.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let view = crate::library::view(st, t);
     let mut out = Vec::new();
-    for found in st.fronts.iter().filter(|f| f.front.front != ::library::frontends::Front::Popper) {
+    let theirs = if plays == Plays::FuturePinball { &st.fp_fronts } else { &st.fronts };
+    for found in theirs.iter().filter(|f| f.front.front != ::library::frontends::Front::Popper) {
         let name = found.media_name(&file_name);
         let key = found.front.front.key();
         for m in view.media.iter().filter(|m| m.chosen && only.is_none_or(|k| k == m.kind) && !(m.front && m.from == key)) {
@@ -94,11 +108,11 @@ fn front_jobs(st: &State, t: &Table, only: Option<&str>) -> Vec<Job> {
 /// Popper shows already; none without Popper's media folder. `asked`: the user's word for that one
 /// kind, whatever was chosen for it put in.
 fn popper_jobs(st: &State, t: &Table, only: Option<&str>, asked: bool) -> Vec<Job> {
-    let Some(layout) = st.layout.as_ref() else { return Vec::new() };
-    let Some(root) = ::library::installed::pop_media(layout) else { return Vec::new() };
+    let Some((layout, (plays, tables))) = st.layout.as_ref().and_then(|l| Some((l, played_by(l, t)?))) else { return Vec::new() };
+    let Some(root) = ::library::frontends::popper_folder(layout, plays) else { return Vec::new() };
     let file_name = t.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let name = ::library::popper::database(layout)
-        .and_then(|db| ::library::popper::game_for(&db, &layout.tables, &file_name).ok().flatten())
+        .and_then(|db| ::library::popper::game_for(&db, &tables, &file_name).ok().flatten())
         .map(|g| g.name)
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| t.stem.clone());
@@ -312,6 +326,38 @@ mod tests {
             user.put_in.entry(TABLE.into()).or_default().insert(at(folder), format!("ours:{own}"));
         }
         user
+    }
+
+    #[test]
+    fn a_tables_media_put_in_the_folders_of_the_program_that_plays_it() {
+        use ::library::installed::{Holds, Media, Read};
+        let top = std::env::temp_dir().join(format!("vpi-popper-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let layout = ::library::plan::Layout { future_pinball: Some(top.join("Future Pinball")), ..::library::plan::Layout::under(&top) };
+        std::fs::create_dir_all(&layout.pup_videos).unwrap();
+        ::library::frontends::keep_own_media(&layout);
+        let media = layout.pup_videos.parent().unwrap().join("POPMedia");
+        let table = |path: PathBuf, system: &str| Table {
+            id: crate::library::id_of(&path),
+            stem: "Taxi".into(),
+            path,
+            read: Read::default(),
+            on_vps: Default::default(),
+            // a second wheel of its own, not the one shown
+            holds: Holds { media: vec![Media { kind: "Wheel".into(), path: media.join(system).join("Wheel").join("Taxi01.png"), video: false, from: ::library::frontends::Front::Popper }], ..Holds::default() },
+            added: 0,
+            other: Vec::new(),
+            kept: Default::default(),
+            waiting: false,
+            fx: None,
+        };
+        let vpx = table(layout.tables.join("Taxi.vpx"), "Visual Pinball X");
+        let fp = table(top.join("Future Pinball").join("Tables").join("Taxi.fpt"), "Future Pinball");
+        let st = State { layout: Some(layout), ..State::default() };
+        let folder = |t: &Table| jobs(&st, t, Some("wheel"), true).into_iter().map(|j| (j.folder, j.name)).collect::<Vec<_>>();
+        assert_eq!(folder(&vpx), [(media.join("Visual Pinball X").join("Wheel"), "Taxi".to_string())]);
+        assert_eq!(folder(&fp), [(media.join("Future Pinball").join("Wheel"), "Taxi".to_string())]);
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[test]

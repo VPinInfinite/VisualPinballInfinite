@@ -12,7 +12,7 @@
 
 ## Which build of VPX
 
-The app is made for **VPX 10.9.0 beta** (build 7267), VPX's first release of 10.9. **Get VPX** downloads it from VPX's releases page on GitHub, where its files stay, and the app checks each against the checksum GitHub keeps of it before it's kept.
+The app is made for **VPX 10.9.0 beta 2** (build 7328). **Get VPX** downloads it from VPX's releases page on GitHub, and checks it against the checksum GitHub keeps of it before it's kept.
 
 It comes in two builds for Windows, and Get VPX asks which one:
 
@@ -21,7 +21,13 @@ It comes in two builds for Windows, and Get VPX asks which one:
 
 Both keep their settings in the same folder, `%APPDATA%\VPinballX\10.9`, so you can switch between them: once you have one, Settings › Library offers the other.
 
-VPX's earlier builds of its newest code, numbered 10.8.1 and then 10.9, keep working. Where your library's VPX is one of them, Settings › Library says so and offers **Get VPX 10.9.0 beta (build 7267)** in its place, keeping each file it replaces so yours can be put back. Settings › Library shows the build your tables play in, and whether it's the standalone build. Should VPX's team take the release down, Get VPX brings VPX's newest automatic build of 10.9.0 instead.
+VPX's earlier builds of its newest code, numbered 10.8.1 and then 10.9, keep working. Where your library's VPX is one of them, Settings › Library says so and offers **Get VPX 10.9.0 beta 2 (build 7328)** in its place, keeping each file it replaces so yours can be put back. Settings › Library shows the build your tables play in, and whether it's the standalone build. Should VPX's team take that release down, Get VPX brings VPX's newest release of 10.9.0 instead, or else its newest automatic build.
+
+**If you have VPX 10.9.0 beta 1 (build 7267), get beta 2.** VPX's team took beta 1 down for a bug in its editor: saving a table as a folder deletes everything already in the folder you pick. Playing your tables is safe. The app tells you when your VPX is one of the builds with the bug.
+
+**An older processor:** VPX 10.9.0's builds so far, both betas, need a processor with AVX. Intel's older Pentium and Celeron processors, and processors from before 2011, don't have it, and VPX crashes there as a table loads. Get VPX says so on such a PC. VPX's team knows. VPX 10.8.0 plays on it, from its installer on VPX's releases page.
+
+**Color DMDs in beta 2:** it plays Serum's `.cROMc` files only. Where a table has just the older `.cRZ`, the app makes the `.cROMc` from it by itself and keeps the `.cRZ`. Colorings in Serum's first format don't play in it any more: Get VPX names the tables that would lose their colors before you choose. See [Score displays](Score-displays#color-dmds).
 
 VPX 10.8.1's builds are the same VPX as 10.9's, numbered before it: they bring VPX's own add-ons too, and a recent one does what this wiki says of VPX 10.9. VPX 10.9 keeps its settings in a folder of its own, `%APPDATA%\VPinballX\10.9`, apart from 10.8.1's `10.8`. The first time, that folder is made from the one before, as VPX's own first start makes it, and the app's settings pages follow whichever VPX plays.
 
@@ -54,8 +60,8 @@ The first time the app opens, it takes a minute or two to set up.
 
 - **VPX 10.9:** it plays your tables. The app starts it when you press PLAY, and comes back when the game ends.
 - **VPX 10.8.0 alone:** it plays your tables, and the app offers **Get VPX 10.9.0** to put beside it. VPX 10.8.0 stays, and Settings › Library chooses which one plays. **How they differ** compares them.
-- **An older build of VPX 10.8.1 or 10.9:** it plays your tables, and the app offers **Get VPX 10.9.0 beta (build 7267)**, the build it's made for, in its place.
-- **No VPX, or one older than 10.8.0:** **Get VPX 10.9.0** asks which build you want, standalone or with the Windows editor (see [Which build of VPX](#which-build-of-vpx)). It downloads VPX 10.9.0 beta, checks it against the checksum GitHub keeps of it, and puts it in VPX's folder, keeping each file it replaces. Where there's no VPX yet, that's the folder your tables folder is in. If VPX is on the PC somewhere the app didn't look, **It's in another folder…** points to it.
+- **An older build of VPX 10.8.1 or 10.9:** it plays your tables, and the app offers **Get VPX 10.9.0 beta 2 (build 7328)**, the build it's made for, in its place.
+- **No VPX, or one older than 10.8.0:** **Get VPX 10.9.0** asks which build you want, standalone or with the Windows editor (see [Which build of VPX](#which-build-of-vpx)). It downloads VPX 10.9.0 beta 2, checks it against the checksum GitHub keeps of it, and puts it in VPX's folder, keeping each file it replaces. Where there's no VPX yet, that's the folder your tables folder is in. If VPX is on the PC somewhere the app didn't look, **It's in another folder…** points to it.
 
 The download shows in the bar at the top, and you can carry on meanwhile. **Later** goes on without VPX: Settings › Library › VPX has the same **Get VPX 10.9.0**, and **Undo Get VPX** there takes out what it brought, to the Recycle Bin, and puts back the files it replaced.
 

@@ -7,7 +7,7 @@
   import Icon from './Icon.svelte';
   import VpsFiles from './VpsFiles.svelte';
   import DropMedia from './DropMedia.svelte';
-  import { app, drop, vps, loadVps, addDrop, closeDrop, chooseDropTable, removeFromDrop, unlockDrop, openTable, savePrefs, openLink, tableById, isPack, versioned, notice } from './store.svelte.js';
+  import { app, drop, vps, loadVps, addDrop, closeDrop, chooseDropTable, removeFromDrop, unlockDrop, openTable, savePrefs, openLink, tableById, isPack, versioned, notice, playedBy } from './store.svelte.js';
 
   // nothing dropped yet: Pinball FX's tables, which have no files to drop, found on VPS's list of
   // them and added one by one, the ones the player owns (Steam starts each by its number)
@@ -31,7 +31,9 @@
     }
   }
 
-  const tables = $derived(app.tables.filter((t) => t.format !== 'fx').sort((a, b) => a.name.localeCompare(b.name)));
+  // every table of the library, one that VPX doesn't play with what does after its name
+  const tables = $derived([...app.tables].sort((a, b) => a.name.localeCompare(b.name) || playedBy(a).localeCompare(playedBy(b))));
+  const inWords = (t) => `${t.name}${t.year ? ` (${t.year})` : ''}${playedBy(t) ? ` · ${playedBy(t)}` : ''}`;
   // the tables being added in the drop, not in the library yet: files can be for them too
   const adding = $derived(
     drop.downloads
@@ -378,10 +380,10 @@
                           {#each adding as t (t.id)}<option value={t.id}>{t.name}{t.year ? ` (${t.year})` : ''}</option>{/each}
                         </optgroup>
                         <optgroup label="In your library">
-                          {#each tables as t (t.id)}<option value={t.id}>{t.name}{t.year ? ` (${t.year})` : ''}</option>{/each}
+                          {#each tables as t (t.id)}<option value={t.id}>{inWords(t)}</option>{/each}
                         </optgroup>
                       {:else}
-                        {#each tables as t (t.id)}<option value={t.id}>{t.name}{t.year ? ` (${t.year})` : ''}</option>{/each}
+                        {#each tables as t (t.id)}<option value={t.id}>{inWords(t)}</option>{/each}
                       {/if}
                     </select>
                   </label>

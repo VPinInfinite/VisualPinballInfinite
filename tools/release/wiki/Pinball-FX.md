@@ -27,6 +27,16 @@ Each one added shows in the library as a table of its own, with VPS's pictures a
 
 What the app does for VPX's tables alone isn't on a Pinball FX table's page: its files, table settings, tests, achievements and VR. Its own options are in Pinball FX's menus.
 
+## Its pictures
+
+A Pinball FX table takes pictures, videos and sounds of its own: a wheel, a playfield picture or video, a backglass, a topper, a flyer and the rest. They show on its page, on its tile and in cabinet mode.
+
+- **Drop one on its page.** The drop window works out what it is where its name or its shape says so; else choose what it is on its card.
+- **Or get one from VPS:** the empty **Wheel** square on its page opens the wheels VPS lists for the machine, and so do the empty **Topper** and **Instruction card** squares where VPS has some. What you get from its page waits under **to import**, and goes to that table.
+- Dropped anywhere else, choose the table under **For**: Pinball FX's tables are in the list with **Pinball FX** after their names.
+
+The app keeps them in `POPMedia\Pinball FX` beside your PinUP packs' folder, or in PinUP Popper's own folder for Pinball FX where Popper has one. Files of other kinds (a backglass file, a ROM, a PinUP pack) are for VPX's tables, so they're left out.
+
 ## Taking one out
 
-**Remove from library…**, in the **…** menu on its page or its tile's right-click, takes it out of your library. Nothing on your PC is removed, as nothing of it is there, and its plays are kept for when you add it again.
+**Remove from library…**, in the **…** menu on its page or its tile's right-click, takes it out of your library. Nothing on your PC is removed: its game is Pinball FX's own, and its plays and the pictures you gave it are kept for when you add it again.

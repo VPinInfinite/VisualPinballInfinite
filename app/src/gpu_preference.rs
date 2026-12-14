@@ -76,6 +76,16 @@ pub fn before_play(program: &Path) {
     }
 }
 
+/// The graphics preference chosen for `program`, as the player's graphics check takes it; none
+/// where Windows decides.
+pub fn chosen(program: &Path) -> Option<&'static str> {
+    match registry::read_text(KEY, &program.display().to_string()).as_deref().and_then(preference_in) {
+        Some("1") => Some("power-saving"),
+        Some("2") => Some("high-performance"),
+        _ => None,
+    }
+}
+
 /// Windows' graphics preference for `program`, in words, with the PC's count of graphics chips: for
 /// a problem report.
 pub fn said(program: &Path) -> String {

@@ -217,8 +217,8 @@ pub fn plan(layout: &Layout, table: &Seen, others: &[Seen]) -> Vec<Item> {
     for b in &h.beside {
         out.extend(Item::recycle(format!("beside:{}", lower(b)), "A file named for it", vec![b.clone()], Vec::new()));
     }
-    // PinUP Popper's: the media it shows for it, and its game in Popper's list
-    let popper_media = h.media.iter().filter(|m| m.from == crate::frontends::Front::Popper).map(|m| m.path.clone()).collect();
+    // PinUP Popper's: the media it shows for it, its sound, and its game in Popper's list
+    let popper_media = h.media.iter().filter(|m| m.from == crate::frontends::Front::Popper).map(|m| m.path.clone()).chain(h.audio.clone()).collect();
     out.extend(Item::recycle("popper-media", "Its media in PinUP Popper's folders", popper_media, Vec::new()));
     // a Future Pinball table's game is its Future Pinball emulator's, listed by Future Pinball's tables folder
     let games = match layout.future_pinball.as_ref().filter(|_| crate::future_pinball::is_table(table.path)) {

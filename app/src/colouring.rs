@@ -9,10 +9,16 @@
 //! colouring program of its own, reads a recording only as plain text named for the ROM: every
 //! recording of a machine written out so (`For ColorizingDMD\<rom>.txt`); the program itself is
 //! the user's to download, opened from where they chose it once (`colorizingdmd_open`).
+//!
+//! And colourings made ready for VPX as it reads them: a locked PIN2DMD one unpacked with the
+//! player's key (`unpack_before_play`), and, for a VPX whose Serum add-on reads a `.cROMc` alone,
+//! a Serum `.cRZ` made into one (`library::serum`), every table's in the background once the
+//! library is read (`make_ready`), a table's before its game (`make_before_play`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -561,6 +567,140 @@ pub fn unpack_before_play(folder: &Path) {
             Ok(written) => eprintln!("a locked PIN2DMD coloring unpacked for VPX: {} files", written.len()),
             Err(e) => eprintln!("a locked PIN2DMD coloring wasn't unpacked: {e}"),
         }
+    }
+}
+
+/// What the Serum add-on of that VPX reads, where it colors the machines' displays: not where VPX's
+/// own PinMAME or Serum add-on is switched off (a classic VPinMAME's display device then colors
+/// them its own way).
+pub fn serum_reads(vpx: &::library::vpx::Vpx) -> Option<::library::serum::Reads> {
+    let settings = vpi_settings::read_all();
+    let off = |section: &str| vpi_settings::get(&settings, section, "Enable").and_then(vpi_settings::vpx_bool) == Some(false);
+    ::library::serum::reads(vpx).filter(|_| !off("Plugin.PinMAME") && !off("Plugin.Serum"))
+}
+
+/// The files colourings couldn't be made ready from, this run (`library::serum::source`): not tried
+/// again at each read of the library; and one made at a time.
+static NOT_MADE: Mutex<Vec<(PathBuf, u64, Option<std::time::SystemTime>)>> = Mutex::new(Vec::new());
+static MAKING: Mutex<()> = Mutex::new(());
+/// A game waits for its table's, which comes before the rest in the background.
+static GAME_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// The game's wait, over however it ends.
+struct GameWaits;
+
+impl GameWaits {
+    fn begin() -> GameWaits {
+        GAME_WAITS.store(true, Ordering::Relaxed);
+        GameWaits
+    }
+}
+
+impl Drop for GameWaits {
+    fn drop(&mut self) {
+        GAME_WAITS.store(false, Ordering::Relaxed);
+    }
+}
+
+/// A Serum colouring's `.cROMc` made beside it where a VPX that reads nothing else has none to
+/// play, told in the app's log.
+fn make(folder: &Path, rom: &str) {
+    use ::library::serum::{Look, look, program};
+    let _one = MAKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if look(folder, rom) != Some(Look::ToMake) {
+        return;
+    }
+    let started = Instant::now();
+    let made = program().ok_or("vpi-colour isn't beside the app".to_string()).and_then(|p| ::library::serum::make(&p, folder, rom));
+    match made {
+        Ok(_) => eprintln!("{rom}: its Serum coloring made into the file VPX plays, in {} ms", started.elapsed().as_millis()),
+        Err(e) => {
+            eprintln!("{rom}: its Serum coloring couldn't be made into the file VPX plays: {e}");
+            NOT_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(::library::serum::source(folder, rom));
+        }
+    }
+}
+
+/// Before a game of `name`'s in a VPX that reads a `.cROMc` alone, on the game's own thread: its
+/// table's Serum colouring made ready where it isn't yet, the screens told, as the game waits for it.
+pub fn make_before_play(app: &AppHandle, vpx: &::library::vpx::Vpx, folder: &Path, rom: &str, name: &str) {
+    if serum_reads(vpx) != Some(::library::serum::Reads::CromcAlone) || ::library::serum::look(folder, rom) != Some(::library::serum::Look::ToMake) || given_up(folder, rom) {
+        return;
+    }
+    let _ = app.emit("coloring-before-play", name);
+    let _waits = GameWaits::begin();
+    make(folder, rom);
+}
+
+fn given_up(folder: &Path, rom: &str) -> bool {
+    ::library::serum::source(folder, rom).is_some_and(|s| NOT_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&s))
+}
+
+/// Every table's Serum colouring made ready for the VPX that plays the library, where it reads a
+/// `.cROMc` alone: in the background, told in the tasks bar, so a game started outside the app has
+/// its colors too. Only the colourings with none yet, each folder once; one that couldn't be made is
+/// kept as that (`Look::NotMade`).
+pub fn make_ready(app: &AppHandle) {
+    use ::library::serum::{Look, Reads};
+    use tauri::Manager as _;
+    // the test mode changes no files but a scratch library's
+    if app.state::<Option<crate::shot::Shot>>().is_some() && std::env::var_os("VPI_LAYOUT").is_none() {
+        return;
+    }
+    let mut told = false;
+    let todo: Vec<(PathBuf, String)> = {
+        let shared = app.state::<Shared>();
+        let mut st = shared.0.lock().unwrap();
+        if st.serum_reads != Some(Reads::CromcAlone) {
+            return;
+        }
+        let mut todo: Vec<(PathBuf, String)> = Vec::new();
+        for t in &mut st.tables {
+            if let (Some(c), Some(rom)) = (&mut t.holds.colour, &t.holds.rom_set)
+                && c.serum == Some(Look::ToMake)
+            {
+                if given_up(&c.folder, rom) {
+                    c.serum = Some(Look::NotMade);
+                    told = true;
+                } else if !todo.iter().any(|(f, _)| *f == c.folder) {
+                    todo.push((c.folder.clone(), rom.clone()));
+                }
+            }
+        }
+        todo
+    };
+    if todo.is_empty() {
+        if told {
+            let _ = app.emit("library-changed", ());
+        }
+        return;
+    }
+    let app = app.clone();
+    let spawned = std::thread::Builder::new().name("colorings".into()).spawn(move || {
+        let task = crate::tasks::begin(&app, "Getting color DMDs ready for your VPX", todo.len() as u32);
+        for (n, (folder, rom)) in todo.iter().enumerate() {
+            task.step(n as u32, Some(rom.clone()));
+            while GAME_WAITS.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            make(folder, rom);
+        }
+        {
+            let shared = app.state::<Shared>();
+            let mut st = shared.0.lock().unwrap();
+            for t in &mut st.tables {
+                if let (Some(c), Some(rom)) = (&mut t.holds.colour, &t.holds.rom_set)
+                    && todo.iter().any(|(f, _)| *f == c.folder)
+                {
+                    c.serum = ::library::serum::look(&c.folder, rom).map(|l| if l == Look::ToMake { Look::NotMade } else { l });
+                }
+            }
+        }
+        drop(task);
+        let _ = app.emit("library-changed", ());
+    });
+    if let Err(e) = spawned {
+        eprintln!("the colorings couldn't be made ready: {e}");
     }
 }
 

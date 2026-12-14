@@ -6,12 +6,14 @@
   // folder on a word (Settings › PinUP packs does it each time, when on).
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
-  import { app, notice, toast } from './store.svelte.js';
+  import { app, mediaWord, notice, ownMediaOf, toast } from './store.svelte.js';
 
   let { t, kind, onclose } = $props();
 
   const items = $derived(t.media.filter((m) => m.kind === kind));
   const label = $derived(items[0]?.label ?? 'Media');
+  // its own media, kept beside it, placed for no screen: on its page alone
+  const own = $derived(kind === 'media');
   const alone = $derived(items.length === 1);
   // a kind with one: that one, large
   let large = $state(null);
@@ -22,13 +24,15 @@
   let putting = $state(false);
 
   // the library's own media folders where there's no PinUP Popper: what's in them is the user's own
-  const FROM = $derived({ VPS: 'From VPS', Popper: app.ownMedia ? 'Added by you' : 'From PinUP Popper', PinballX: 'From PinballX', PinballY: 'From PinballY', ours: 'Made by the app' });
+  const mine = $derived(ownMediaOf(t));
+  const FROM = $derived({ VPS: 'From VPS', Popper: mine ? 'Added by you' : 'From PinUP Popper', PinballX: 'From PinballX', PinballY: 'From PinballY', ours: 'Made by the app', table: 'The table’s own' });
+  const toPopper = $derived(app.popper && t.format !== 'fx' && !own);
   // a front end's own, by its name in words
   const FRONT = { Popper: 'PinUP Popper', PinballX: 'PinballX', PinballY: 'PinballY' };
   // where one is from: a copy the app put in a front end's folder said as what it copies, and in
   // full, where it is
-  const from = (m) => FROM[m.copy || m.from];
-  const fromFull = (m) => (m.copy ? `${FROM[m.copy]}, copied into ${FRONT[m.from]}’s folder` : FROM[m.from]);
+  const from = (m) => FROM[m.copy || m.from] || 'Its own';
+  const fromFull = (m) => (m.copy ? `${from(m)}, copied into ${FRONT[m.from]}’s folder` : from(m));
 
   // a kind with none left closes; one opened large that's gone shows the one used in its place
   // (put in PinUP Popper's folder, ours gives way to Popper's copy), or them all
@@ -75,7 +79,7 @@
     asking = null;
     try {
       const done = await invoke('delete_media', { id: t.id, url: m.url });
-      notice(done === 'hidden' ? `VPS’s ${m.label.toLowerCase()} is hidden from ${t.short}’s page.` : `The ${m.label.toLowerCase()} went to the Recycle Bin.`, { kind: 'done' });
+      notice(done === 'hidden' ? `VPS’s ${mediaWord(m)} is hidden from ${t.short}’s page.` : `The ${mediaWord(m)} went to the Recycle Bin.`, { kind: 'done' });
     } catch (e) {
       notice(String(e), { kind: 'problem' });
     }
@@ -102,11 +106,12 @@
 
 <svelte:window onkeydown={key} />
 
-<!-- a front end's part: the one it shows, or the one used put in PinUP Popper's folder on a word -->
+<!-- a front end's part: the one it shows, or the one used put in PinUP Popper's folder on a word
+     (none for one of Pinball FX's tables: Popper's folders for VPX's tables aren't its) -->
 {#snippet popper(m)}
-  {#if m.front && !app.ownMedia}
+  {#if m.front && !mine}
     <span class="popper" title="In {FRONT[m.from]}’s folder for it, under the name {FRONT[m.from]} gives the game">{FRONT[m.from]} shows this one</span>
-  {:else if m.chosen && app.popper}
+  {:else if m.chosen && toPopper}
     <button type="button" class="btn small ghost" disabled={putting} onclick={putInPopper} title="Copied into PinUP Popper’s folder for it, named as Popper names the game; Popper’s own one it shows now is kept beside it, numbered, and a copy put in before goes to the Recycle Bin">{putting ? 'Putting it in…' : 'Put it in PinUP Popper’s folder'}</button>
   {/if}
 {/snippet}
@@ -114,12 +119,12 @@
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ms-title">
     <header>
-      <h2 id="ms-title">{t.short}’s {label.toLowerCase()}{alone ? '' : ` (${items.length})`}</h2>
+      <h2 id="ms-title">{t.short}’s {own ? 'own media' : label.toLowerCase()}{alone ? '' : ` (${items.length})`}</h2>
       <button type="button" class="btn icon ghost" aria-label="Close" onclick={onclose}><Icon name="x" /></button>
     </header>
     <!-- what's picked here is for browsing alone: never what the table plays with -->
-    <p class="soft play-note">For browsing only: pick which one shows for this table on its tile in the library, on this page and in cabinet mode. It doesn’t change the table or what it shows when you play.{kind.startsWith('backglass') ? ' When you play, its backglass comes from its backglass file, under What it holds.' : kind.startsWith('dmd') ? ' When you play, its score display comes from the table itself.' : ''}</p>
-    {#if app.popper}<p class="soft">PinUP Popper shows the one in its own folder: put the one shown here there when it’s another.</p>{/if}
+    <p class="soft play-note">{#if own}Pictures and videos kept with the table, in a folder of its own beside it: they show on this page.{:else}For browsing only: pick which one shows for this table on its tile in the library, on this page and in cabinet mode. It doesn’t change the table or what it shows when you play.{kind.startsWith('backglass') ? ' When you play, its backglass comes from its backglass file, under What it holds.' : kind.startsWith('dmd') ? ' When you play, its score display comes from the table itself.' : ''}{/if}</p>
+    {#if toPopper}<p class="soft">PinUP Popper shows the one in its own folder: put the one shown here there when it’s another.</p>{/if}
     {#if large}
       <figure class="large">
         <!-- one kept on its side (a front end's playfield for a cabinet) shown upright -->
@@ -151,7 +156,7 @@
       <div class="grid">
         {#each items as m (m.url)}
           <div class="item" class:chosen={m.chosen}>
-            <button type="button" class="pic" class:turn-frame={m.turn} aria-label="Open the {m.label.toLowerCase()} {fromFull(m).toLowerCase()}" onclick={() => (large = m)} oncontextmenu={(e) => { e.preventDefault(); asking = m; }}>
+            <button type="button" class="pic" class:turn-frame={m.turn} aria-label="Open the {mediaWord(m)} {fromFull(m).toLowerCase()}" onclick={() => (large = m)} oncontextmenu={(e) => { e.preventDefault(); asking = m; }}>
               {#if m.video}
                 <!-- svelte-ignore a11y_media_has_caption -->
                 <video src="{m.url}#t=0.5" class:turned={m.turn === 90 || m.turn === 270} class:ccw={m.turn === 270} class:upside={m.turn === 180} muted preload="metadata" playsinline tabindex="-1"></video>
@@ -169,7 +174,7 @@
                 <button type="button" class="btn small ghost" onclick={() => use(m)}>Show this one</button>
               {/if}
             </div>
-            {#if (m.front && !app.ownMedia) || (m.chosen && app.popper)}<div class="under">{@render popper(m)}</div>{/if}
+            {#if (m.front && !mine) || (m.chosen && toPopper)}<div class="under">{@render popper(m)}</div>{/if}
           </div>
         {/each}
       </div>
@@ -178,10 +183,10 @@
     {#if asking}
       <div class="ask">
         {#if asking.from === 'VPS'}
-          <span>Hide VPS’s {asking.label.toLowerCase()} from this page? It’s VPS’s, so it can’t be deleted, only hidden.</span>
+          <span>Hide VPS’s {mediaWord(asking)} from this page? It’s VPS’s, so it can’t be deleted, only hidden.</span>
           <button type="button" class="btn small" onclick={() => remove(asking)}>Hide it</button>
         {:else}
-          <span>Delete this {asking.label.toLowerCase()} ({fromFull(asking).toLowerCase()})? It goes to the Recycle Bin, where you can get it back.</span>
+          <span>Delete this {mediaWord(asking)} ({fromFull(asking).toLowerCase()})? It goes to the Recycle Bin, where you can get it back.</span>
           <button type="button" class="btn small danger" onclick={() => remove(asking)}>Delete</button>
         {/if}
         <button type="button" class="btn small ghost" onclick={() => (asking = null)}>Cancel</button>

@@ -36,7 +36,7 @@ VPX draws it, in its own looks. **Score view layouts** (Settings › Picture) ar
 
 Colored score displays, from a machine's coloring:
 
-- **Serum** colorings (`.cRZ`, `.cROMc`).
+- **Serum** colorings (`.cROMc`, and the older `.cRZ`). VPX 10.9.0 beta 2 and newer play `.cROMc` files only: where a table has just a `.cRZ`, the app makes the `.cROMc` from it by itself, and keeps the `.cRZ`. Two kinds don't play everywhere, and a table's page says so: colorings in Serum's first format play in VPX before beta 2 only, and those made with Serum's newest program in beta 2 and newer only.
 - **PIN2DMD** colorings (`.pal` and `.vni`). A locked one (`.pac`) needs your own key, in Settings › Picture › **Your PIN2DMD key**: as VPX reads only the two files inside, the app unpacks it with your key before a game, or at once with **Unpack it** in Tools › Color DMD.
 
 They go in VPinMAME's `altcolor` folder under the ROM's name, or in the game's own folder when your library keeps a folder for each game: the drop window puts them there, and VPX's coloring add-ons find them in either. A coloring named for another version of the game stays that version's, so changing the table's ROM to that version shows it; one named for no ROM at all gets the name VPX looks for. A coloring zipped under a ROM's name isn't taken for the ROM: the drop window says so, leaves it out, and keeps your ROM.
@@ -49,11 +49,11 @@ Settings › Picture turns Serum and PIN2DMD colorings on or off, and a table's 
 
 **Color it…** on a table's Color DMD row, or on its row in Tools › Color DMD, colors its machine's display in three steps:
 
-1. **Record the display.** **Record it by itself** has the app run the table with no window for about four minutes, in the background: its attract mode, then a game it plays on its own. **Play and record** plays it in VPX 10.9 and records the display as you play, to add what only a player reaches, such as the modes, multiballs and jackpots. **Show the recordings** opens their folder.
+1. **Record the display.** **Record it by itself** has the app run the table with no window for about four minutes, in the background: its attract mode, then a game it plays on its own. **Play and record** plays it in VPX and records the display as you play, to add what only a player reaches, such as the modes, multiballs and jackpots. VPX 10.9.0 beta 2 and newer write every machine's display down; an older build doesn't, and the app says so when nothing was kept. **Show the recordings** opens their folder.
 2. **Color it in a coloring program,** by hand, scene by scene. These are programs by other people, not part of Visual Pinball Infinite:
    - **ColorizingDMD,** which most colorings were made with: free, for Windows. **Install ColorizingDMD** fetches it from its makers' page on GitHub the first time and unpacks it into the app's folder, and **Open ColorizingDMD** opens it after that. It opens a recording as one text file named for the ROM: **Save the recordings for it** makes that file and shows where it is.
-   - **PPUC's Colorizing DMD,** the new program from the people who make Serum, isn't released yet: its test versions save a newer kind of file that no player plays yet. **Its page** shows where it stands.
-3. **Put the finished coloring in place.** The program saves a file named for the ROM (`<rom>.cRZ`). Drop it onto the table's page, or onto its row in Tools › Color DMD, or use **Choose the finished file…**: it goes where VPX finds it, and a coloring there before goes to the Recycle Bin. Then **Play it**.
+   - **PPUC's Colorizing DMD,** the new program from the people who make Serum, made to replace ColorizingDMD: free, with a handbook, and it opens ColorizingDMD's projects too. **Install PPUC** fetches it the same way. It makes a project from the same text file (File › New Project From Dump). The colorings it exports (`.cROMc`) play in VPX 10.9.0 beta 2 and newer, not in an older VPX.
+3. **Put the finished coloring in place.** The program saves a file named for the ROM (`<rom>.cRZ` or `<rom>.cROMc`). Drop it onto the table's page, or onto its row in Tools › Color DMD, or use **Choose the finished file…**: it goes where VPX finds it, and a coloring there before goes to the Recycle Bin. Then **Play it**.
 
 ## Real DMD panels
 

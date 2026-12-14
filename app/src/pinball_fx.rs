@@ -99,7 +99,9 @@ pub fn fx_add(app: AppHandle, file: String) -> Result<String, String> {
     let fx = FxTable { game: g.id.clone(), file, number, name: named, mode: None, added: crate::library::now_ms() };
     st.user.fx_tables.insert(number, fx.clone());
     st.user.save()?;
-    let table = crate::library::fx_table(&fx);
+    // the pictures it was given before, where it's added again
+    let around = ::library::installed::AroundPinballFx::read(&st.layout.clone().unwrap_or_else(::library::plan::Layout::reference));
+    let table = crate::library::fx_table(&fx, &around, &crate::added::load());
     let id = table.id.clone();
     st.tables.push(table);
     drop(st);
@@ -123,9 +125,9 @@ pub fn fx_set_mode(app: AppHandle, id: String, mode: String) -> Result<(), Strin
     Ok(())
 }
 
-/// One of Pinball FX's tables taken out of the library: nothing on the PC is removed, as nothing of
-/// it is there; the player's own for it (its plays, favourite, ratings) kept for when it's added
-/// again.
+/// One of Pinball FX's tables taken out of the library: nothing on the PC is removed, as its game is
+/// Pinball FX's own; the player's own for it (its plays, favourite, ratings, the pictures given to
+/// it) kept for when it's added again.
 #[tauri::command]
 pub fn fx_remove(app: AppHandle, id: String) -> Result<(), String> {
     let shared = app.state::<Shared>();
@@ -308,7 +310,7 @@ mod tests {
     #[test]
     fn a_pinball_fx_table_is_a_table_of_its_own() {
         let fx = FxTable { game: "g1".into(), file: "f1".into(), number: 109, name: "Medieval Madness (Williams 1997)".into(), mode: Some("Pro".into()), added: 1 };
-        let t = crate::library::fx_table(&fx);
+        let t = crate::library::fx_table(&fx, &::library::installed::AroundPinballFx::default(), &crate::added::Added::default());
         // its own name in the library, never a table file's, its number kept
         assert!(is_path(&t.path) && t.fx == Some(109) && !t.waiting && t.on_vps.sure);
         assert!(!is_path(std::path::Path::new(r"C:\vPinball\VisualPinball\Tables\Table 109.vpx")));

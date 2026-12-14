@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::archive::{Format, Source};
 use crate::drop::Download;
+use crate::frontends::Plays;
 use crate::plan::{There, there_at};
 
 /// What's done with a file already where a new one goes.
@@ -64,7 +65,8 @@ pub struct Added {
 }
 
 /// One file to copy: the drop's entry, the passing file it's written to, its place, whether it
-/// replaces what's there, its size and kind.
+/// replaces what's there, its size and kind; `png`, a picture the front ends can't show, written as a
+/// PNG.
 struct Job {
     from: String,
     temp: PathBuf,
@@ -72,6 +74,7 @@ struct Job {
     replace: bool,
     size: u64,
     kind: crate::analysis::Kind,
+    png: bool,
 }
 
 /// A free name beside `path`: `name (2).ext`, `name (3).ext`, …; in one of PinUP Popper's media
@@ -146,6 +149,26 @@ fn put_aside_back(aside: &[(PathBuf, crate::versions::Of, u32)]) {
     }
 }
 
+/// A picture copied in (`file`, whatever its name ends with) written again as a PNG, beside it first,
+/// so a failed write leaves nothing half done.
+fn as_png(file: &Path) -> Result<(), String> {
+    let read = || image::ImageReader::open(file).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string());
+    let picture = read().map_err(|e| format!("it couldn't be read as a picture ({e})"))?;
+    let made = file.with_extension("vpi-png");
+    picture.save_with_format(&made, image::ImageFormat::Png).and_then(|()| std::fs::rename(&made, file).map_err(image::ImageError::IoError)).map_err(|e| {
+        let _ = std::fs::remove_file(&made);
+        format!("it couldn't be written as a PNG ({e})")
+    })
+}
+
+/// Whether a folder is one that files of every table share, never one table's own: where a pack's
+/// files are in it (a script's songs asked for straight from `music`), Replace is for the files of
+/// the same names alone.
+fn shared_by_tables(folder: &Path) -> bool {
+    const SHARED: [&str; 8] = ["tables", "music", "pupvideos", "altsound", "altcolor", "serum", "vni", "roms"];
+    folder.file_name().is_none_or(|n| SHARED.iter().any(|s| n.eq_ignore_ascii_case(s)))
+}
+
 fn passing(dest: &Path) -> PathBuf {
     let mut name = dest.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".vpi-part");
@@ -174,10 +197,12 @@ pub fn install_rows(
     let listing = d.listing.as_ref().ok_or("This download couldn't be read, so there's nothing to add from it.")?;
     let mut added = Added::default();
     let mut jobs: Vec<Job> = Vec::new();
-    // packs' folders replaced whole: each folder, and the files the new pack puts in it
+    // packs' folders replaced whole: each folder once, whatever rows bring its files, and the files
+    // the new pack puts in it; with those it leaves as they are, the same there already
     let mut whole: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+    let mut the_same: Vec<PathBuf> = Vec::new();
     // the media put in each of PinUP Popper's folders, by kind of file, to number them
-    let mut media_named: HashMap<(PathBuf, String), usize> = HashMap::new();
+    let mut media_named: HashMap<(PathBuf, String), u32> = HashMap::new();
     // another version added: what plays there now kept aside first, before anything's written (the
     // new one's passing files go in its place), put back if the add fails
     let mut aside: Vec<(PathBuf, crate::versions::Of, u32)> = Vec::new();
@@ -207,31 +232,62 @@ pub fn install_rows(
         if *on
             && let Some(f) = &folder
             && already == Already::Replace
+            && !shared_by_tables(f)
+            && !whole.iter().any(|(w, _)| w == f)
         {
             whole.push((f.clone(), Vec::new()));
         }
         for &i in &row.steps {
             let step = &d.steps[i];
+            // media placed by hand: the first of its names (`name` by number, from `n` on) that's free
+            // or holds the same file, so it's added beside one there already rather than left out for
+            // it; which of them shows is chosen on the table's page
+            let beside = |folder: &Path, n: &mut u32, name: &dyn Fn(u32) -> String| {
+                let free = |k: &u32| already == Already::Replace || matches!(there_at(&folder.join(name(*k)), &step.from, step.size), There::Nothing | There::SameSize);
+                let k = (*n..100).find(free).unwrap_or(*n);
+                *n = k + 1;
+                folder.join(name(k))
+            };
+            // in a front end's folder, a picture it can't show goes in as a PNG
+            let (mut ext, mut png) = (step.from.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default(), false);
+            if put.get(&r).is_some_and(|f| is_media_folder(f) || crate::frontends::is_media_folder(f) || matches!(d.plays, Plays::PinballFx(_))) && crate::popper::shown_as_png(&ext) {
+                (ext, png) = ("png".into(), true);
+            }
+            // one of Pinball FX's tables shows only the videos the app plays
+            if *on && matches!(d.plays, Plays::PinballFx(_)) && crate::media_guess::media_type(&step.from) == Some(crate::media_guess::MediaType::Video) && !crate::installed::video_shown(&ext) {
+                added.problems.push(format!("{}: a kind of video the app can't show, so it wasn't added (MP4, M4V, WebM and MOV play)", step.from));
+                continue;
+            }
             let dest = match put.get(&r) {
                 // one of PinUP Popper's media folders: named for its table, as Popper numbers them
-                Some(folder) if is_media_folder(folder) && d.stem.is_some() => {
+                Some(folder) if (is_media_folder(folder) || matches!(d.plays, Plays::PinballFx(_))) && d.stem.is_some() => {
                     // as Popper names them: for its own name for the game, where it has one
-                    let stem = crate::popper::media_name_in(folder, &format!("{}.vpx", d.stem.as_deref().unwrap_or_default()), d.stem.as_deref().unwrap_or_default());
-                    let ext = step.from.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
+                    let own = d.stem.as_deref().unwrap_or_default();
+                    let stem = match d.plays {
+                        Plays::Vpx => crate::popper::media_name_in(folder, &format!("{own}.vpx"), own),
+                        Plays::FuturePinball => crate::popper::media_name_in(folder, &format!("{own}.fpt"), own),
+                        Plays::PinballFx(_) => d.media_name.clone().unwrap_or_else(|| own.to_string()),
+                    };
                     let n = media_named.entry((folder.clone(), ext.to_lowercase())).or_insert(0);
-                    let name = if *n == 0 { format!("{stem}.{ext}") } else { format!("{stem}{:02}.{ext}", *n) };
-                    *n += 1;
-                    Some(folder.join(name))
+                    // one left out takes no number
+                    let mut next = *n;
+                    let to = beside(folder, &mut next, &|k| if k == 0 { format!("{stem}.{ext}") } else { format!("{stem}{k:02}.{ext}") });
+                    if *on {
+                        *n = next;
+                    }
+                    Some(to)
                 }
                 // one of PinballX's or PinballY's: named for the table as its game list names it,
                 // the one it shows first, the rest numbered beside it
                 Some(folder) if crate::frontends::is_media_folder(folder) && d.media_name.is_some() => {
                     let name = d.media_name.as_deref().unwrap_or_default();
-                    let ext = step.from.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
                     let n = media_named.entry((folder.clone(), String::new())).or_insert(0);
-                    let file = if *n == 0 { format!("{name}.{ext}") } else { format!("{name} {}.{ext}", *n) };
-                    *n += 1;
-                    Some(folder.join(file))
+                    let mut next = *n;
+                    let to = beside(folder, &mut next, &|k| if k == 0 { format!("{name}.{ext}") } else { format!("{name} {k}.{ext}") });
+                    if *on {
+                        *n = next;
+                    }
+                    Some(to)
                 }
                 Some(folder) => {
                     let below = match &row.under {
@@ -245,6 +301,7 @@ pub fn install_rows(
                 None => step.to.clone(),
             };
             let Some(dest) = dest else { continue };
+            let png = png && dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
             // a place that climbs out of its folder (`..`, or a name Windows takes to nothing, `...`)
             // is never written, however it was named
             if climbs(&dest) {
@@ -255,12 +312,13 @@ pub fn install_rows(
                 // left out: there already, or as the user chose
                 if there_at(&dest, &step.from, step.size) == There::SameSize {
                     added.same += 1;
+                    the_same.push(dest);
                 } else {
                     added.skipped += 1;
                 }
                 continue;
             }
-            if let Some((_, kept)) = whole.last_mut().filter(|(f, _)| folder.as_ref() == Some(f)) {
+            if let Some((_, kept)) = whole.iter_mut().find(|(f, _)| folder.as_ref() == Some(f)) {
                 kept.push(dest.clone());
             }
             let (to, replace) = match there_at(&dest, &step.from, step.size) {
@@ -286,8 +344,11 @@ pub fn install_rows(
                     }
                 },
             };
-            jobs.push(Job { from: step.from.clone(), temp: passing(&to), to, replace, size: step.size, kind: step.kind });
+            jobs.push(Job { from: step.from.clone(), temp: passing(&to), to, replace, size: step.size, kind: step.kind, png });
         }
+    }
+    for (_, kept) in &mut whole {
+        kept.extend(the_same.iter().cloned());
     }
     if jobs.is_empty() {
         replace_whole(&whole, recycle, &mut added);
@@ -327,9 +388,14 @@ pub fn install_rows(
         return Err(e);
     }
     progress(total, total);
-    for Job { from, temp, to, replace, size, kind } in jobs {
+    for Job { from, temp, to, replace, size, kind, png } in jobs {
         if !temp.exists() {
             added.problems.push(format!("{from}: not found in the download"));
+            continue;
+        }
+        if png && let Err(e) = as_png(&temp) {
+            let _ = std::fs::remove_file(&temp);
+            added.problems.push(format!("{from}: {e}, so it wasn't added"));
             continue;
         }
         if kind == crate::analysis::Kind::Patch {
@@ -758,7 +824,7 @@ mod tests {
         let l = layout(&top);
         let media = top.join("POPMedia/Visual Pinball X");
         std::fs::create_dir_all(&media).unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let db = Database { games: Vec::new() };
         let mut d = inspect(&[a.clone(), b.clone()], &db, &known, &l, crate::drop::Tie::On(&known[0]), &[]);
         crate::drop::media_apart(&mut d);
@@ -775,7 +841,7 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(a.join("Taxi 2scr.directb2s"), b"two screens").unwrap();
         std::fs::write(b.join("Taxi 3scr.directb2s"), b"three screens!").unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let l = layout(&top);
         let db = Database { games: Vec::new() };
         let place = |three: bool| {
@@ -798,7 +864,7 @@ mod tests {
         std::fs::write(drop.join("Taxi.directb2s"), b"backglass").unwrap();
         std::fs::write(drop.join("pack/screens.pup"), b"screens").unwrap();
         std::fs::write(drop.join("pack/Backglass/a.mp4"), b"video").unwrap();
-        let known = [Known { stem: "Taxi (Williams 1988)".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi (Williams 1988)".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let l = layout(&top);
         let db = Database { games: Vec::new() };
         let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
@@ -841,7 +907,7 @@ mod tests {
         std::fs::create_dir_all(drop.join("pack/Backglass")).unwrap();
         std::fs::write(drop.join("pack/screens.pup"), b"screens").unwrap();
         std::fs::write(drop.join("pack/Backglass/a.mp4"), b"video").unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let l = layout(&top);
         let db = Database { games: Vec::new() };
         let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
@@ -869,7 +935,7 @@ mod tests {
         std::fs::create_dir_all(drop.join("pack/Backglass")).unwrap();
         std::fs::write(drop.join("pack/screens.pup"), b"new screens").unwrap();
         std::fs::write(drop.join("pack/Backglass/b.mp4"), b"new video").unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let l = layout(&top);
         let db = Database { games: Vec::new() };
         let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
@@ -904,6 +970,68 @@ mod tests {
     }
 
     #[test]
+    fn a_colorings_files_replace_the_one_there_together() {
+        let top = scratch("coloring-pair");
+        let drop = top.join("Taxi color");
+        std::fs::create_dir_all(&drop).unwrap();
+        std::fs::write(drop.join("pin2dmd.pal"), b"new colors").unwrap();
+        std::fs::write(drop.join("pin2dmd.vni"), b"the pictures").unwrap();
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
+        let l = layout(&top);
+        let db = Database { games: Vec::new() };
+        let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        let there = l.vpinmame.join("altcolor").join("taxi_l4");
+        let run = |pictures: &[u8]| {
+            let _ = std::fs::remove_dir_all(&there);
+            std::fs::create_dir_all(&there).unwrap();
+            std::fs::write(there.join("pin2dmd.pal"), b"old").unwrap();
+            std::fs::write(there.join("pin2dmd.vni"), pictures).unwrap();
+            std::fs::write(there.join("taxi_l4.cRZ"), b"another kind's").unwrap();
+            let d = &inspect(std::slice::from_ref(&drop), &db, &known, &l, crate::drop::Tie::On(&known[0]), &[])[0];
+            let include: Vec<bool> = d.rows.iter().map(|r| r.include).collect();
+            let a = install(d, &include, &HashMap::new(), Already::Replace, &gone, &mut |_, _| {}).unwrap();
+            let mut left: Vec<(String, Vec<u8>)> = std::fs::read_dir(&there).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
+            left.sort();
+            (a, left)
+        };
+        let new = || vec![("pin2dmd.pal".to_string(), b"new colors".to_vec()), ("pin2dmd.vni".to_string(), b"the pictures".to_vec())];
+        // both new files in, the one there before gone with the other kind's
+        let (a, left) = run(b"older pictures");
+        assert_eq!(left, new(), "{a:?}");
+        // one of them the same as there, left out as that: it's the new coloring's too
+        let (a, left) = run(b"the pictures");
+        assert_eq!(left, new(), "{a:?}");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_tables_music_replaced_leaves_every_other_tables() {
+        let top = scratch("music-shared");
+        let drop = top.join("Taxi music");
+        std::fs::create_dir_all(drop.join("music")).unwrap();
+        std::fs::write(drop.join("music/taxi 1.mp3"), b"new song").unwrap();
+        std::fs::write(drop.join("music/taxi 2.mp3"), b"another new song").unwrap();
+        let known = [Known { stem: "Taxi".into(), game_name: None, pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: vec!["taxi 1.mp3".into(), "taxi 2.mp3".into()], file: None, future_pinball: false, waiting: false, fx: None }];
+        let l = layout(&top);
+        let db = Database { games: Vec::new() };
+        let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        // every table's music in one folder, as scripts ask for it there
+        let music = l.tables.join("music");
+        std::fs::create_dir_all(music.join("Another game")).unwrap();
+        std::fs::write(music.join("taxi 1.mp3"), b"the old song").unwrap();
+        std::fs::write(music.join("funhouse.mp3"), b"another table's").unwrap();
+        std::fs::write(music.join("Another game/a.mp3"), b"another table's too").unwrap();
+        let d = &inspect(std::slice::from_ref(&drop), &db, &known, &l, crate::drop::Tie::On(&known[0]), &[])[0];
+        let include: Vec<bool> = d.rows.iter().map(|r| r.kind == "music").collect();
+        assert!(include.contains(&true), "{:?}", d.rows);
+        let a = install(d, &include, &HashMap::new(), Already::Replace, &gone, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(music.join("taxi 1.mp3")).unwrap(), b"new song", "{a:?}");
+        assert!(music.join("taxi 2.mp3").is_file());
+        assert!(music.join("funhouse.mp3").is_file() && music.join("Another game/a.mp3").is_file(), "{a:?}");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
     fn a_pack_there_kept_as_another_version_and_the_same_kept_once() {
         use crate::versions::{Of, kept_count, list, play};
         let top = scratch("version");
@@ -911,7 +1039,7 @@ mod tests {
         std::fs::create_dir_all(drop.join("pack/Backglass")).unwrap();
         std::fs::write(drop.join("pack/screens.pup"), b"new screens").unwrap();
         std::fs::write(drop.join("pack/Backglass/b.mp4"), b"new video").unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let l = layout(&top);
         let db = Database { games: Vec::new() };
         let gone = |p: &Path| if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string());
@@ -953,7 +1081,7 @@ mod tests {
         let l = layout(&top);
         std::fs::create_dir_all(&l.tables).unwrap();
         std::fs::write(l.tables.join("Taxi.vpx"), b"table").unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: None, pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: Some(l.tables.join("Taxi.vpx")), future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: None, pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: Some(l.tables.join("Taxi.vpx")), future_pinball: false, waiting: false, fx: None }];
         let db = Database { games: Vec::new() };
         let gone = |p: &Path| if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string());
         // one download with the desktop's and the cabinet's, and one more dropped beside it
@@ -1013,7 +1141,7 @@ mod tests {
         let l = layout(&top);
         let media = top.join("POPMedia/Visual Pinball X");
         std::fs::create_dir_all(&media).unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let db = Database { games: Vec::new() };
         let d = &inspect(std::slice::from_ref(&drop), &db, &known, &l, crate::drop::Tie::On(&known[0]), &[])[0];
         // the art nothing could tell the screen of: a card of its own, the table's own media to
@@ -1057,7 +1185,7 @@ mod tests {
         std::fs::write(px.join("Databases/Visual Pinball/Visual Pinball.xml"), b"<menu><game name=\"Taxi\"><description>Taxi (Williams 1988)</description></game></menu>").unwrap();
         std::fs::create_dir_all(&l.tables).unwrap();
         l.front_ends = vec![px.clone()];
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: Vec::new(), vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let db = Database { games: Vec::new() };
         let d = &inspect(std::slice::from_ref(&drop), &db, &known, &l, crate::drop::Tie::On(&known[0]), &[])[0];
         // the art nothing could tell the screen of: a card of its own, the user's to put in
@@ -1083,13 +1211,135 @@ mod tests {
     }
 
     #[test]
+    fn a_pinball_fx_tables_pictures_go_in_folders_of_their_own_and_show() {
+        let top = scratch("pinball-fx");
+        let drop = top.join("drop");
+        std::fs::create_dir_all(drop.join("Media")).unwrap();
+        for (name, what) in [("art.png", "art"), ("Kong wheel.png", "wheel"), ("Media/Playfield.mp4", "video"), ("Kong.directb2s", "backglass"), ("song.mp3", "sound"), ("read me.txt", "words")] {
+            std::fs::write(drop.join(name), what).unwrap();
+        }
+        // a name Windows wouldn't have as a file's
+        let name = "Kong: A Test (Zen Studios 2023)";
+        let kong = Known { stem: name.into(), fx: Some(153), ..Known::default() };
+        let l = layout(&top);
+        let home = l.pup_videos.parent().unwrap().join("POPMedia").join("Pinball FX");
+        let db = Database { games: Vec::new() };
+        let d = &inspect(std::slice::from_ref(&drop), &db, &[], &l, crate::drop::Tie::On(&kong), &[])[0];
+        // its media alone: none of a VPX table's places, nor a folder of its own beside it
+        let places = crate::drop::places(d, &l);
+        assert_eq!(places.len(), crate::plan::MEDIA_FOLDERS.len());
+        assert_eq!(places[0], ("media:Wheel", "Its wheel".to_string(), home.join("Wheel")));
+        assert!(places.iter().all(|(key, _, folder)| key.starts_with("media:") && folder.starts_with(&home)), "{places:?}");
+        let to = |from: &str| d.steps.iter().find(|s| s.from == from).and_then(|s| s.to.clone());
+        // what their names tell placed, named for it; a VPX table's backglass left out, saying why
+        assert_eq!(to("Kong wheel.png"), Some(home.join("Wheel").join("Kong A Test (Zen Studios 2023).png")));
+        assert_eq!(to("Media/Playfield.mp4"), Some(home.join("PlayField").join("Kong A Test (Zen Studios 2023).mp4")));
+        assert_eq!(to("Kong.directb2s"), None);
+        assert!(d.steps.iter().any(|s| s.from == "Kong.directb2s" && s.note.as_deref().is_some_and(|n| n.contains("Pinball FX's own"))));
+        // the picture and the sound nothing told, a card each to place
+        let card = |of: &str| d.rows.iter().position(|r| r.kind == "mediaFile" && r.name == of).unwrap_or_else(|| panic!("no card for {of}: {:?}", d.rows));
+        let mut include: Vec<bool> = d.rows.iter().map(|r| r.include).collect();
+        let (art, song) = (card("art.png"), card("song.mp3"));
+        include[art] = true;
+        include[song] = true;
+        let put = HashMap::from([(art, home.join("BackGlass")), (song, home.join("Audio"))]);
+        let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        let a = install(d, &include, &put, Already::Skip, &gone, &mut |_, _| {}).unwrap();
+        assert!(a.problems.is_empty(), "{:?}", a.problems);
+        assert_eq!(std::fs::read(home.join("BackGlass").join("Kong A Test (Zen Studios 2023).png")).ok().as_deref(), Some(&b"art"[..]));
+        assert!(home.join("Audio").join("Kong A Test (Zen Studios 2023).mp3").is_file());
+        assert!(!l.tables.join("Kong.directb2s").exists());
+        // and found for its page, as its table's alone
+        let around = crate::installed::AroundPinballFx::read(&l);
+        let kinds = |number, name: &str| crate::installed::holds_pinball_fx(&around, number, name).media.into_iter().map(|m| m.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(153, name), ["BackGlass", "PlayField", "Wheel"]);
+        assert_eq!(crate::installed::holds_pinball_fx(&around, 153, name).audio, Some(home.join("Audio").join("Kong A Test (Zen Studios 2023).mp3")));
+        assert!(kinds(31, "Rome (Zen Studios 2010)").is_empty());
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_picture_the_front_ends_cant_show_goes_in_as_a_png() {
+        let top = scratch("webp");
+        let drop = top.join("drop");
+        std::fs::create_dir_all(&drop).unwrap();
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(30, 20, image::Rgb([200, 40, 10])));
+        picture.save_with_format(drop.join("one.webp"), image::ImageFormat::WebP).unwrap();
+        picture.save_with_format(drop.join("two.bmp"), image::ImageFormat::Bmp).unwrap();
+        std::fs::write(drop.join("three.webp"), b"no picture at all").unwrap();
+        std::fs::write(drop.join("clip.avi"), b"a video").unwrap();
+        let l = layout(&top);
+        let db = Database { games: Vec::new() };
+        let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        let add = |table: &Known, home: &Path| {
+            let d = &inspect(std::slice::from_ref(&drop), &db, &[], &l, crate::drop::Tie::On(table), &[])[0];
+            let card = |of: &str| d.rows.iter().position(|r| r.kind == "mediaFile" && r.name == of).unwrap_or_else(|| panic!("no card for {of}: {:?}", d.rows));
+            let put = HashMap::from([(card("one.webp"), home.join("Wheel")), (card("two.bmp"), home.join("Wheel")), (card("three.webp"), home.join("Topper")), (card("clip.avi"), home.join("Topper"))]);
+            let include: Vec<bool> = (0..d.rows.len()).map(|r| put.contains_key(&r)).collect();
+            install(d, &include, &put, Already::Skip, &gone, &mut |_, _| {}).unwrap()
+        };
+        let is_png = |p: PathBuf| image::ImageReader::open(&p).unwrap().with_guessed_format().unwrap().format() == Some(image::ImageFormat::Png) && image::open(&p).unwrap().width() == 30;
+        // a VPX table's, in PinUP Popper's folders: the pictures as PNGs, numbered as ever; what's no
+        // picture said; a video of a kind Popper plays as it is
+        let popper = l.pup_videos.parent().unwrap().join("POPMedia").join("Visual Pinball X");
+        std::fs::create_dir_all(popper.join("Wheel")).unwrap();
+        let a = add(&Known { stem: "Taxi".into(), ..Known::default() }, &popper);
+        assert!(is_png(popper.join("Wheel").join("Taxi.png")) && is_png(popper.join("Wheel").join("Taxi01.png")), "{a:?}");
+        assert!(popper.join("Topper").join("Taxi.avi").is_file(), "{a:?}");
+        assert_eq!(a.problems.len(), 1, "{a:?}");
+        assert!(a.problems[0].starts_with("three.webp: it couldn't be read as a picture"), "{a:?}");
+        assert_eq!(std::fs::read_dir(popper.join("Topper")).unwrap().count(), 1, "nothing half done left");
+        // one card left out takes no number: the one added is the one shown
+        let d = &inspect(std::slice::from_ref(&drop), &db, &[], &l, crate::drop::Tie::On(&Known { stem: "Dolly".into(), ..Known::default() }), &[])[0];
+        let put: HashMap<usize, PathBuf> = d.rows.iter().enumerate().filter(|(_, r)| r.kind == "mediaFile").map(|(k, _)| (k, popper.join("Wheel"))).collect();
+        let include: Vec<bool> = d.rows.iter().map(|r| r.name == "two.bmp").collect();
+        install(d, &include, &put, Already::Skip, &gone, &mut |_, _| {}).unwrap();
+        assert!(popper.join("Wheel").join("Dolly.png").is_file() && !popper.join("Wheel").join("Dolly01.png").exists());
+        // one of Pinball FX's: the app alone shows them, so a video it can't show isn't added
+        let fx = l.pup_videos.parent().unwrap().join("POPMedia").join("Pinball FX");
+        let a = add(&Known { stem: "Rome".into(), fx: Some(31), ..Known::default() }, &fx);
+        assert!(is_png(fx.join("Wheel").join("Rome.png")), "{a:?}");
+        assert!(!fx.join("Topper").join("Rome.avi").exists() && a.problems.iter().any(|p| p.starts_with("clip.avi: a kind of video the app can't show")), "{a:?}");
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_picture_placed_by_hand_where_one_is_already_is_kept_beside_it() {
+        let top = scratch("second-wheel");
+        let l = layout(&top);
+        let wheels = l.pup_videos.parent().unwrap().join("POPMedia").join("Visual Pinball X").join("Wheel");
+        std::fs::create_dir_all(&wheels).unwrap();
+        std::fs::write(wheels.join("Taxi.png"), b"the first").unwrap();
+        let drop = top.join("retro.png");
+        std::fs::write(&drop, b"another one").unwrap();
+        let taxi = Known { stem: "Taxi".into(), file: Some(l.tables.join("Taxi.vpx")), ..Known::default() };
+        let db = Database { games: Vec::new() };
+        let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| e.to_string());
+        let add = |already: Already| {
+            let d = &inspect(std::slice::from_ref(&drop), &db, &[], &l, crate::drop::Tie::On(&taxi), &[])[0];
+            let r = d.rows.iter().position(|r| r.kind == "mediaFile").unwrap();
+            install(d, &vec![true; d.rows.len()], &HashMap::from([(r, wheels.clone())]), already, &gone, &mut |_, _| {}).unwrap()
+        };
+        // added as another of its kind, numbered, the one there left: which shows is chosen on its page
+        let a = add(Already::Skip);
+        assert_eq!((a.copied, a.skipped), (1, 0), "{a:?}");
+        assert_eq!(std::fs::read(wheels.join("Taxi.png")).unwrap(), b"the first");
+        assert_eq!(std::fs::read(wheels.join("Taxi01.png")).unwrap(), b"another one");
+        // dropped again, there already the same
+        let a = add(Already::Skip);
+        assert_eq!((a.copied, a.same), (0, 1), "{a:?}");
+        assert!(!wheels.join("Taxi02.png").exists());
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
     fn files_nothing_placed_go_where_the_user_puts_them() {
         let top = scratch("put");
         let drop = top.join("drop");
         std::fs::create_dir_all(drop.join("PUP Alt Audio/Backglass")).unwrap();
         std::fs::write(drop.join("PUP Alt Audio/Backglass/hello.mp4"), b"mp4").unwrap();
         std::fs::write(drop.join("Taxi.directb2s"), b"backglass").unwrap();
-        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false }];
+        let known = [Known { stem: "Taxi".into(), game_name: Some("taxi_l4".into()), pup_names: vec!["taxi".into()], vps_game: None, helpers: Vec::new(), music: Vec::new(), file: None, future_pinball: false, waiting: false, fx: None }];
         let l = layout(&top);
         let db = Database { games: Vec::new() };
         let d = &inspect(std::slice::from_ref(&drop), &db, &known, &l, crate::drop::Tie::Found, &[])[0];

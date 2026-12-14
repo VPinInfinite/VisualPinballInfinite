@@ -301,6 +301,9 @@
           {#if lines.length <= 1}<button type="button" class="btn small ghost" onclick={() => compare()}><Icon name="help" size={14} />VPX {newerLine} or 10.8.0?</button>{/if}
           {#if vpx.putBack}<button type="button" class="btn small ghost" title={vpx.putBack === 'none' ? 'Takes out what Get VPX brought, to the Recycle Bin: the folder as it was.' : `Takes out what Get VPX brought, to the Recycle Bin, and puts back the files of VPX ${vpx.putBack} it replaced.`} onclick={putBackVpx}>Undo Get VPX</button>{/if}
         </div>
+        {#if vpx.emptiesFolders}
+          <p class="what warn">Your VPX {vpx.emptiesFolders} has a bug in its editor: saving a table as a folder deletes everything already in the folder you pick. Playing your tables is safe. VPX {vpx.madeFor} fixes it.</p>
+        {/if}
         {#if choosing && vpx.getInto}
           <GetVpx {vpx} onget={(kind) => { choosing = false; getVpx(kind); }} oncancel={() => (choosing = false)} />
         {/if}

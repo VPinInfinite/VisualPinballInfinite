@@ -76,6 +76,7 @@ fn run(app: &AppHandle) {
     if todo.is_empty() {
         return;
     }
+    crate::direct3d::before_vpx(&vpx);
     let task = crate::tasks::begin(app, format!("Trying tables in VPX {} build {build}", vpx.line()), todo.len() as u32);
     for (n, (key, path, name)) in todo.iter().enumerate() {
         // never beside a game being played

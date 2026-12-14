@@ -3,8 +3,9 @@
   // own under its files, folded to begin with: a card each with its picture (or its video, or a
   // sound's mark), its size and shape, the app's guess of where it goes and why — its name says it,
   // or its shape alone (to check) — and a place to choose, the guess chosen to begin with, else the
-  // table's own media (beside the table, shown on its page). Its picture opens larger, its places
-  // beside it. Every card placed at once from the box's head.
+  // table's own media (beside the table, shown on its page). One of Pinball FX's tables has no
+  // folder of its own: a card nothing told is left for the user to place, the box open. Its picture
+  // opens larger, its places beside it. Every card placed at once from the box's head.
   import Icon from './Icon.svelte';
   import { drop } from './store.svelte.js';
 
@@ -18,7 +19,14 @@
   // the places a media card can go: the front end's screens, the table's screenshots, its own media
   const places = $derived(d.places.filter(([key]) => key.startsWith('media:') || key === 'screenshots' || key === 'tableMedia'));
   const label = (key) => places.find(([k]) => k === key)?.[1] || '';
-  const where = (k) => (choice?.include[k] ? choice.put[k] || 'tableMedia' : '');
+  // whether its table has a folder of its own for media nothing told (one not known yet too: its
+  // cards wait for it)
+  const own = $derived(!d.forTableId || places.some(([key]) => key === 'tableMedia'));
+  const where = (k) => (choice?.include[k] ? choice.put[k] || (own ? 'tableMedia' : '') : '');
+  const toPlace = $derived(!own && cards.some(([, k]) => !where(k)));
+  $effect(() => {
+    if (toPlace) open = true;
+  });
   // the card's file named in its address with its download, so a later drop's card at the same
   // place shows its own picture, never the one before
   const url = (r) => `${d.mediaBase}${r.media.step}?k=${encodeURIComponent(`${d.mediaKey}-${r.name}-${r.size}`)}`;
@@ -61,7 +69,7 @@
     return { guessed, own, out };
   });
   const summary = $derived(
-    [counts.guessed ? `${counts.guessed} placed` : '', counts.own ? `${counts.own} to the table’s media` : '', counts.out ? `${counts.out} left out` : ''].filter(Boolean).join(', '),
+    [counts.guessed ? `${counts.guessed} placed` : '', counts.own ? `${counts.own} to the table’s media` : '', counts.out ? `${counts.out} ${own ? 'left out' : 'to place'}` : ''].filter(Boolean).join(', '),
   );
   const shape = (m) => (m.width && m.height ? `${m.width} × ${m.height}` : '');
   const size = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
@@ -89,7 +97,7 @@
           <option value="out">Leave them all out</option>
         </select>
       </label>
-      <span class="soft">The table’s media go beside the table, in a folder named for it, and show on its page.</span>
+      <span class="soft">{own ? 'The table’s media go beside the table, in a folder named for it, and show on its page.' : 'Say what each one is: it shows on its table’s page, on its tile and in cabinet mode.'}</span>
     </div>
     <div class="cards">
       {#each cards as [r, k] (k)}
@@ -110,9 +118,10 @@
             <div class="name" title={r.name}>{r.name}</div>
             <div class="meta">{r.label} · {size(r.size)}</div>
             <div class="why" title={tip}><i class={look}>{chip}</i><span>{tip}</span></div>
-            <select class="select small" aria-label="Where {r.name} goes" value={where(k)} onchange={(e) => place(k, e.currentTarget.value)}>
+            <select class="select small" class:ask={!own && !where(k)} aria-label="Where {r.name} goes" value={where(k)} onchange={(e) => place(k, e.currentTarget.value)}>
+              {#if !own}<option value="">Choose what it is…</option>{/if}
               {#each places as [pk, pl] (pk)}<option value={pk}>{pl}</option>{/each}
-              <option value="">Leave it out</option>
+              {#if own}<option value="">Leave it out</option>{/if}
             </select>
           </div>
         </div>
@@ -179,6 +188,7 @@
   .why i.check { background: #2a2414; color: var(--warn); }
   .why i.none { background: #1d2330; color: var(--muted); }
   .body select { width: 100%; }
+  .select.ask { border-color: var(--warn); color: var(--warn); }
   .preview { position: fixed; inset: 0; z-index: 70; background: rgba(5, 7, 11, 0.84); display: flex; align-items: center; justify-content: center; padding: 20px; }
   .sheet { width: min(1060px, 100%); max-height: 100%; overflow: auto; background: #131822; border: 1px solid var(--control-line); border-radius: 16px; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
   .big { background: var(--picture-bg); display: flex; align-items: center; justify-content: center; min-height: 240px; padding: 12px; }

@@ -33,7 +33,7 @@
   import ScreensPage from './Screens.svelte';
   import PicturePage from './Picture.svelte';
   import CabinetPage from './Cabinet.svelte';
-  import { app, savePrefs, tableById, goLibrary, openTable, play, setFavourite, setRating, showFile, openLink, notice, problems, chooseVps, testTable, renamePacks, togglePlaylist, newPlaylist, inspect, combined, isFavourite, ratingOf, inPlaylist, openWeb, closeWeb, vps as browser } from './store.svelte.js';
+  import { app, savePrefs, tableById, goLibrary, openTable, play, setFavourite, setRating, showFile, openLink, notice, problems, chooseVps, testTable, renamePacks, togglePlaylist, newPlaylist, inspect, combined, isFavourite, ratingOf, inPlaylist, openWeb, closeWeb, colorsNot, mediaWord, ownMediaOf, vps as browser } from './store.svelte.js';
   import Builds from './Builds.svelte';
   import WebPanel from './WebPanel.svelte';
 
@@ -474,7 +474,12 @@
     const none = t.none || [];
     // a Future Pinball table: its media recorded from the game, a score display of its own only
     // where a PinUP pack shows one
-    const wanted = t.format === 'fp' && !t.holds.pupPack ? WANTED.filter(([k]) => k !== 'dmd') : WANTED;
+    // one of Pinball FX's: the app draws none of its media, so each one VPS's files of its kind
+    // where it lists some, else the user's to drop on the page
+    const wanted =
+      t.format === 'fx' ? WANTED.map(([k, name, how]) => [k, name, how === 'make' ? (k === 'wheel' ? 'wheels' : null) : how])
+      : t.format === 'fp' && !t.holds.pupPack ? WANTED.filter(([k]) => k !== 'dmd')
+      : WANTED;
     return wanted.filter(([k]) => !has(k) && !(k === 'dmd' && none.includes('dmd'))).map((w) => (w[0] === 'backglass' && none.includes('backglass') ? [w[0], w[1], 'backglasses'] : w));
   });
   function getMissing([, , how]) {
@@ -632,7 +637,11 @@
           : { icon: 'music', kind: 'AltSound', detail: lists('altSound'), note: altOffer && !altOffer.can && h.rom ? altOffer.why : '', state: 'Not added', look: 'none', actions: [...(vpsCount('altSound') ? [['Find', () => find('altSound')]] : []), ...make] });
       // coloured here: its display recorded as it plays, coloured in PPUC's editor, put in place
       const colourIt = ['Color it…', () => (colourOpen = true)];
-      out.push(h.colour
+      // a Serum one its VPX no longer plays, with what helps
+      const not = colorsNot(t);
+      out.push(h.colour && not
+        ? { icon: 'palette', kind: 'Color DMD', remove: 'colour', detail: withVersions(`${h.colour.kind} coloring, ${not[0]}`, 'colour'), note: not[1], state: not[2], look: 'warn', actions: [['Show', () => showFile(t, 'colour')], ...(vpsCount('colour') ? [['Find', () => find('colour')]] : []), colourIt, ...changeVersions('colour')] }
+        : h.colour
         ? { icon: 'palette', kind: 'Color DMD', remove: 'colour', detail: withVersions(`${h.colour.kind} coloring`, 'colour'), state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'colour')], colourIt, ...changeVersions('colour')] }
         : keptOf('colour')
           ? nonePlays('palette', 'Color DMD', 'colour')
@@ -792,8 +801,8 @@
       ['Board', t.board],
       ['Designers', t.designers.join(', ')],
       ['Theme', t.theme.join(', ')],
-      // Future Pinball's tables need none
-      ['ROM', t.format === 'fp' ? null : t.rom || 'None'],
+      // Future Pinball's and Pinball FX's tables need none
+      ['ROM', t.format === 'vpx' ? t.rom || 'None' : null],
       ['This release', t.features.join(', ')],
     ].filter(([, v]) => v);
   });
@@ -837,8 +846,8 @@
 
   // the file behind a picture, as `show_file` names it: PinUP Popper's by its place in the list, ours by kind
   const fileOf = (m) => {
-    const [, kind, n] = m.url.match(/\/(t|o)\/[^/]+\/([^/?]+)/) || [];
-    return kind === 't' ? `media:${n}` : kind === 'o' ? `own:${n}` : null;
+    const [, kind, n] = m.url.match(/\/(t|o|x)\/[^/]+\/([^/?]+)/) || [];
+    return kind === 't' ? `media:${n}` : kind === 'o' ? `own:${n}` : kind === 'x' ? `tablemedia:${n}` : null;
   };
 
   async function removeMedia(m) {
@@ -846,7 +855,7 @@
     try {
       const done = await invoke('delete_media', { id: t.id, url: m.url });
       shown = 0;
-      notice(done === 'hidden' ? `VPS’s ${m.label.toLowerCase()} is hidden from ${t.short}’s page.` : `The ${m.label.toLowerCase()} went to the Recycle Bin.`, { kind: 'done' });
+      notice(done === 'hidden' ? `VPS’s ${mediaWord(m)} is hidden from ${t.short}’s page.` : `The ${mediaWord(m)} went to the Recycle Bin.`, { kind: 'done' });
     } catch (e) {
       notice(String(e), { kind: 'problem' });
     }
@@ -930,7 +939,7 @@
               <img class="behind" src={hero.url} alt="" aria-hidden="true" />
               <img class="front" class:contain={hero.contain} class:turned={hero.turn === 90 || hero.turn === 270} class:ccw={hero.turn === 270} class:upside={hero.turn === 180} src={hero.url} alt="{hero.label} of {t.name}" onerror={() => (failed = { ...failed, [hero.url]: true })} />
             {/if}
-            <span class="label">{hero.label}{(hero.copy || hero.from) === 'ours' ? ' · drawn by the app' : !hero.copy && hero.from === 'Popper' && app.ownMedia ? ' · added by you' : !hero.copy && FRONT_END[hero.from] ? ` · from ${FRONT_END[hero.from]}` : ''}</span>
+            <span class="label">{hero.label}{(hero.copy || hero.from) === 'ours' ? ' · drawn by the app' : !hero.copy && hero.from === 'Popper' && ownMediaOf(t) ? ' · added by you' : !hero.copy && FRONT_END[hero.from] ? ` · from ${FRONT_END[hero.from]}` : ''}</span>
             {#if ordered.length > 1}
               <button type="button" class="step prev" aria-label="The picture before" onclick={() => step(-1)}><Icon name="chevL" size={24} /></button>
               <button type="button" class="step next" aria-label="The next picture" onclick={() => step(1)}><Icon name="chevR" size={24} /></button>
@@ -942,7 +951,7 @@
               {#if app.makingIds.includes(t.id)}
                 <span class="making">The app is drawing it, with no window: about half a minute, with a preview video…</span>
               {:else if fx}
-                <span class="making">VPS has no pictures of it yet.</span>
+                <span class="making">VPS has no pictures of it yet: drop yours on this page.</span>
               {:else if fp}
                 <!-- our player draws VPX's tables: a Future Pinball table's media recorded from the game -->
                 <button type="button" class="btn" onclick={() => (mediaOpen = true)}><Icon name="image" size={16} />Make its media…</button>
@@ -959,7 +968,7 @@
             {#each groups as g (g.kind)}
               {@const m = g.items[0]}
               {@const many = g.items.length > 1}
-              <button type="button" class="thumb" aria-pressed={hero?.kind === g.kind} aria-label={many ? `Its ${g.items.length} ${g.label.toLowerCase()}s` : `Open the ${g.label.toLowerCase()}`} onclick={() => showGroup(g)} oncontextmenu={(e) => (many ? e.preventDefault() : menuFor(e, m))}>
+              <button type="button" class="thumb" aria-pressed={hero?.kind === g.kind} aria-label={g.kind === 'media' ? `Its own media: ${g.items.length}` : many ? `Its ${g.items.length} ${g.label.toLowerCase()}s` : `Open the ${g.label.toLowerCase()}`} onclick={() => showGroup(g)} oncontextmenu={(e) => (many ? e.preventDefault() : menuFor(e, m))}>
                 <span class="frame" class:stack={many} class:on={hero?.kind === g.kind} class:turn-frame={m.turn}>
                   {#if m.video}
                     <!-- its own picture half a second in, as a still -->
@@ -986,7 +995,7 @@
             {/if}
             {#each missing as w (w[0])}
               {@const canGet = w[2] === 'make' || (w[2] && vpsCount(w[2]))}
-              <button type="button" class="thumb missing" disabled={!canGet} title={w[2] === 'make' ? `No ${w[1].toLowerCase()} yet: Make media draws one` : canGet ? `No ${w[1].toLowerCase()} yet: VPS has some` : `No ${w[1].toLowerCase()} yet`} onclick={() => getMissing(w)}>
+              <button type="button" class="thumb missing" disabled={!canGet} title={w[2] === 'make' ? `No ${w[1].toLowerCase()} yet: Make media draws one` : canGet ? `No ${w[1].toLowerCase()} yet: VPS has some` : fx ? `No ${w[1].toLowerCase()} yet: drop one on this page` : `No ${w[1].toLowerCase()} yet`} onclick={() => getMissing(w)}>
                 <span class="frame empty"><Icon name="plus" size={18} /></span>
                 <span class="cap">{w[1]}</span>
               </button>
@@ -1143,7 +1152,20 @@
               <button type="button" class="link" onclick={() => (app.lastNotes = null)}>Dismiss</button>
             </div>
             {#each lastNotes as n, i (i)}
-              {#if n.kind === 'crash'}
+              {#if n.kind === 'crash' && n.noAvx}
+                <!-- VPX 10.9.0 on a processor without AVX: no table plays in it there -->
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>This PC’s processor can’t run this VPX</b>
+                    <span>VPX 10.9.0’s builds so far need a processor with AVX, which this PC’s doesn’t have, so VPX crashes as a table loads (Windows’ code {n.code}). VPX’s team knows. VPX 10.8.0 plays your tables on this PC{hasOlder ? ': Settings › Library chooses it for all of them.' : ', from its installer on VPX’s releases page on GitHub.'}</span>
+                    <span class="note-buttons">
+                      {#if hasOlder}<button type="button" class="btn small" onclick={() => openSettings('library')}>Open Settings › Library</button>{:else}<button type="button" class="btn small" onclick={() => openLink('https://github.com/vpinball/vpinball/releases')}>VPX’s releases page<Icon name="ext" size={13} /></button>{/if}
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'crash'}
                 <div class="note warnbox">
                   <Icon name="alert" size={18} />
                   <div class="note-body">
@@ -1151,6 +1173,19 @@
                     <span>VPX itself stopped{n.part ? `, in its ${n.part} add-on${n.part === 'PinMAME' ? ', which runs the machine' : ''}` : ''}: {n.what} (Windows’ code {n.code}). That happened inside VPX, not the app. Playing again often works; if it happens again with this table, report it, and VPX’s log goes with the report.</span>
                     <span class="note-buttons">
                       <button type="button" class="btn small" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'gone'}
+                <!-- one of VPX's own add-ons taken from its folder: what plays without it, and how it comes back -->
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>{n.files.length === 1 ? 'One of VPX’s add-ons is missing' : `${n.files.length} of VPX’s add-ons are missing`}</b>
+                    <span>{n.files.join(', ')} {n.files.length === 1 ? 'isn’t' : 'aren’t'} in VPX’s folder any more, so VPX played without {n.parts.join(', ')}. An antivirus may have taken {n.files.length === 1 ? 'it' : 'them'}: VPX’s files carry no signature, so a new build is sometimes flagged by mistake. If your VPX came from VPX’s own page or from Get VPX, Windows Security › Protection history shows what was taken and can put it back.</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small" onclick={() => openSettings('library')}>Open Settings › Library</button>
                       <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
                     </span>
                   </div>
@@ -1172,9 +1207,9 @@
                   <Icon name="code" size={18} />
                   <div class="note-body">
                     <b>Its script stopped with an error</b>
-                    <span>Line {n.line}{n.text ? `: ${n.text}` : ''}.{n.ballId ? ' That line sets a ball’s ID, which VPX 10.8.1 and newer refuse, to keep every ball’s ID its own; VPX 10.8.0 allowed it.' : ''}{n.standalone && n.object ? ` ${n.object} comes from a program installed on Windows, and VPX’s standalone build, which plays your tables, runs VPX’s own add-ons only. VPX with its Windows editor can run it: Settings › Library › Get VPX.` : ''}{n.older ? ' VPX 10.8.0 is in your library and can play it instead.' : ''}</span>
+                    <span>Line {n.line}{n.text ? `: ${n.text}` : ''}.{n.ballId ? ' That line sets a ball’s ID, which VPX 10.8.1 and newer refuse, to keep every ball’s ID its own; VPX 10.8.0 allowed it.' : ''}{n.object && n.part ? ` VPX’s own add-on for ${n.part} gives ${n.object}, and it didn’t: it’s off, or its file is missing.` : n.standalone && n.object ? ` ${n.object} comes from a program installed on Windows, and VPX’s standalone build, which plays your tables, runs VPX’s own add-ons only. VPX with its Windows editor can run it: Settings › Library › Get VPX.` : ''}{n.older ? ' VPX 10.8.0 is in your library and can play it instead.' : ''}</span>
                     <span class="note-buttons">
-                      {#if n.standalone && n.object}<button type="button" class="btn small ghost" onclick={() => openSettings('library')}>Open Settings › Library</button>{/if}
+                      {#if n.object && (n.standalone || n.part)}<button type="button" class="btn small ghost" onclick={() => openSettings('library')}>Open Settings › Library</button>{/if}
                       {#if n.older}<button type="button" class="btn small" onclick={() => playWith('10.8.0', n)}>Play it with VPX 10.8.0</button>{/if}
                       <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
                     </span>
@@ -1391,8 +1426,8 @@
         {/each}
         <!-- its achievement packs, each on a line of its own with a bin: games in VPX alone, none
              before its table file -->
-        {#if !fp && !fx}
-        {#if !waiting}
+        {#if (!fp && !fx) || others.length}
+        {#if !waiting && !fp && !fx}
         {#each achPacks as p, i (p.id)}
           {@const earned = p.achievements.filter((a) => a.earned).length}
           <div class="part">
@@ -1442,7 +1477,7 @@
         {/if}
         </div>
         {#if fx}
-          <p class="drop">Pinball FX keeps its tables’ files itself: nothing to add here.</p>
+          <p class="drop">To add a picture or a video of {t.short} — its wheel, its playfield, its backglass, a topper — drop it anywhere on this page and say what it is. Its game’s own files are Pinball FX’s: nothing else to add.</p>
         {:else if fp}
           <p class="drop">To add files for {t.short} — a backglass, BAM’s settings for it, its PinUP pack, a library (.fpl), its front-end media — drop them anywhere on this page. Each goes where Future Pinball, BAM, PinUP and your front end read it, and you see where before anything is copied.</p>
         {:else}
@@ -1462,7 +1497,7 @@
           {:else if !vps.length}
             <p class="quiet">VPS lists nothing more for it.</p>
           {:else}
-            <VpsFiles kinds={vps} bind:open={openKinds} onget={(url) => openWeb(url, t.onVps?.game, 'table')} />
+            <VpsFiles kinds={vps} bind:open={openKinds} onget={(url) => openWeb(url, t.onVps?.game, 'table', t.id)} />
           {/if}
         </section>
       </div>
@@ -1562,7 +1597,7 @@
   {@const file = fileOf(menu.m)}
   <div class="ctx" role="menu" style="left: {menu.x}px; top: {menu.y}px">
     {#if menu.confirm}
-      <p>Delete the {menu.m.label.toLowerCase()}? It goes to the Recycle Bin, where you can get it back.</p>
+      <p>Delete the {mediaWord(menu.m)}? It goes to the Recycle Bin, where you can get it back.</p>
       <div class="row">
         <button type="button" class="btn small danger" onclick={() => removeMedia(menu.m)}>Delete</button>
         <button type="button" class="btn small ghost" onclick={() => (menu = null)}>Cancel</button>
@@ -1715,6 +1750,7 @@
   .newpl { display: flex; gap: 6px; padding: 6px 6px 4px; border-top: 1px solid var(--line-soft); margin-top: 4px; }
   .newpl input { flex: 1; min-width: 0; height: 32px; }
   .match { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; }
+  .match > :global(svg) { flex: none; }
   .match.good { color: var(--good); }
   .match.warn { color: var(--warn); }
   .match.bad { color: var(--bad); }

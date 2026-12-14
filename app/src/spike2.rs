@@ -262,7 +262,9 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
     if let Some(program) = ::library::spike2::settings_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| ::library::spike2::vpx_in(&String::from_utf8_lossy(&b)))
         && let Some(version) = ::library::vpx::program_version(&program)
     {
-        match ::library::vpx::keep_startup_wizard_closed(&::library::vpx::Vpx { program, version }) {
+        let vpx = ::library::vpx::Vpx { program, version };
+        crate::direct3d::before_vpx(&vpx);
+        match ::library::vpx::keep_startup_wizard_closed(&vpx) {
             Ok(true) => eprintln!("{name}: VPX's startup wizard set as done in its settings"),
             Ok(false) => {}
             Err(e) => eprintln!("{name}: VPX's startup wizard couldn't be set as done: {e}"),

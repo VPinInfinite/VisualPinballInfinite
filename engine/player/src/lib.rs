@@ -34,6 +34,7 @@ pub mod font;
 pub mod game;
 pub mod game_state;
 pub mod gltf;
+pub mod graphics_check;
 pub mod input;
 pub mod input_map;
 pub mod opd;

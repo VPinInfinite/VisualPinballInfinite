@@ -3,8 +3,8 @@
 //! `VPXFolder`); and VPX got: the build the app is made for (`library::vpx::made_for`, VPX's 10.9.0
 //! beta release), of either kind — its regular build, with its Windows editor and the classic
 //! programs, or its standalone build (`library::vpx::Kind`) — else, where GitHub no longer keeps
-//! it, VPX's newest automatic build of its line (`library::vpx::newest_automatic`); downloaded in the background, checked against the
-//! checksum GitHub keeps of it, and put in VPX's folder — the found VPX's, else the one above the
+//! it, VPX's newest release of its line (`library::vpx::newest_release`), else its newest automatic
+//! build (`newest_automatic`); downloaded in the background, checked against the checksum GitHub keeps of it, and put in VPX's folder — the found VPX's, else the one above the
 //! tables — each file it replaces kept in the data folder (`VPX\Before <tag>`), with what's needed
 //! to put the VPX before back (`VPX\put back.json`).
 
@@ -76,6 +76,14 @@ pub struct Status {
     /// The kind of the build the app is made for found in the library, where it is: Get VPX then
     /// offers the other kind.
     pub made_for_here: Option<::library::vpx::Kind>,
+    /// The tables whose Serum colorings the build the app is made for doesn't play, being in Serum's
+    /// first format, until a VPX that doesn't either plays them.
+    pub colors_lost: Vec<String>,
+    /// This PC's processor can run the build the app is made for (`library::vpx::MADE_FOR_NEEDS_AVX`).
+    pub runs_here: bool,
+    /// A VPX of the library's has an editor that empties a folder a table is saved into as a folder
+    /// (`library::vpx::editor_empties_folders`): its version, as VPX says it.
+    pub empties_folders: Option<String>,
 }
 
 /// What putting the VPX before back needs.
@@ -141,6 +149,7 @@ fn settle(folder: &Path, layout: &::library::plan::Layout) -> Result<(), String>
     let put = ::library::vpx::newest_in(&[folder.to_path_buf()]).filter(::library::vpx::Vpx::has_addons);
     if let Some(vpx) = &put {
         ::library::vpx_addon::put_in_for(vpx, ::library::vpx::prefs_override().as_deref())?;
+        crate::direct3d::before_vpx(vpx);
     }
     // the add-ons it plays with: in its standalone build, VPX's own for every part
     crate::addons::decide_first(put.as_ref().is_some_and(::library::vpx::Vpx::standalone))?;
@@ -184,6 +193,7 @@ pub fn vpx_status(shared: State<'_, Shared>) -> Status {
     let all = layout.as_ref().map(::library::vpx::all_for).unwrap_or_default();
     let newest_1081 = all.iter().filter(|v| v.has_addons()).map(|v| v.version).max();
     let mb = |kind| ::library::vpx::made_for(kind).size.div_ceil(1_000_000);
+    let lost_already = found.as_ref().and_then(::library::serum::reads) == Some(::library::serum::Reads::CromcAlone);
     Status {
         found: found.as_ref().map(Found::of),
         installed,
@@ -202,7 +212,20 @@ pub fn vpx_status(shared: State<'_, Shared>) -> Status {
             .iter()
             .find(|v| v.version == ::library::vpx::MADE_FOR_VERSION)
             .map(|v| if v.standalone() { ::library::vpx::Kind::Standalone } else { ::library::vpx::Kind::Regular }),
+        colors_lost: if lost_already { Vec::new() } else { colors_lost(&shared.0.lock().unwrap()) },
+        runs_here: ::library::vpx::has_avx() || !::library::vpx::MADE_FOR_NEEDS_AVX,
+        empties_folders: all.iter().find(|v| ::library::vpx::editor_empties_folders(v.version)).map(|v| version_text(v.version)),
     }
+}
+
+/// The tables, by name, whose Serum colorings the build the app is made for plays no more and the app
+/// can make nothing of: those in Serum's first format.
+fn colors_lost(st: &library::State) -> Vec<String> {
+    let lost = |t: &&library::Table| t.holds.colour.as_ref().and_then(|c| c.serum) == Some(::library::serum::Look::FirstFormat);
+    let mut names: Vec<String> = st.tables.iter().filter(lost).map(|t| library::view(st, t).short).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
 }
 
 /// VPX's folder kept, a folder holding one of VPX's programs; then the library read again.
@@ -235,7 +258,7 @@ pub fn vpx_play_with(app: AppHandle, shared: State<'_, Shared>, line: String) ->
 
 /// VPX 10.8.1 got in the background, told in the tasks bar: the build the app is made for
 /// downloaded, of the kind asked for — the regular build where none is — (else, where GitHub no
-/// longer keeps it, VPX's newest automatic build of its line, of that kind), checked, and put in
+/// longer keeps it, VPX's newest release of its line, of that kind, or automatic build), checked, and put in
 /// VPX's folder (`get_into`), the files it replaces kept to put back; then the library read again.
 #[tauri::command]
 pub fn vpx_get(app: AppHandle, kind: Option<::library::vpx::Kind>) -> Result<(), String> {
@@ -248,6 +271,8 @@ pub fn vpx_get(app: AppHandle, kind: Option<::library::vpx::Kind>) -> Result<(),
     std::thread::Builder::new()
         .name("vpx-get".into())
         .spawn(move || {
+            // VPX's files put in, whatever follows: the library read again for it
+            let mut placed = false;
             let got = (|| -> Result<(), String> {
                 let made_for = ::library::vpx::made_for(kind);
                 task.step(0, Some(format!("Getting VPX {} (build {}), {}", ::library::vpx::MADE_FOR_NAME, ::library::vpx::MADE_FOR, kind.words())));
@@ -257,20 +282,25 @@ pub fn vpx_get(app: AppHandle, kind: Option<::library::vpx::Kind>) -> Result<(),
                 };
                 let (release, zip) = match fetch(&made_for) {
                     Ok(zip) => (made_for, zip),
-                    // where GitHub no longer keeps this one (VPX's team took its release down),
-                    // VPX's newest automatic build of the line; merely out of reach, it's said so
+                    // where GitHub no longer keeps this one (VPX's team took its files down),
+                    // VPX's newest release of the line, else its newest automatic build of it;
+                    // merely out of reach, it's said so
                     Err(::library::vpx::NotKept::Unreachable(why)) => {
                         if ::library::vpx::made_for_kept(kind) != Some(false) {
                             return Err(why);
                         }
-                        task.step(0, Some(format!("Build {} is no longer kept on GitHub: getting VPX's newest automatic build of {LINE} instead", ::library::vpx::MADE_FOR)));
-                        let release = ::library::vpx::newest_automatic(LINE, kind)?.ok_or_else(made_for_gone)?;
+                        task.step(0, Some(format!("VPX's team took build {} down: getting its newest build of {LINE} instead", ::library::vpx::MADE_FOR)));
+                        let release = match ::library::vpx::newest_release(LINE, kind)? {
+                            Some(release) => release,
+                            None => ::library::vpx::newest_automatic(LINE, kind)?.ok_or_else(made_for_gone)?,
+                        };
                         let zip = fetch(&release).map_err(|e| e.to_string())?;
                         (release, zip)
                     }
                     Err(e) => return Err(e.to_string()),
                 };
                 task.step(2, Some(format!("Putting VPX {} in {}", release.tag, folder.display())));
+                placed = true;
                 put_in(&zip, &release.tag, &folder, before, &layout)?;
                 let _ = std::fs::remove_file(&zip);
                 Ok(())
@@ -283,6 +313,9 @@ pub fn vpx_get(app: AppHandle, kind: Option<::library::vpx::Kind>) -> Result<(),
                 }
                 Err(e) => {
                     let _ = app.emit("vpx-changed", e);
+                    if placed {
+                        library::start(app.clone());
+                    }
                 }
             }
             drop(task);

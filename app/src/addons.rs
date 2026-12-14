@@ -57,6 +57,23 @@ fn part(id: &str) -> Option<&'static Part> {
     PARTS.iter().find(|p| p.id == id)
 }
 
+/// The part of VPX's own that gives a table's script `object` (`PinUpPlayer.PinDisplay`), in words,
+/// where one of its add-ons does.
+pub fn part_giving(object: &str) -> Option<&'static str> {
+    PARTS.iter().find(|p| p.classic.iter().chain(p.also).any(|(o, _)| o.eq_ignore_ascii_case(object))).map(|p| p.name)
+}
+
+/// The parts VPX's own add-ons play whose file is gone from VPX's folder (`library::vpx::Gone`),
+/// those set off left out: each in words, with its file's name.
+pub fn parts_gone(program: &std::path::Path) -> Vec<(&'static str, String)> {
+    let entries = vpi_settings::read_all();
+    ::library::vpx::addons_gone(program)
+        .into_iter()
+        .filter(|g| enabled(&entries, &g.id) != Some(false))
+        .filter_map(|g| Some((part(&g.id)?.name, g.file.file_name()?.to_string_lossy().into_owned())))
+        .collect()
+}
+
 /// VPX's add-ons that go with its own PinMAME: what PinMAME's sound and display feed.
 // the score views' add-on is `Nixie` in VPX's later builds, `ScoreView` before
 const WITH_PINMAME: [&str; 5] = ["AltSound", "Serum", "VNI", "ScoreView", "Nixie"];

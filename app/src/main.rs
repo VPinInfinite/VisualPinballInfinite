@@ -15,6 +15,7 @@ mod b2s_screen;
 mod backglass_dmd;
 mod colouring;
 mod controls;
+mod direct3d;
 mod dof_config;
 mod drop;
 mod future_pinball;
@@ -91,6 +92,14 @@ struct LibraryReply<'a> {
     /// them (`frontends::own_media`): what's in them is the user's own.
     #[serde(rename = "ownMedia")]
     own_media: bool,
+    /// The same of the media of Pinball FX's tables: kept where no PinUP Popper shows them
+    /// (`pinball_fx::MediaHome`).
+    #[serde(rename = "ownMediaFx")]
+    own_media_fx: bool,
+    /// What the Serum add-on of the VPX that plays reads (`library::serum`); none where it has none,
+    /// or it's off.
+    #[serde(rename = "serumReads")]
+    serum_reads: Option<::library::serum::Reads>,
     /// The front ends whose lists the ratings set here can go in, by name.
     #[serde(rename = "ratingFronts")]
     rating_fronts: Vec<&'static str>,
@@ -113,7 +122,7 @@ async fn library(app: AppHandle) -> serde_json::Value {
             // the tables an achievement pack is made for: their tiles' tag, the library's filter
             let packs = achievements::installed();
             let packed = st.tables.iter().filter(|t| packs.iter().any(|(_, p)| achievements::fits(&st, t, p))).map(|t| t.id.clone()).collect();
-            let reply = LibraryReply { status: &st.status, tables: st.tables.iter().map(|t| library::view(&st, t)).collect(), playlists: &st.user.playlists, popper, own_media, rating_fronts: library::rating_fronts(&st), packed };
+            let reply = LibraryReply { status: &st.status, tables: st.tables.iter().map(|t| library::view(&st, t)).collect(), playlists: &st.user.playlists, popper, own_media, own_media_fx: !st.fx_media.popper, serum_reads: st.serum_reads, rating_fronts: library::rating_fronts(&st), packed };
             let first = st.status.phase == "ready" && !FIRST_VIEWS.swap(true, std::sync::atomic::Ordering::Relaxed);
             if first {
                 eprintln!("the library's {} tables handed to the screens in {} ms, {} ms after the app started", st.tables.len(), made.elapsed().as_millis(), started().elapsed().as_millis());
