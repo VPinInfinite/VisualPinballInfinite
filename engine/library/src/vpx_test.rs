@@ -34,10 +34,15 @@ pub(crate) fn quiet(settings: &str) -> String {
 }
 
 /// VPX's settings for a test, unseen and unheard; a cabinet's toys' add-on left as the settings
-/// have it where `toys` says (a check's own, with no configuration of toys to fire).
+/// have it where `toys` says (a check's own, with no configuration of toys to fire). Its log on
+/// whatever the user's settings say (`[Global]` `EnableLog`, which VPX's logging page turns off;
+/// `[Editor]` in its older builds): all a test knows of the run is what VPX writes there, and with
+/// it off VPX writes nothing.
 fn quiet_with(settings: &str, toys: bool) -> String {
     let set = |s: &str, k: &str, v: i32| Change::set(s, k, v);
     let mut changes = vec![
+        set("Global", "EnableLog", 1),
+        set("Editor", "EnableLog", 1),
         set("Player", "PlayfieldFullScreen", 0),
         set("Player", "PlayfieldWndX", 0),
         set("Player", "PlayfieldWndY", 0),
@@ -684,8 +689,9 @@ mod tests {
             script_errors(bad),
             [ScriptError { line: 120, column: 4, text: "Runtime error: Object required: 'Controller'".into() }]
         );
-        // unseen and unheard, the user's own settings otherwise as they were
-        let q = vpi_settings::parse_ini(&quiet("[Player]\nSoundVolume = 80\nPlayfieldDisplay = Main Screen\n[Input]\nMapping.Start = K2\n"));
+        // unseen and unheard, VPX's log on, the user's own settings otherwise as they were
+        let q = vpi_settings::parse_ini(&quiet("[Global]\nEnableLog = 0\n[Player]\nSoundVolume = 80\nPlayfieldDisplay = Main Screen\n[Input]\nMapping.Start = K2\n"));
+        assert_eq!(vpi_settings::get(&q, "Global", "EnableLog"), Some("1"));
         assert_eq!(vpi_settings::get(&q, "Player", "SoundVolume"), Some("0"));
         assert_eq!(vpi_settings::get(&q, "Backglass", "BackglassOutput"), Some("0"));
         assert_eq!(vpi_settings::get(&q, "Plugin.DOF", "Enable"), Some("0"));

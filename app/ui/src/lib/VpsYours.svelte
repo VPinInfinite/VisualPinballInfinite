@@ -12,9 +12,9 @@
   // own kinds only for a table that drives PinMAME)
   const KINDS = [
     { kind: 'backglasses', label: 'Backglasses', one: 'a backglass', has: (t) => !!t.holds.backglass || t.holds.backglasses.length > 0 },
-    { kind: 'roms', label: 'ROMs', one: 'its ROM', has: (t) => !!t.holds.rom, only: (t) => !!t.rom },
+    { kind: 'roms', label: 'ROMs', one: 'its ROM', has: (t) => !!t.holds.rom, only: (t) => !!t.rom && !t.vpmu },
     { kind: 'pupPacks', label: 'PinUP packs', one: 'a PinUP pack', has: (t) => !!t.holds.pupPack },
-    { kind: 'altSound', label: 'AltSound', one: 'an AltSound pack', has: (t) => !!t.holds.altsound, only: (t) => !!t.rom },
+    { kind: 'altSound', label: 'AltSound', one: 'an AltSound pack', has: (t) => !!t.holds.altsound, only: (t) => !!t.rom && !t.vpmu },
     { kind: 'colour', label: 'Color DMDs', one: 'a color DMD', has: (t) => !!t.holds.colour },
     { kind: 'pov', label: 'POV files', one: 'a POV file', has: (t) => !!t.holds.pov },
     { kind: 'wheels', label: 'Wheels', one: 'a wheel', has: (t) => media(t, ['wheel']) },

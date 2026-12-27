@@ -51,6 +51,11 @@ fn resolve(st: &State, path: &str) -> Option<Source> {
             let m = t.holds.media.get(n.parse::<usize>().ok()?)?;
             Some(Source::File(m.path.clone()))
         }
+        // a table's media fetched from VPinMediaDB, by file name, for its game on VPS
+        ("md", table, Some(name)) => {
+            let t = st.tables.iter().find(|t| t.id == table)?;
+            Some(Source::File(crate::mediadb::file(t.on_vps.game.as_deref().filter(|_| t.on_vps.sure)?, name)?))
+        }
         // the pictures our player made of a table in the library
         ("o", table, Some(kind)) => {
             st.tables.iter().find(|t| t.id == table)?;

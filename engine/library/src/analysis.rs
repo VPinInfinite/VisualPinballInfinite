@@ -24,6 +24,9 @@ pub enum Kind {
     Backglass,
     /// B2S Server's window places for the table (`.res`).
     BackglassPlaces,
+    /// The layout of the table's score display (`.nix`, ours): what VPX's score display draws and
+    /// where in it — a VPMU table's Stern LCD among it. VPX reads it beside the table, named for it.
+    DisplayLayout,
     /// The table's views (`.pov`).
     Pov,
     /// The table's physics, as VPX's editor exports them (`.vpp`; ours, VPin Studio leaves them out).
@@ -85,6 +88,7 @@ impl Kind {
             Kind::FuturePinball => "Future Pinball table or library",
             Kind::Backglass => "backglass",
             Kind::BackglassPlaces => "backglass window places",
+            Kind::DisplayLayout => "score display layout",
             Kind::Pov => "table views (POV)",
             Kind::Physics => "table physics (VPP)",
             Kind::TableSettings => "table settings",
@@ -168,8 +172,8 @@ pub(crate) fn looks_like_rom_set(name: &str) -> bool {
 /// An ending a kind of file other than a ROM's has: a table's, its companions', a pack's, an
 /// archive's, a document's, a picture's, a sound's or a video's (none of PinMAME's ROM files ends so).
 fn another_kind(ext: &str) -> bool {
-    const OTHERS: [&str; 23] = [
-        "vpx", "vpt", "fpt", "fpl", "directb2s", "b2spro", "res", "pov", "vpp", "ini", "vbs", "dif", "nv", "cfg", "crz", "cromc", "pal", "vni", "pac", "zip", "7z", "rar", "csv",
+    const OTHERS: [&str; 24] = [
+        "vpx", "vpt", "fpt", "fpl", "directb2s", "b2spro", "res", "nix", "pov", "vpp", "ini", "vbs", "dif", "nv", "cfg", "crz", "cromc", "pal", "vni", "pac", "zip", "7z", "rar", "csv",
     ];
     let lists: [&[&str]; 5] = [&READ_SUFFIXES, &MEDIA_SUFFIXES, &MUSIC_SUFFIXES, &VIDEO_SUFFIXES, &PICTURE_SUFFIXES];
     OTHERS.contains(&ext) || lists.iter().any(|l| l.contains(&ext))
@@ -371,6 +375,7 @@ pub fn analyse(listing: &Listing) -> Contents {
                 "fpt" | "fpl" => Kind::FuturePinball,
                 "directb2s" | "b2spro" => Kind::Backglass,
                 "res" => Kind::BackglassPlaces,
+                "nix" => Kind::DisplayLayout,
                 "pov" => Kind::Pov,
                 "vpp" => Kind::Physics,
                 "ini" if !lower.ends_with("altsound.ini") && !lower.contains("pinup") => Kind::TableSettings,
@@ -652,6 +657,13 @@ mod tests {
         assert_eq!(kind("__MACOSX/._x"), None);
         assert_eq!(c.pup_root.as_deref(), Some("afm_113b/"));
         assert_eq!(c.rom_hints(), ["afm_113b"]);
+    }
+
+    #[test]
+    fn a_tables_score_display_layout_is_its_own() {
+        // a VPMU table's, laying out its Stern LCD in VPX's score display
+        let c = analyse(&listing(&["Godzilla Colour and B&W Mod (VPMU) v.1.44.vpx", "Godzilla Colour and B&W Mod (VPMU) v.1.44.nix"]));
+        assert_eq!(c.files.iter().find(|(e, _)| e.path.ends_with(".nix")).map(|(_, k)| *k), Some(Kind::DisplayLayout));
     }
 
     #[test]

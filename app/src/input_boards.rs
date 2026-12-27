@@ -68,7 +68,7 @@ pub fn seen(devices: &[Controller]) -> bool {
 /// The USB devices plugged in now, by vendor and product (Windows' configuration manager: its
 /// present devices under USB, each `USB\VID_xxxx&PID_xxxx\…`).
 #[cfg(windows)]
-fn present_usb() -> Vec<(u16, u16)> {
+pub(crate) fn present_usb() -> Vec<(u16, u16)> {
     #[link(name = "cfgmgr32")]
     unsafe extern "system" {
         fn CM_Get_Device_ID_List_SizeW(len: *mut u32, filter: *const u16, flags: u32) -> u32;
@@ -93,7 +93,7 @@ fn present_usb() -> Vec<(u16, u16)> {
 }
 
 #[cfg(not(windows))]
-fn present_usb() -> Vec<(u16, u16)> {
+pub(crate) fn present_usb() -> Vec<(u16, u16)> {
     Vec::new()
 }
 

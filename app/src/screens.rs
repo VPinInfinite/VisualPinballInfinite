@@ -57,8 +57,17 @@ impl Screen {
 /// Whether the newest VPX found for the library names a screen with its place, as its settings
 /// read it from build 5515 on (`vpi_settings::DISPLAY_IDS_FROM`); set as the library is read.
 static NAMES_PLACES: AtomicBool = AtomicBool::new(false);
+/// The library's tables folder, for every table's own settings file, as the library was read.
+static TABLES: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// Whether the VPX found places a backglass's score display only in its own menu (`OVERLAY_BY_HAND_FROM`).
 static OVERLAY_BY_HAND: AtomicBool = AtomicBool::new(false);
+/// Whether the VPX found turns the cabinet view at 0° to suit its screen (`SUITS_THE_SCREEN_FROM`).
+static SUITS_THE_SCREEN: AtomicBool = AtomicBool::new(false);
+
+/// The first VPX whose cabinet view at 0° turns the table to suit its screen in every view mode
+/// (VPX's f893df6): upright on a portrait screen, a quarter turn on a landscape one; another
+/// rotation as set. Its window mode did so before; its Legacy and Camera modes took 0° as it is.
+pub const SUITS_THE_SCREEN_FROM: [u16; 4] = [10, 9, 0, 7382];
 /// Whether the VPX found has the PinUP add-on that draws the score display where a pack's displays
 /// file places it (`library::pup_displays::FROM_BUILD`).
 static PUP_PLACES: AtomicBool = AtomicBool::new(false);
@@ -87,6 +96,39 @@ pub fn note_vpx(layout: &::library::plan::Layout) {
     NAMES_PLACES.store(names, Ordering::Relaxed);
     OVERLAY_BY_HAND.store(vpx.as_ref().is_some_and(|v| v.version >= [10, 8, 1, OVERLAY_BY_HAND_FROM]), Ordering::Relaxed);
     PUP_PLACES.store(vpx.as_ref().is_some_and(|v| v.version >= [10, 8, 1, ::library::pup_displays::FROM_BUILD]), Ordering::Relaxed);
+    SUITS_THE_SCREEN.store(vpx.as_ref().is_some_and(|v| v.version >= SUITS_THE_SCREEN_FROM), Ordering::Relaxed);
+    *TABLES.lock().unwrap() = Some(layout.tables.clone());
+}
+
+/// Every settings file naming screens: the main settings, every table's own in `tables` and the
+/// screen presets, each as read.
+fn all_entries(tables: Option<&std::path::Path>) -> Vec<Vec<(String, String, String)>> {
+    let mut all = vec![vpi_settings::read_all()];
+    for file in tables.map(table_settings_files).unwrap_or_default().into_iter().chain(preset_files()) {
+        if let Ok(b) = std::fs::read(&file) {
+            all.push(vpi_settings::parse_ini(&String::from_utf8_lossy(&b)));
+        }
+    }
+    all
+}
+
+/// After the page saved `changes`: the monitors at the places they name remembered as the ones
+/// chosen there, by the serial numbers they report (`screen_ids`).
+fn remember_saved(changes: &[Change]) {
+    if !NAMES_PLACES.load(Ordering::Relaxed) {
+        return;
+    }
+    let chosen: Vec<String> = changes
+        .iter()
+        .filter(|c| vpi_settings::DISPLAY_SETTINGS.iter().any(|(s, k)| c.section.eq_ignore_ascii_case(s) && c.name.eq_ignore_ascii_case(k)))
+        .filter_map(|c| c.value.as_deref().map(str::trim))
+        .filter(|v| vpi_settings::split_display_id(v).is_some())
+        .map(str::to_string)
+        .collect();
+    if !chosen.is_empty() {
+        let tables = TABLES.lock().unwrap().clone();
+        crate::screen_ids::remember_chosen(&chosen, &all_entries(tables.as_deref()));
+    }
 }
 
 /// A screen's own name: a second of one name is told apart in our list (`<name> (2)`) and nowhere
@@ -117,13 +159,14 @@ fn names_a_screen(value: &str, screens: &[Screen]) -> bool {
 /// `tables` (`<table>.ini`, where VPX's menu keeps what's changed for one table) and the screen
 /// presets. How many were named again.
 pub fn fit_screen_names(tables: Option<&std::path::Path>) -> Result<usize, String> {
-    fit_screen_names_with(None, tables, false)
+    fit_screen_names_with(None, tables, false, None)
 }
 
 /// As `fit_screen_names`, the screens listed by the player at `player` where one is given; and,
 /// `moved`, those named by a place where no screen of that name is now named again where the one of
-/// that name is (`vpi_settings::moved_display_ids_for`).
-pub(crate) fn fit_screen_names_with(player: Option<&std::path::Path>, tables: Option<&std::path::Path>, moved: bool) -> Result<usize, String> {
+/// that name is (`vpi_settings::moved_display_ids_for`) — or, `ids`, where the monitor remembered
+/// at that place is now, told by its serial number (`screen_ids`), what's remembered following.
+pub(crate) fn fit_screen_names_with(player: Option<&std::path::Path>, tables: Option<&std::path::Path>, moved: bool, ids: Option<&mut crate::screen_ids::Fit>) -> Result<usize, String> {
     if !NAMES_PLACES.load(Ordering::Relaxed) {
         return Ok(0);
     }
@@ -146,23 +189,38 @@ pub(crate) fn fit_screen_names_with(player: Option<&std::path::Path>, tables: Op
         None => screens()?,
     };
     let displays: Vec<Display> = screens.iter().map(|s| Display { name: own_name(s, &screens), ..s.display() }).collect();
-    let changes = fitted_names(&entries, &displays, moved);
+    let mut renamed = Vec::new();
+    let changes = fitted_names(&entries, &displays, moved, ids.as_deref());
+    renamed.extend(renames(&entries, &changes));
     vpi_settings::save(&changes)?;
     let mut count = changes.len();
     for (file, text) in files {
-        count += fit_names_in(&file, &text, &displays, moved)?;
+        count += fit_names_in(&file, &text, &displays, moved, ids.as_deref(), &mut renamed)?;
+    }
+    if let Some(ids) = ids {
+        ids.moved(&renamed);
     }
     Ok(count)
 }
 
 /// The changes naming a settings file's screens as the VPX found names them: each named alone given
-/// its place, and, `moved`, each named by a place it's no longer at given the place it's at now.
-fn fitted_names(entries: &[(String, String, String)], displays: &[Display], moved: bool) -> Vec<Change> {
+/// its place, and, `moved`, each named by a place it's no longer at given the place it's at now —
+/// where its monitor is now, told by its serial number (`ids`), else where the one screen of its
+/// name is.
+fn fitted_names(entries: &[(String, String, String)], displays: &[Display], moved: bool, ids: Option<&crate::screen_ids::Fit>) -> Vec<Change> {
     let mut changes = vpi_settings::display_ids_for(entries, displays);
     if moved {
-        changes.extend(vpi_settings::moved_display_ids_for(entries, displays));
+        let by_id = ids.map(|f| f.changes(entries, displays)).unwrap_or_default();
+        let by_name: Vec<Change> = vpi_settings::moved_display_ids_for(entries, displays).into_iter().filter(|c| !by_id.iter().any(|b| b.section == c.section && b.name == c.name)).collect();
+        changes.extend(by_id);
+        changes.extend(by_name);
     }
     changes
+}
+
+/// Each screen setting's value before `changes` and after.
+fn renames(entries: &[(String, String, String)], changes: &[Change]) -> Vec<(String, String)> {
+    changes.iter().filter_map(|c| Some((vpi_settings::get(entries, &c.section, &c.name)?.trim().to_string(), c.value.clone()?))).collect()
 }
 
 /// Whether settings name a screen alone, as VPX wrote them before build 5515.
@@ -182,9 +240,11 @@ fn names_a_screen_by_place(entries: &[(String, String, String)]) -> bool {
 }
 
 /// A settings file's screens named as the VPX found names them, everything else in it as it was.
-/// How many.
-fn fit_names_in(file: &std::path::Path, text: &str, displays: &[Display], moved: bool) -> Result<usize, String> {
-    let changes = fitted_names(&vpi_settings::parse_ini(text), displays, moved);
+/// How many; each value before and after added to `renamed`.
+fn fit_names_in(file: &std::path::Path, text: &str, displays: &[Display], moved: bool, ids: Option<&crate::screen_ids::Fit>, renamed: &mut Vec<(String, String)>) -> Result<usize, String> {
+    let entries = vpi_settings::parse_ini(text);
+    let changes = fitted_names(&entries, displays, moved, ids);
+    renamed.extend(renames(&entries, &changes));
     if !changes.is_empty() {
         std::fs::write(file, vpi_settings::edit(text, &changes)).map_err(|e| format!("{}: {e}", file.display()))?;
     }
@@ -192,8 +252,9 @@ fn fit_names_in(file: &std::path::Path, text: &str, displays: &[Display], moved:
 }
 
 /// Before a game: a screen the settings VPX reads for it name by a place where no screen is now —
-/// moved when another screen was taken away, or the screens arranged anew — named again where the
-/// one screen of that name is now, in every file naming it (`fit_screen_names_with`'s `moved`): VPX
+/// moved when another screen was taken away, or the screens arranged anew — or where another
+/// monitor is now, by the serial numbers they report (`screen_ids`), named again where its own
+/// monitor is now, else the one screen of that name, in every file naming it (`fit_screen_names_with`'s `moved`): VPX
 /// finds a screen by its name and place exactly, else opens the window on the main screen, over
 /// the table. Windows' own list of where its screens are is looked at first (`screen_places`), so
 /// the player lists the screens by name only where a place named has none. The settings: VPX's
@@ -213,10 +274,16 @@ pub fn fit_moved_before_play(table: &std::path::Path, tables: &std::path::Path, 
     .unwrap_or_default();
     let here = screen_places();
     let away = [&main[..], &own[..], &preset[..]].iter().flat_map(|e| places_named(e)).any(|place| !here.contains(&place));
-    if here.is_empty() || !away {
+    // the monitors by the serial numbers they report: a place the game's settings name whose own
+    // monitor is elsewhere now, two of one model swapped; what's remembered kept to what every
+    // settings file names
+    let all = all_entries(Some(tables));
+    let mut ids = crate::screen_ids::Fit::now(&all.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    let swapped = ids.as_ref().is_some_and(|f| f.any_moved(&[&main[..], &own[..], &preset[..]]));
+    if here.is_empty() || !(away || swapped) {
         return 0;
     }
-    match fit_screen_names_with(None, Some(tables), true) {
+    match fit_screen_names_with(None, Some(tables), true, ids.as_mut()) {
         Ok(n) => {
             if n > 0 {
                 eprintln!("a screen the settings name where it no longer is named again where it is now, in {n} setting(s)");
@@ -389,6 +456,8 @@ pub struct ScreensView {
     /// The VPX found names a screen with its place (build 5515 on), so two screens of one name are
     /// told apart; an earlier one finds the first of that name alone.
     pub names_places: bool,
+    /// The VPX found turns the cabinet view at 0° to suit its screen (`SUITS_THE_SCREEN_FROM`).
+    pub suits_the_screen: bool,
 }
 
 /// VPX's supersampling as the settings have it, VPX's default where they don't or can't be read.
@@ -429,7 +498,7 @@ pub fn load() -> Result<ScreensView, String> {
         })
         .collect();
     let supersampling = supersampling(&entries);
-    Ok(ScreensView { screens, settings, set, missing, file: path.display().to_string(), exists, supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed), names_places: NAMES_PLACES.load(Ordering::Relaxed) })
+    Ok(ScreensView { screens, settings, set, missing, file: path.display().to_string(), exists, supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed), names_places: NAMES_PLACES.load(Ordering::Relaxed), suits_the_screen: SUITS_THE_SCREEN.load(Ordering::Relaxed) })
 }
 
 /// What the settings say, by the player's own rules, its defaults for what they leave out.
@@ -630,7 +699,9 @@ pub fn save(settings: &ScreenSettings) -> Result<(), String> {
     if settings.popup_size != was.popup_size {
         out.push(Change::set("VPI", "AchievementPopupSize", &settings.popup_size));
     }
-    vpi_settings::save(&out)
+    vpi_settings::save(&out)?;
+    remember_saved(&out);
+    Ok(())
 }
 
 fn read_text(path: &std::path::Path) -> String {
@@ -656,7 +727,7 @@ pub fn load_for_table(table: &std::path::Path) -> Result<ScreensView, String> {
     entries.extend(vpi_settings::parse_ini(&read_text(&file)));
     let settings = settings_of(&entries, &screens);
     let supersampling = supersampling(&entries);
-    Ok(ScreensView { screens, settings, set: Vec::new(), missing: BTreeMap::new(), file: file.display().to_string(), exists: file.exists(), supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed), names_places: NAMES_PLACES.load(Ordering::Relaxed) })
+    Ok(ScreensView { screens, settings, set: Vec::new(), missing: BTreeMap::new(), file: file.display().to_string(), exists: file.exists(), supersampling, overlay_by_hand: OVERLAY_BY_HAND.load(Ordering::Relaxed), names_places: NAMES_PLACES.load(Ordering::Relaxed), suits_the_screen: SUITS_THE_SCREEN.load(Ordering::Relaxed) })
 }
 
 /// The page's settings for one table written into its own file, only what differs from what it
@@ -678,7 +749,9 @@ pub fn save_for_table(table: &std::path::Path, settings: &ScreenSettings) -> Res
         return Ok(());
     }
     let new = file.with_extension("ini.new");
-    std::fs::write(&new, after).and_then(|_| std::fs::rename(&new, &file)).map_err(|e| format!("The table's settings couldn't be saved: {e}"))
+    std::fs::write(&new, after).and_then(|_| std::fs::rename(&new, &file)).map_err(|e| format!("The table's settings couldn't be saved: {e}"))?;
+    remember_saved(&changes);
+    Ok(())
 }
 
 /// The screen presets kept, by name.
@@ -704,7 +777,9 @@ pub fn save_preset(name: &str, settings: &ScreenSettings) -> Result<(), String> 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("The presets' folder couldn't be made: {e}"))?;
     }
-    std::fs::write(&path, text).map_err(|e| format!("The preset couldn't be saved: {e}"))
+    std::fs::write(&path, text).map_err(|e| format!("The preset couldn't be saved: {e}"))?;
+    remember_saved(&changes);
+    Ok(())
 }
 
 /// A preset as the page shows it: over the main settings.
@@ -1061,18 +1136,18 @@ mod tests {
         let screen = |name: &str, x| Display { name: name.into(), x, y: 0, width: 100, height: 100, density: 1.0, primary: x == 0, size_cm: None };
         let displays = [screen("Main Screen", 0), screen("Wide Screen", -3440)];
         assert!(names_a_screen_alone(&vpi_settings::parse_ini(text)));
-        assert_eq!(fit_names_in(&file, text, &displays, false).unwrap(), 1);
+        assert_eq!(fit_names_in(&file, text, &displays, false, None, &mut Vec::new()).unwrap(), 1);
         let now = std::fs::read_to_string(&file).unwrap();
         assert_eq!(now, text.replace("BackglassDisplay = Wide Screen\r\n", "BackglassDisplay = Wide Screen [-3440, 0]\r\n"));
         // named so already, or a screen not connected: left as it is
         assert!(!names_a_screen_alone(&vpi_settings::parse_ini(&now)));
-        assert_eq!(fit_names_in(&file, "[Topper]\r\nTopperDisplay = Gone\r\n", &displays, false).unwrap(), 0);
+        assert_eq!(fit_names_in(&file, "[Topper]\r\nTopperDisplay = Gone\r\n", &displays, false, None, &mut Vec::new()).unwrap(), 0);
         // the screen since moved, another taken away from between them: named where it is now, only
         // where it's asked for
         let moved = now.replace("Wide Screen [-3440, 0]", "Wide Screen [-5360, 0]");
         std::fs::write(&file, &moved).unwrap();
-        assert_eq!(fit_names_in(&file, &moved, &displays, false).unwrap(), 0);
-        assert_eq!(fit_names_in(&file, &moved, &displays, true).unwrap(), 1);
+        assert_eq!(fit_names_in(&file, &moved, &displays, false, None, &mut Vec::new()).unwrap(), 0);
+        assert_eq!(fit_names_in(&file, &moved, &displays, true, None, &mut Vec::new()).unwrap(), 1);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
         assert_eq!(places_named(&vpi_settings::parse_ini(&moved)), [(-5360, 0)]);
         let _ = std::fs::remove_dir_all(&dir);

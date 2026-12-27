@@ -33,6 +33,8 @@ getrandom = "0.3"
 flate2 = "1"
 # a media file's size and a wheel's corners (the version and kinds the table library already uses)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# VPinMediaDB's files checked by the MD5 its list gives each (the version the workspace already has)
+md-5 = "0.10.6"
 # the one-click updater: a new version found on GitHub's releases,
 # its signature checked against our public key, and installed
 tauri-plugin-updater = "=2.14.1"

@@ -145,6 +145,8 @@ struct Options {
     displays: bool,
     /// List the sound outputs, then quit.
     sound_outputs: bool,
+    /// A tone on each speaker of this output in turn (empty: the default), for the Sound page.
+    sound_test: Option<String>,
     /// The app's Controls page's live test: the controllers and actions, as they come (`input::input_test`).
     input_test: bool,
     /// Those lists for a program to read (the app's settings pages): JSON.
@@ -195,7 +197,7 @@ struct Options {
     minimized: bool,
 }
 
-const USAGE: &str = "usage: vpi-player <table.vpx> [--vsync | --present immediate|mailbox|vsync|paced] [--max-fps 240] [--view desktop|cabinet|fss] [--size 1600x900] [--fullscreen] [--look classic|vpx] [--msaa off|4|8] [--aa-factor 0.5-2] [--ball-move vpx|intended] [--ao off|static|dynamic] [--motion-blur on|off] [--hdr on|off] [--hdr-dmd on|off] [--post-aa off|fxaa-fast|fxaa|fxaa-quality|nfaa|dlaa|smaa|faaa] [--sharpen off|cas|bilateral-cas] [--still-parts once|every-frame] [--shapes own|export] [--no-script] [--no-readout] [--one-screen] [--dmd-window X,Y,W,H] [--backglass-window X,Y,W,H] [--topper-window X,Y,W,H] [--score-panel auto|no-dmd|off|X,Y,W,H] [--backglass-dmd off|auto|X,Y,W,H] [--show-grill] [--prefer-pup] [--volume 0-100] [--shot picture.png [--at 1000] [--keys 500:1:d,600:1:u] [--video preview.mp4 [--seconds 10] [--video-sound]] [--crop playfield]] [--quit-after ms] [--record game.vpireplay]\n       vpi-player --displays [--json]\n       vpi-player --sound-outputs [--json]\n       vpi-player --input-test";
+const USAGE: &str = "usage: vpi-player <table.vpx> [--vsync | --present immediate|mailbox|vsync|paced] [--max-fps 240] [--view desktop|cabinet|fss] [--size 1600x900] [--fullscreen] [--look classic|vpx] [--msaa off|4|8] [--aa-factor 0.5-2] [--ball-move vpx|intended] [--ao off|static|dynamic] [--motion-blur on|off] [--hdr on|off] [--hdr-dmd on|off] [--post-aa off|fxaa-fast|fxaa|fxaa-quality|nfaa|dlaa|smaa|faaa] [--sharpen off|cas|bilateral-cas] [--still-parts once|every-frame] [--shapes own|export] [--no-script] [--no-readout] [--one-screen] [--dmd-window X,Y,W,H] [--backglass-window X,Y,W,H] [--topper-window X,Y,W,H] [--score-panel auto|no-dmd|off|X,Y,W,H] [--backglass-dmd off|auto|X,Y,W,H] [--show-grill] [--prefer-pup] [--volume 0-100] [--shot picture.png [--at 1000] [--keys 500:1:d,600:1:u] [--video preview.mp4 [--seconds 10] [--video-sound]] [--crop playfield]] [--quit-after ms] [--record game.vpireplay]\n       vpi-player --displays [--json]\n       vpi-player --sound-outputs [--json]\n       vpi-player --sound-test <output>\n       vpi-player --input-test";
 
 /// The frame-rate limit unless `--max-fps` says otherwise: above the 60–165 Hz of cabinets' and
 /// desktops' screens.
@@ -319,6 +321,7 @@ fn parse_args() -> Result<Options, String> {
         prefer_pup: false,
         displays: false,
         sound_outputs: false,
+        sound_test: None,
         input_test: false,
         json: false,
         volume: None,
@@ -529,6 +532,7 @@ fn parse_args() -> Result<Options, String> {
             }
             "--displays" => o.displays = true,
             "--sound-outputs" => o.sound_outputs = true,
+            "--sound-test" => o.sound_test = Some(args.next().unwrap_or_default()),
             "--input-test" => o.input_test = true,
             "--json" => o.json = true,
             "--max-fps" => {
@@ -543,7 +547,7 @@ fn parse_args() -> Result<Options, String> {
             s => table = Some(PathBuf::from(s)),
         }
     }
-    if o.displays || o.sound_outputs {
+    if o.displays || o.sound_outputs || o.sound_test.is_some() {
         return Ok(o);
     }
     if o.input_test {
@@ -920,6 +924,8 @@ fn main() -> ExitCode {
         list_displays(o.json)
     } else if o.sound_outputs {
         list_sound_outputs(o.json)
+    } else if let Some(name) = &o.sound_test {
+        test_sound(name)
     } else if o.input_test {
         // SAFETY: the main thread, before anything else starts SDL
         unsafe { player::input::input_test(&o.settings) }
@@ -938,6 +944,25 @@ fn main() -> ExitCode {
 /// The sound outputs, by the names the settings take (VPX's `[Player]` `SoundDevice` for the
 /// playfield's sound, `SoundDeviceBG` for the backglass's); with `--json`, for the app's settings
 /// pages: each output's name and channels, and the default output's name and channels.
+/// A tone on each speaker of an output in turn (an empty name: the default), each one told as it
+/// plays as a line of JSON, `{"speaker":n,"name":"Front left","of":6}`, for the app's Sound page.
+fn test_sound(name: &str) -> Result<(), String> {
+    // SAFETY: SDL is used from this thread only, and released before returning
+    unsafe {
+        if !SDL_Init(SDL_INIT_AUDIO) {
+            return Err(format!("start SDL: {}", sdl_error()));
+        }
+        let of = player::audio::output_channels(Some(name).filter(|n| !n.is_empty())).unwrap_or(2);
+        let done = player::audio::test_speakers(Some(name).filter(|n| !n.is_empty()), &mut |n, speaker| {
+            println!("{}", serde_json::json!({ "speaker": n, "name": speaker, "of": of }));
+            use std::io::Write as _;
+            let _ = std::io::stdout().flush();
+        });
+        SDL_Quit();
+        done
+    }
+}
+
 fn list_sound_outputs(json: bool) -> Result<(), String> {
     // SAFETY: SDL is used from this thread only, and released before returning
     unsafe {

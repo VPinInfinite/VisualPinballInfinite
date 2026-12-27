@@ -137,7 +137,10 @@
     return () => off.then((u) => u());
   });
   async function chooseVpx() {
-    const folder = await invoke('pick_folder', { title: 'VPX’s folder', start: vpx?.found?.program ?? null }).catch((e) => notice(String(e), { kind: 'problem' }));
+    const folder = await invoke('pick_folder', { title: 'VPX’s folder', start: vpx?.found?.program ?? null }).catch((e) => {
+      notice(String(e), { kind: 'problem' });
+      return null;
+    });
     if (!folder) return;
     try {
       await invoke('vpx_set_folder', { folder });
@@ -178,6 +181,23 @@
   onDestroy(() => {
     if (browser.web?.from === 'fp') closeWeb();
   });
+  // its folder chosen in Windows' picker, where the one found isn't yours: kept over it, the library
+  // read again with that install's tables
+  async function chooseFp() {
+    const folder = await invoke('pick_folder', { title: 'Future Pinball’s folder', start: fp?.folder ?? null }).catch((e) => {
+      notice(String(e), { kind: 'problem' });
+      return null;
+    });
+    if (!folder) return;
+    try {
+      fp = await invoke('fp_set_folder', { folder });
+      app.fp = fp;
+      fpProblem = '';
+      notice(`Future Pinball’s folder kept: ${fp.folder}. Its tables are read again.`, { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
 
   // Pinball FX as the app finds it, through Steam — Steam's own record of itself, its libraries, the
   // game's install there — its tables added by the player, each played through Steam; where it isn't
@@ -189,6 +209,50 @@
   }
   onMount(readFx);
   const fxCount = $derived(app.tables.filter((t) => t.format === 'fx').length);
+
+  // VPMU, VPX's add-on for the machines PinMAME doesn't run: where it is in the library's VPX, its
+  // sets and the library's tables made for it; Get VPMU (and Update, where a newer release is out),
+  // its sets made from the player's own game software, its own window
+  let vpmu = $state(null);
+  let vpmuLatest = $state(null);
+  let vpmuBusy = $state(false);
+  const readVpmu = () => invoke('vpmu_state').then((s) => (vpmu = s)).catch(() => {});
+  // its newest release asked of GitHub only where it's installed, for Update
+  onMount(() =>
+    readVpmu().then(() => {
+      if (vpmu?.version) invoke('vpmu_latest').then((v) => (vpmuLatest = v)).catch(() => {});
+    }),
+  );
+  const newerVpmu = (latest, installed) => {
+    const nums = (v) => String(v).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const [a, b] = [nums(latest), nums(installed)];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    return false;
+  };
+  async function getVpmu() {
+    vpmuBusy = true;
+    try {
+      const v = await invoke('vpmu_get');
+      notice(`VPMU ${v} is in VPX, turned on: tables made for it play once their sets are made.`, { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+    vpmuBusy = false;
+    readVpmu();
+  }
+  async function makeVpmuSets(folder) {
+    try {
+      if (await invoke('vpmu_build', { folder })) notice('VPMU is making the sets from your game software: the bar at the top shows how it goes.', { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
+  const openVpmu = () => invoke('vpmu_open').catch((e) => notice(String(e), { kind: 'problem' }));
+  $effect(() => {
+    // read again as the library changes (a set made, VPMU put in)
+    void app.tables;
+    readVpmu();
+  });
 
   // SPIKE 2 VPX as the app finds it — where its installer put it — and the library's tables it has
   // prepared; where it isn't found, its releases' page in the user's browser, looked for again once
@@ -253,7 +317,10 @@
     setBam(name, SIDES[e.code] ?? e.keyCode);
   }
   async function chooseBamFolder(f) {
-    const folder = await invoke('pick_folder', { title: f.label, start: f.shown ?? null }).catch((e) => notice(String(e), { kind: 'problem' }));
+    const folder = await invoke('pick_folder', { title: f.label, start: f.shown ?? null }).catch((e) => {
+      notice(String(e), { kind: 'problem' });
+      return null;
+    });
     if (folder) setBam(f.name, null, folder);
   }
 
@@ -367,11 +434,15 @@
           <span class="fpath" title={fp.folder}>{fp.folder}</span>
           {#if fp.bam}<span class="ok">With BAM</span>{:else}<span class="none">Without BAM</span>{/if}
         </div>
+        <div class="row">
+          <button type="button" class="btn small" onclick={chooseFp}><Icon name="folder" size={14} />Choose Future Pinball’s folder…</button>
+        </div>
         <p class="what">{fp.tables === 1 ? 'Its table is' : `Its ${fp.tables} tables are`} in your library beside VPX’s, tagged FP, each played in Future Pinball{fp.bam ? ' through BAM, as other front ends play them' : ''}. The pages tagged VPX + FP set its games too: Screens, Sound’s outputs, Controls. BAM’s own options are in its menu during a game: press Q or ~.</p>
       {:else}
-        <p class="what">Future Pinball isn’t found on this PC: the app looks beside VPX’s folder (as the Baller Installer puts it), where its installer puts it, and where the settings name it. Its tables play in Future Pinball itself, the app their front end; it isn’t part of the app.</p>
+        <p class="what">Future Pinball isn’t found on this PC: the app looks beside VPX’s folder (as the Baller Installer puts it), where its installer puts it, and where the settings name it. Installed somewhere else? Choose its folder. Its tables play in Future Pinball itself, the app their front end; it isn’t part of the app.</p>
         <div class="row">
           <button type="button" class="btn small" onclick={() => openWeb(BAM_DOWNLOADS, null, 'fp')}><Icon name="download" size={14} />Get Future Pinball with BAM</button>
+          <button type="button" class="btn small ghost" onclick={chooseFp}><Icon name="folder" size={14} />Choose its folder…</button>
           <button type="button" class="btn small ghost" onclick={() => openWeb(FP_SITE, null, 'fp')}>Future Pinball’s site</button>
           <button type="button" class="btn small ghost" onclick={readFp}><Icon name="refresh" size={14} />Look again</button>
         </div>
@@ -444,6 +515,38 @@
     </div>
   </section>
 
+  <section class="part" aria-labelledby="lib-vpmu">
+    <h2 id="lib-vpmu" class="partname">VPMU</h2>
+    <div class="block">
+      <h3 class="section-title">Where it is</h3>
+      {#if !vpmu}
+        <p class="what" data-loading>Looking…</p>
+      {:else if !vpmu.vpx}
+        <p class="what">VPMU runs in VPX 10.9 or newer: get VPX first, above.</p>
+      {:else if vpmu.version}
+        <div class="folder">
+          <span class="flabel">VPMU</span>
+          <span class="fpath" title={vpmu.folder}>{vpmu.folder}</span>
+          <span class="ok">{vpmu.version}</span>
+        </div>
+        {#if !vpmu.enabled}<p class="what warn">VPX’s settings have it turned off: Get VPMU again turns it on.</p>{/if}
+        <p class="what">{vpmu.sets ? `${vpmu.ready} of the ${vpmu.sets} sets it runs are made here` : 'Its app, which lists its sets, isn’t on this PC: Get VPMU again brings it'}{vpmu.tables ? `; ${vpmu.tablesReady} of your ${vpmu.tables} ${vpmu.tables === 1 ? 'table' : 'tables'} made for it ${vpmu.tablesReady === 1 ? 'has its set' : 'have their sets'}, tagged VPMU` : '; no table in your library is made for it yet'}. A set is made from your own game software — a Stern card’s image, for a SPIKE 2 game — by VPMU itself, in a minute or so.</p>
+        <div class="row">
+          <button type="button" class="btn small" disabled={!vpmu.app} onclick={() => makeVpmuSets(true)}>Make sets from a folder…</button>
+          <button type="button" class="btn small ghost" disabled={!vpmu.app} onclick={() => makeVpmuSets(false)}>From one file…</button>
+          <button type="button" class="btn small ghost" disabled={!vpmu.app} onclick={openVpmu}>Open VPMU</button>
+          {#if vpmuLatest && newerVpmu(vpmuLatest, vpmu.version)}<button type="button" class="btn small ghost" disabled={vpmuBusy} onclick={getVpmu}><Icon name="download" size={14} />{vpmuBusy ? 'Getting it…' : `Update to ${vpmuLatest}`}</button>{/if}
+        </div>
+      {:else}
+        <p class="what">VPMU isn’t in VPX yet. It’s an add-on for VPX that runs the machines PinMAME doesn’t — Stern’s SPIKE 2 games, Chicago Gaming’s remakes, and newer machines from Spooky, American Pinball and others — inside VPX, for tables made for it. Each machine plays from a set VPMU makes from your own game software. It isn’t part of the app: Get VPMU fetches it from its makers’ page on GitHub, checks it, and puts it in VPX.</p>
+        <div class="row">
+          <button type="button" class="btn small" disabled={vpmuBusy} onclick={getVpmu}><Icon name="download" size={14} />{vpmuBusy ? 'Getting it…' : 'Get VPMU'}</button>
+          <button type="button" class="btn small ghost" onclick={() => openLink(vpmu.page)}>Its page</button>
+        </div>
+      {/if}
+    </div>
+  </section>
+
   <section class="part" aria-labelledby="lib-spike2">
     <h2 id="lib-spike2" class="partname">SPIKE 2 VPX</h2>
     <div class="block">
@@ -456,8 +559,20 @@
           <span class="fpath" title={spike2.folder}>{spike2.folder}</span>
           {#if spike2.version}<span class="ok">{spike2.version}</span>{/if}
         </div>
-        {#if spike2.tables}
-          <p class="what">{spike2.tables === 1 ? 'One table in your library is' : `${spike2.tables} tables in your library are`} prepared for it, tagged SPIKE 2, {spike2.paired === spike2.tables ? (spike2.tables === 1 ? 'paired with its Stern card' : 'each paired with its Stern card') : `${spike2.paired} of them paired with ${spike2.paired === 1 ? 'its' : 'their'} Stern card`}. PLAY plays them through it, as its own settings have them: its sound and VR, set in its own window; Stern’s screen as below.</p>
+        {#if spike2.vpmu}
+          <!-- its 1.0 and newer: tables made for VPMU, paired with the player's card or its set -->
+          {#if spike2.paired}
+            <p class="what">{spike2.paired} of your {spike2.tables} {spike2.tables === 1 ? 'table' : 'tables'} made for VPMU {spike2.paired === 1 ? 'is' : 'are'} paired with {spike2.paired === 1 ? 'its' : 'their'} game in it. Choose SPIKE 2 VPX in Play this table with, on a table’s page, and PLAY plays it through it, tagged SPIKE 2, as its own settings have it: the set made from your card, the Stern LCD (below), a cabinet’s lights from the game, VR.</p>
+          {:else if spike2.tables}
+            <p class="what">None of your {spike2.tables} {spike2.tables === 1 ? 'table' : 'tables'} made for VPMU is paired with its game in it yet. On a table’s page, choose SPIKE 2 VPX in Play this table with: it pairs the table with its VPMU set, where that’s made, else with your Stern card, from which it makes the set. Without it, the tables play in VPX through VPMU, as every table plays.</p>
+          {:else}
+            <p class="what">No table in your library is made for VPMU yet: SPIKE 2 VPX plays those. VPS lists them, among a game’s Table files.</p>
+          {/if}
+          {#if spike2.older}
+            <p class="what warn">{spike2.older === 1 ? 'One table' : `${spike2.older} tables`} prepared by SPIKE 2 VPX before its 1.0 no longer {spike2.older === 1 ? 'plays' : 'play'} in it: the game’s table made for VPMU does.</p>
+          {/if}
+        {:else if spike2.tables}
+          <p class="what">{spike2.tables === 1 ? 'One table in your library is' : `${spike2.tables} tables in your library are`} prepared for it, tagged SPIKE 2, {spike2.paired === spike2.tables ? (spike2.tables === 1 ? 'paired with its Stern card' : 'each paired with its Stern card') : `${spike2.paired} of them paired with ${spike2.paired === 1 ? 'its' : 'their'} Stern card`}. PLAY plays them through it, as its own settings have them: its sound and VR, set in its own window; Stern’s screen as below. Its 1.0 and newer play tables made for VPMU in their place: its download page has it.</p>
         {:else}
           <p class="what">No table in your library is prepared for it yet. On the page of a table it supports, choose SPIKE 2 VPX in Play this table with, then your Stern card (its download’s zip, or its image): the copy it makes of the table is a build of its own, and plays from here.</p>
         {/if}
@@ -476,12 +591,12 @@
           <button type="button" class="btn small ghost" onclick={readSpike2}><Icon name="refresh" size={14} />Look again</button>
         </div>
       {:else}
-        <p class="what">SPIKE 2 VPX isn’t found on this PC. It plays Stern’s SPIKE 2 games in VPX, running the game’s own program beside VPX from your own copy of the game’s card; the app is its front end. It isn’t part of the app.</p>
+        <p class="what">SPIKE 2 VPX isn’t found on this PC. It plays Stern’s SPIKE 2 games in VPX through VPMU, pairing a table made for VPMU with your own copy of the game’s card or its VPMU set: it makes the set from the card, places the Stern LCD and lights a cabinet’s toys from the game. The app is its front end. It isn’t part of the app, nor needed: without it, those tables play in VPX through VPMU.</p>
         <div class="row">
           <button type="button" class="btn small" onclick={() => openLink(spike2.downloads)}><Icon name="download" size={14} />Its download page</button>
           <button type="button" class="btn small ghost" onclick={readSpike2}><Icon name="refresh" size={14} />Look again</button>
         </div>
-        <p class="what">Its installer asks for administrator rights and sets up WSL 2, Windows’ own Linux, which may want a restart. SPIKE 2 VPX is its makers’ own, free, installed by you.</p>
+        <p class="what">Its installer needs no administrator rights. It isn’t signed: its release page gives its checksum, to check before you run it. SPIKE 2 VPX is its makers’ own, free, installed by you.</p>
       {/if}
     </div>
     {#if spike2?.folder}
@@ -615,6 +730,11 @@
           </label>
         {/each}
       </div>
+    </div>
+    <div class="block">
+      <h3 class="section-title">Your Downloads folder</h3>
+      <label class="check"><input type="checkbox" checked={app.prefs.watchDownloads !== false} onchange={(e) => set('watchDownloads', e.currentTarget.checked)} />Offer what you download for your tables</label>
+      <p class="what">On, a table, backglass, PinUP pack, AltSound pack, coloring or ROM you download in your own browser shows under “to import” in the top bar, as the VPS browser’s downloads do. Imported or put aside, it stays in your Downloads folder and isn’t offered again.</p>
     </div>
     <FolderLayout />
     <div class="block">

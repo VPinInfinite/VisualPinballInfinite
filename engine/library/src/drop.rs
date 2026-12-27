@@ -366,7 +366,7 @@ pub struct Download {
 }
 
 /// The kinds of file that are a table's own, named for it.
-const COMPANIONS: [Kind; 6] = [Kind::Backglass, Kind::Pov, Kind::Physics, Kind::TableSettings, Kind::Script, Kind::BackglassPlaces];
+const COMPANIONS: [Kind; 7] = [Kind::Backglass, Kind::Pov, Kind::Physics, Kind::TableSettings, Kind::Script, Kind::BackglassPlaces, Kind::DisplayLayout];
 
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -696,6 +696,7 @@ pub fn kind_key(kind: Kind) -> &'static str {
         Kind::FuturePinball => "futurePinball",
         Kind::Backglass => "backglass",
         Kind::BackglassPlaces => "backglassPlaces",
+        Kind::DisplayLayout => "displayLayout",
         Kind::Pov => "pov",
         Kind::Physics => "physics",
         Kind::TableSettings => "tableSettings",
@@ -1196,7 +1197,7 @@ fn beside_future_pinball_table(steps: &mut [Step], layout: &Layout, stem: &str) 
                 s.to = tables.as_ref().zip(s.to.as_deref().and_then(Path::file_name)).map(|(t, n)| t.join(n));
                 s.note = Some(if tables.is_some() { "to read, kept beside its Future Pinball table".into() } else { missing.clone() });
             }
-            Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::TablePicture => {
+            Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::DisplayLayout | Kind::TablePicture => {
                 s.to = None;
                 s.note = Some("a VPX table's file: this table plays in Future Pinball".into());
             }

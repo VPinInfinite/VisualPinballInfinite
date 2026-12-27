@@ -76,6 +76,8 @@ fn source(st: &State, t: &Table, pick: &str) -> Option<From> {
         Some(From::Vps(st.vps_pictures.get(id)?.clone()))
     } else if let Some(kind) = pick.strip_prefix("ours:") {
         Some(From::File(crate::own_pictures::made(&t.id, kind)?.0))
+    } else if let Some(name) = pick.strip_prefix("mdb:") {
+        Some(From::File(crate::mediadb::file(t.on_vps.game.as_deref().filter(|_| t.on_vps.sure)?, name)?))
     } else if let Some(file) = pick.strip_prefix("file:") {
         Some(From::File(t.holds.media.iter().find(|x| x.path.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == file))?.path.clone()))
     } else {
@@ -145,6 +147,7 @@ pub fn plan(st: &State) -> Vec<(String, &'static str, usize)> {
             let from = match &j.from {
                 _ if j.pick.starts_with("vps:") => "VPS",
                 _ if j.pick.starts_with("ours:") => "ours",
+                _ if j.pick.starts_with("mdb:") => "VPinMediaDB",
                 From::File(p) => t.holds.media.iter().find(|m| &m.path == p).map_or("Popper", |m| m.from.key()),
                 From::Vps(_) => "VPS",
             };
@@ -295,6 +298,28 @@ pub fn after(app: &AppHandle, id: &str, kind: Option<&str>, always: bool) -> std
         run(&app, jobs, &mut done);
         if let Err(e) = done.said() {
             eprintln!("PinUP Popper's media: {e}");
+        }
+        crate::library::start(app);
+        done
+    })
+}
+
+/// `after` for many tables at once, each one's chosen of each kind, in one run: the library read
+/// again once, after it.
+pub fn after_many(app: &AppHandle, ids: &[String]) -> std::thread::JoinHandle<Done> {
+    let jobs: Vec<Job> = {
+        let shared = app.state::<Shared>();
+        let st = shared.0.lock().unwrap();
+        if on(&st) || fronts_on(&st) { st.tables.iter().filter(|t| ids.contains(&t.id)).flat_map(|t| jobs(&st, t, None, false)).collect() } else { Vec::new() }
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut done = Done::default();
+        if !jobs.is_empty() {
+            run(&app, jobs, &mut done);
+            if let Err(e) = done.said() {
+                eprintln!("PinUP Popper's media: {e}");
+            }
         }
         crate::library::start(app);
         done

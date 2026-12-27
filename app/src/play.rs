@@ -312,7 +312,7 @@ fn now_ms() -> i64 {
 /// asked for (`app_menu`). Played in VR (`vr`, or VPX's switch always on): VPX's VR switched on for
 /// the game, its sharpening off (it draws a line in the headset); and wherever VPX may play it in
 /// VR, the headset's resolution kept for the VR program it plays with (`vr::res_factor_change`).
-fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, recording: Option<&Path>, app_menu: bool, vr: bool, vr_room: bool) -> Vec<Change> {
+fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, pup_pack: Option<&Path>, preset: Option<&str>, recording: Option<&Path>, app_menu: bool, vr: bool, vr_room: bool, vpmu: bool) -> Vec<Change> {
     let main = vpi_settings::read_all();
     let mut changes = Vec::new();
     if !vpx.has_addons() {
@@ -400,8 +400,22 @@ fn run_changes(vpx: &::library::vpx::Vpx, table: &Path, preset: Option<&str>, re
     // VPX's DOF add-on with no configuration of toys where it reads one fires none, and its search
     // for a cabinet's boards, which VPX waits on each time a game is told to it, can hold VPX up and
     // stop it on some PCs: left out of the game, the user's own settings as they are
-    if vpi_settings::get(&main, "Plugin.DOF", "Enable").and_then(vpi_settings::vpx_bool) == Some(true) && !crate::dof_config::vpx_finds_one(&main, vpi_settings::vpx_prefs_folder_for(vpx.version), table, vpx.program.parent()) {
+    if vpi_settings::get(&main, "Plugin.DOF", "Enable").and_then(vpi_settings::vpx_bool) == Some(true) && !crate::dof_config::vpx_finds_one(&main, vpi_settings::vpx_prefs_folder_for(vpx.version), table, vpx.program.parent(), vpx.version) {
         changes.push(Change::set("Plugin.DOF", "Enable", 0));
+    }
+    // a table whose machine runs in VPMU: its add-on on for the game where VPX's settings have it off
+    if vpmu && !::library::vpmu::enabled(&main) {
+        changes.push(Change::set(::library::vpmu::SECTION, "Enable", 1));
+    }
+    // the table's PinUP pack placing its score display over the pack's backglass, which VPX's PinUP
+    // add-on draws only from a dot display: a machine that shows its scores on digits given one by
+    // VPX's AlphaDMD add-on, which draws the digits as dots; a machine with a dot display of its own
+    // unchanged, as AlphaDMD makes one only from digits
+    if let Some(pack) = pup_pack
+        && vpi_settings::get(&main, "Plugin.AlphaDMD", "Enable").and_then(vpi_settings::vpx_bool) != Some(true)
+        && crate::pup_displays::places_score(table, pack)
+    {
+        changes.push(Change::set("Plugin.AlphaDMD", "Enable", 1));
     }
     if let Some(folder) = recording {
         let on = vpi_settings::get(&main, "Plugin.DMDUtil", "Enable").and_then(vpi_settings::vpx_bool).unwrap_or(false);
@@ -668,15 +682,28 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             _ => Err("That's for VPX's tables, and this one plays in Future Pinball.".into()),
         };
     }
-    // a table SPIKE 2 VPX has prepared: played through its own launcher, with the card it pairs
-    // with it, as its own settings have it (in VR where its Enable VR is ticked)
-    let spike2 = shared.0.lock().unwrap().tables.iter().find(|t| t.id == id && t.read.spike2).map(|t| t.path.clone());
-    if let Some(path) = spike2 {
-        return match run {
-            Run::Play(_) => crate::spike2::play_table(app, id, &path),
-            Run::Vr => Err("SPIKE 2 VPX plays its games in VR itself: tick Enable VR beside Play in its Games, then play it here.".into()),
-            _ => Err("That's for tables VPX plays by itself, and this one plays through SPIKE 2 VPX.".into()),
-        };
+    // a table SPIKE 2 VPX plays, through its own launcher with the card it pairs with it, as its own
+    // settings have it: one it prepared (before its 1.0), played through it alone (in VR where its
+    // Enable VR is ticked); one made for VPMU the player chose to play through it, a game through it
+    // (in VR where asked, its launcher's own switch), the rest in VPX as any table
+    let spike2 = {
+        let st = shared.0.lock().unwrap();
+        st.tables.iter().find(|t| t.id == id).and_then(|t| {
+            if t.read.spike2 {
+                Some((t.path.clone(), false))
+            } else if t.read.vpmu && st.user.through_spike2.contains(&library::key(&t.path)) {
+                Some((t.path.clone(), true))
+            } else {
+                None
+            }
+        })
+    };
+    match (spike2, &run) {
+        (Some((path, _)), Run::Play(_)) => return crate::spike2::play_table(app, id, &path, false),
+        (Some((path, true)), Run::Vr) => return crate::spike2::play_table(app, id, &path, true),
+        (Some((_, false)), Run::Vr) => return Err("SPIKE 2 VPX plays its games in VR itself: tick Enable VR beside Play in its Games, then play it here.".into()),
+        (Some((_, false)), _) => return Err("That's for tables VPX plays by itself, and this one plays through SPIKE 2 VPX.".into()),
+        _ => {}
     }
     // the ROM its script asks for not here, and another of its machine that is: that one played
     if let Some((from, to)) = crate::library::use_usable_rom(app, id) {
@@ -707,6 +734,33 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         _ => vpx_to_play(layout.as_ref())?,
     };
     let prefs = ::library::vpx::prefs_override();
+    // a table whose machine runs in VPMU: VPMU in the VPX that plays it and its set made, else
+    // refused in words before anything's set for the game
+    let vpmu_of = |st: &crate::library::State| {
+        st.tables.iter().find(|t| t.id == id && t.read.vpmu).map(|t| {
+            let set = t.holds.rom_set.clone();
+            let made = match set.as_deref().and_then(|s| st.vpmu_sets.get(&s.to_lowercase())) {
+                Some(listed) => listed.state == ::library::vpmu::State::Ready,
+                None => t.holds.rom.is_some(),
+            };
+            (library::view(st, t).name, set, made)
+        })
+    };
+    let mut found = vpmu_of(&shared.0.lock().unwrap());
+    // a set made since VPMU's list was asked for, in its own window or SPIKE 2 VPX's: asked again
+    if found.as_ref().is_some_and(|(_, _, made)| !made) && ::library::vpmu::plugin_for(&vpx).is_some() {
+        crate::vpmu::refresh_now(app);
+        found = vpmu_of(&shared.0.lock().unwrap());
+    }
+    let vpmu_table = match found {
+        Some((name, set, made)) => {
+            if let Some(problem) = crate::vpmu::problem(&vpx, &name, set.as_deref(), made) {
+                return Err(problem);
+            }
+            true
+        }
+        None => false,
+    };
     let (path, name, at, rom, saved_under, achievements, rom_only, pup_pack, vr_room, colour_folder) = {
         let mut st = shared.0.lock().unwrap();
         if st.playing.is_some() {
@@ -722,7 +776,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             Run::TryPack(asked) => Some(asked.clone()),
             Run::TryLayout(_) => None,
         };
-        let (path, name, rom, saved_under) = (t.path.clone(), t.stem.clone(), t.holds.rom_set.clone(), t.read.saved_under.clone());
+        // a machine VPMU runs is none of PinMAME's: no machine memory, first start or coloring of PinMAME's for it
+        let (path, name, rom, saved_under) = (t.path.clone(), t.stem.clone(), t.holds.rom_set.clone().filter(|_| !t.read.vpmu), t.read.saved_under.clone());
         // its PinUP pack, for its VR layout in a game in VR; whether it brings a VR room of its own
         let pup_pack = t.holds.pup_pack.clone();
         let vr_room = matches!(crate::builds::made_for(&st, t).key(), "vr" | "hybrid");
@@ -764,6 +819,16 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         {
             crate::colouring::unpack_before_play(folder);
         }
+        // a screen the settings name where it no longer is — its own moved there, or another monitor
+        // of its model there now — named again where it is now, as VPX would otherwise open its
+        // window on the main screen, over the table, or on the other monitor; before B2S Server's
+        // screen file, which follows the places
+        if prefs.is_none()
+            && vpx.has_addons()
+            && let Some(l) = &layout
+        {
+            crate::screens::fit_moved_before_play(&path, &l.tables, preset);
+        }
         // B2S Server's own screen file as the screens have it, where B2S Server shows the backglasses
         crate::b2s_screen::before_play(&vpx, layout.as_ref().map(|l| l.tables.as_path()));
         // PinUP Player's screens on Windows' screens, where it shows a pack rather than VPX's add-on
@@ -793,14 +858,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             // layout in VPX's settings before VPX reads them
             if vpx.has_addons() {
                 crate::input_boards::before_play();
-            }
-            // a screen the settings name where it no longer is, its own moved there: named again
-            // where it is now, as VPX would otherwise open its window on the main screen, over the
-            // table
-            if vpx.has_addons()
-                && let Some(l) = &layout
-            {
-                crate::screens::fit_moved_before_play(&path, &l.tables, preset);
+                // a PIN2DMD plugged in for the first time: VPX's DMD add-on set up to show on it
+                crate::dmd_panels::before_play();
             }
         }
         // the settings the VPX that plays reads: 10.8.1's, kept by the settings pages, or 10.8.0's own
@@ -810,7 +869,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
         // a recording made where VPX starts, a folder of its own
         let folder = if recording.is_some() { Some(run_folder("vpx-recording")?) } else { None };
         // VPX's settings for this game alone, where a preset, a recording or Play Hardcore changes them
-        let mut changes = run_changes(&vpx, &path, preset, folder.as_deref(), crate::pause_menu::ours(&app), matches!(run, Run::Vr), vr_room);
+        let mut changes = run_changes(&vpx, &path, pup_pack.as_deref(), preset, folder.as_deref(), crate::pause_menu::ours(app), matches!(run, Run::Vr), vr_room, vpmu_table);
         changes.extend(hardcore_changes);
         let ini = if changes.is_empty() {
             None
@@ -940,7 +999,7 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             }
             // the app's own pause menu, where it's asked for: our add-on keeps VPX's menu key for it;
             // in 10.8.0, which takes no add-on, the app watches the key and button itself
-            let played = crate::pause_menu::Played { settings: ini.clone(), table_settings: table_ini.clone().unwrap_or_else(|| path.with_extension("ini")), table: path.clone() };
+            let played = crate::pause_menu::Played { settings: ini.clone(), table_settings: table_ini.clone().unwrap_or_else(|| path.with_extension("ini")), table: path.clone(), vpx: Some(vpx.version) };
             // a game VPX may play in a headset: VPX's own menu, which works there, the app's on
             // the desktop out of sight
             let vpx_settings_now = vpi_settings::parse_ini(&::library::vpx::settings_text(&vpx));
@@ -995,6 +1054,8 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
             // VPX start without the libraries it loads, Windows naming none of them; nor does a
             // machine's table without the VPinMAME that plays it: said here, VPX not started
             let path_given = ::library::vpx::runtime_path().or_else(|| std::env::var_os("PATH"));
+            // when the game began: VPX's log read after it only where this game wrote it
+            let began = std::time::SystemTime::now();
             let mut asw_off = false;
             let missing = ::library::vpx::missing_said(&vpx, &::library::vpx::missing_libraries(&vpx.program, path_given.as_deref()));
             // VPX's standalone build carries its own VBScript
@@ -1145,7 +1206,9 @@ fn start(app: &AppHandle, id: &str, preset: Option<&str>, stay: bool, run: Run) 
                 let _ = w.unminimize();
             }
             crate::main_window::focus(&app);
-            let log = ::library::vpx::log_file(&vpx, prefs.as_deref()).filter(|l| l.is_file());
+            // VPX's log as this game left it: none where VPX's log is off, which leaves the one from a
+            // game before as it was
+            let log = ::library::vpx::log_file(&vpx, prefs.as_deref()).filter(|l| l.is_file()).filter(|l| std::fs::metadata(l).and_then(|m| m.modified()).is_ok_and(|m| m + std::time::Duration::from_secs(2) >= began));
             let log_text = log.as_deref().and_then(|l| std::fs::read(l).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
             // stopped by Windows as it loaded its files: why, said
             let problem = code.and_then(::library::vpx::stopped_loading);

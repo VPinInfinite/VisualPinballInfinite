@@ -437,6 +437,66 @@ pub fn plain_version(version: &str) -> String {
     parts.concat()
 }
 
+/// The version a table file's name gives ("… VPW 2.1", "… v1.0.3"), cleaned as the matcher cleans
+/// it, where it gives one.
+pub fn name_version(file_name: &str) -> Option<String> {
+    let v = parse_filename(file_name).version?.replace('_', ".").to_lowercase().trim().to_string();
+    let v = v.trim_start_matches(['v', 'r', '.']).to_string();
+    (!v.is_empty()).then_some(v)
+}
+
+/// Whether `theirs` is a later version than `ours`, number by number ("2.1.1" after "2.1", "1.10"
+/// after "1.9"), a number after the first written with a leading zero taken digit by digit as
+/// `plain_version` takes it ("1.02" as "1.0.2", before "1.1"); false where either holds no number,
+/// as nothing can be told, and for one version written two ways ("1.02" and "1.0.2").
+pub fn later_version(theirs: &str, ours: &str) -> bool {
+    if plain_version(theirs) == plain_version(ours) {
+        return false;
+    }
+    let (a, b) = (version_numbers(&clean_version(theirs)), version_numbers(&clean_version(ours)));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    for i in 0..a.len().max(b.len()) {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) if x != y => return x > y,
+            (Some(_), Some(_)) => {}
+            // further numbers of their own, one not a zero: later ("2.1.1" after "2.1")
+            (Some(_), None) => return a[i..].iter().any(|n| *n > 0),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// A version's numbers as `later_version` orders them: from its first digit, those its dots part, up
+/// to anything else ("2.1a" is 2, 1); one after the first written with a leading zero digit by digit
+/// ("1.02" is 1, 0, 2).
+fn version_numbers(v: &str) -> Vec<u64> {
+    let start = v.find(|c: char| c.is_ascii_digit()).unwrap_or(v.len());
+    let mut out = Vec::new();
+    for (n, part) in v[start..].split('.').enumerate() {
+        let digits = &part[..part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len())];
+        if digits.is_empty() {
+            break;
+        }
+        if n > 0 && digits.len() > 1 && digits.starts_with('0') {
+            out.extend(digits.bytes().map(|b| u64::from(b - b'0')));
+        } else {
+            out.push(digits.parse().unwrap_or(u64::MAX));
+        }
+        if digits.len() < part.len() {
+            break;
+        }
+    }
+    out
+}
+
+/// Whether two lists of authors share one, as the matcher finds an author (`same_author`).
+pub fn share_an_author(ours: &[String], theirs: &[String]) -> bool {
+    ours.iter().any(|a| theirs.iter().any(|b| same_author(&a.to_lowercase(), &b.to_lowercase())))
+}
+
 const VERSION_NOTFOUND: f64 = 3.5;
 
 /// What the game's table files are weighed against.
@@ -863,6 +923,32 @@ mod tests {
         assert_eq!(name_distance("gameofdog", "game of dog"), 0.0);
         assert_eq!(name_distance("AC/DC", "acdc"), 0.0);
         assert!(name_distance("game of dogs", "game of dog") > 0.0);
+    }
+
+    #[test]
+    fn a_later_version_told_number_by_number() {
+        assert!(later_version("2.2", "2.1"));
+        assert!(later_version("2.1.1", "2.1"));
+        assert!(later_version("1.10", "1.9"));
+        assert!(later_version("v3.0", "2.9.9"));
+        assert!(!later_version("2.1", "2.1"));
+        assert!(!later_version("2.1", "2.1.1"));
+        assert!(!later_version("2.1.0", "2.1"));
+        assert!(!later_version("1.02", "1.0.2"));
+        assert!(!later_version("2.03", "2.0.3"));
+        assert!(!later_version("1.0", "VPW"));
+        assert!(!later_version("", "1.0"));
+        // a number written with a leading zero, as plain_version takes it: "1.02" is "1.0.2"
+        assert!(later_version("1.1", "1.02"));
+        assert!(!later_version("1.02", "1.1"));
+        assert!(later_version("1.10", "1.09"));
+        assert!(later_version("1.05", "1.0.4"));
+        assert!(later_version("2.1.0.5", "2.1"));
+        assert!(!later_version("2.1a", "2.1"));
+        assert_eq!(name_version("Attack from Mars (Bally 1995) VPW 2.1").as_deref(), Some("2.1"));
+        assert_eq!(name_version("Attack from Mars (Bally 1995)"), None);
+        assert!(share_an_author(&["VPW".into(), "Sixtoe".into()], &["Sixtoe".into()]));
+        assert!(!share_an_author(&["JPSalas".into()], &["Bigus1".into()]));
     }
 
     #[test]

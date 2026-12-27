@@ -236,10 +236,11 @@ const VPINMAME_FOLDERS: [&str; 12] = [
     "wave_directory",
 ];
 
-/// Where VPX and VPinMAME are on this PC, in a few lines: the VPX the tables play in and every VPX
-/// found beside them, the library's folders, and the classic VPinMAME VPX 10.8.0 plays a machine
-/// with — the program Windows has registered for it (`VPinMAME.Controller`) and its folders as it
-/// keeps them, where they're set (else VPinMAME takes its own folder's).
+/// Where VPX, VPinMAME and Future Pinball are on this PC, in a few lines: the VPX the tables play in
+/// and every VPX found beside them, the library's folders, the classic VPinMAME VPX 10.8.0 plays a
+/// machine with — the program Windows has registered for it (`VPinMAME.Controller`) and its folders
+/// as it keeps them, where they're set (else VPinMAME takes its own folder's) — and Future
+/// Pinball's folder, chosen in the settings or found by itself.
 fn pinball_programs(app: &AppHandle) -> String {
     let mut lines = Vec::new();
     let layout = app.state::<Shared>().0.lock().unwrap().layout.clone();
@@ -251,6 +252,12 @@ fn pinball_programs(app: &AppHandle) -> String {
                     lines.push(format!("VPX the tables play in: {}", shown(&v)));
                     lines.push(format!("Its graphics in Windows: {}", crate::gpu_preference::said(&v.program)));
                     lines.push(format!("The graphics chip it draws on: {}", crate::direct3d::said(&v.program)));
+                    // VPX's log turned off in its settings (`[Global]`, or `[Editor]` in its older builds):
+                    // the vpinball.log taken, if any, is from before
+                    let settings = vpi_settings::parse_ini(&::library::vpx::settings_text(&v));
+                    if let Some(section) = ["Global", "Editor"].into_iter().find(|s| vpi_settings::get(&settings, s, "EnableLog").and_then(vpi_settings::vpx_bool) == Some(false)) {
+                        lines.push(format!("Its log: off in its settings ([{section}] EnableLog = 0), so the vpinball.log here, if any, is from before"));
+                    }
                     let gone = ::library::vpx::addons_gone(&v.program);
                     if !gone.is_empty() {
                         lines.push(format!("Its add-ons whose file is gone: {}", gone.iter().map(|g| format!("{} ({})", g.id, g.file.display())).collect::<Vec<_>>().join(", ")));
@@ -268,6 +275,16 @@ fn pinball_programs(app: &AppHandle) -> String {
         None => lines.push("No table library is set up.".into()),
     }
     lines.extend(vpinmame_lines());
+    let named = vpi_settings::get(&vpi_settings::read_all(), "VPI", "FuturePinballFolder").map(|v| std::path::PathBuf::from(v.trim()));
+    lines.push(match crate::future_pinball::install() {
+        Some(i) => format!(
+            "Future Pinball: {} ({}, {})",
+            i.folder.display(),
+            if i.loader.is_some() { "with BAM" } else { "without BAM" },
+            if named.as_deref() == Some(i.folder.as_path()) { "named in the settings" } else { "found by itself" }
+        ),
+        None => "Future Pinball: not found".into(),
+    });
     lines.join("\n")
 }
 
@@ -332,7 +349,7 @@ pub fn make(app: &AppHandle, asked: &Asked) -> Result<PathBuf, String> {
         about.push('\n');
     }
     if asked.settings {
-        about.push_str("\nVPX and VPinMAME:\n");
+        about.push_str("\nVPX, VPinMAME and Future Pinball:\n");
         about.push_str(&pinball_programs(app));
         about.push('\n');
     }

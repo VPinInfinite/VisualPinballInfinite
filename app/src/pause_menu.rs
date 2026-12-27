@@ -3,8 +3,10 @@
 //! VPX (`VPI_MENU_PORT`), which keeps VPX's own menu key for ours — F12, or the button a controller
 //! has for VPX's menu — and tells the app when it's pressed, with where the achievements stand. The
 //! menu opens as a window of the app's own over VPX's playfield, in front and with the focus, the
-//! table showing through it darkened: VPX pauses by itself while its window hasn't the focus, and
-//! plays on once it has it back. It shows what the app can tell of the game as it plays — the
+//! table showing through it darkened: VPX until build 7373 pauses by itself while its window hasn't
+//! the focus, and plays on once it has it back; from it VPX plays on, so it's paused by its own Pause
+//! key as the menu opens (add-ons can't press that one) and played on by it as the menu closes.
+//! It shows what the app can tell of the game as it plays — the
 //! volume and the level of each part of its sound, the table's rules (its own, kept in its file, and
 //! the instruction cards and flyers of the front ends' media), the guide VPS links for its game
 //! (Pinball Primer's own page, as the site draws it, in a view of its own over the menu), its
@@ -58,11 +60,13 @@ static GUIDE_VIEW: Mutex<GuideView> = Mutex::new(GuideView { wanted: false, page
 pub struct PauseLink(Mutex<Option<Link>>);
 
 /// What a game plays with, for what the menu says of it: the settings file VPX reads (a copy made
-/// for the game, else VPX's own), the table's own settings file over it, and the table file.
+/// for the game, else VPX's own), the table's own settings file over it, the table file, and the
+/// version of the VPX that plays it, where it's known.
 pub struct Played {
     pub settings: Option<PathBuf>,
     pub table_settings: PathBuf,
     pub table: PathBuf,
+    pub vpx: Option<[u16; 4]>,
 }
 
 struct Link {
@@ -85,6 +89,9 @@ struct Link {
     /// Each part of its sound's level, 1 as it came, and as they were when the game began.
     levels: BTreeMap<String, f64>,
     levels_then: BTreeMap<String, f64>,
+    /// The key VPX was paused with for the menu showing now, to play on with as it closes: a VPX that
+    /// plays on while its window hasn't the focus (`library::vpx::plays_on_unfocused`).
+    paused_with: Option<u8>,
 }
 
 /// What the menu works a game with that takes no add-on — VPX 10.8.0's, or Future Pinball's: the
@@ -199,7 +206,7 @@ pub fn start(app: &AppHandle, table_id: &str, played: Played) -> Option<(u16, St
     listener.set_nonblocking(true).ok()?;
     let ended = Arc::new(AtomicBool::new(false));
     *app.state::<PauseLink>().0.lock().unwrap() =
-        Some(Link { table_id: table_id.to_string(), stream: None, older: None, summary: None, lines: serde_json::Value::Array(Vec::new()), ended: ended.clone(), played, volume_steps: 0, facts, sources: serde_json::Value::Array(Vec::new()), levels_then: levels.clone(), levels });
+        Some(Link { table_id: table_id.to_string(), stream: None, older: None, summary: None, lines: serde_json::Value::Array(Vec::new()), ended: ended.clone(), played, volume_steps: 0, facts, sources: serde_json::Value::Array(Vec::new()), levels_then: levels.clone(), levels, paused_with: None });
     let app = app.clone();
     std::thread::Builder::new()
         .name("pause-menu".into())
@@ -223,10 +230,24 @@ pub fn start(app: &AppHandle, table_id: &str, played: Played) -> Option<(u16, St
                 if v.get("menu").and_then(serde_json::Value::as_str) != Some("open") {
                     continue;
                 }
-                if let Some(link) = app.state::<PauseLink>().0.lock().unwrap().as_mut() {
-                    link.summary = v.get("summary").and_then(serde_json::Value::as_str).map(str::to_string);
-                    link.lines = v.get("lines").cloned().unwrap_or_default();
-                    link.sources = v.get("sources").cloned().unwrap_or_default();
+                let pause_with = match app.state::<PauseLink>().0.lock().unwrap().as_mut() {
+                    Some(link) => {
+                        link.summary = v.get("summary").and_then(serde_json::Value::as_str).map(str::to_string);
+                        link.lines = v.get("lines").cloned().unwrap_or_default();
+                        link.sources = v.get("sources").cloned().unwrap_or_default();
+                        // a VPX that plays on behind the menu paused first, by its own Pause key
+                        (link.paused_with.is_none() && link.played.vpx.is_some_and(::library::vpx::plays_on_unfocused)).then(|| pause_key_of(&link.played)).flatten()
+                    }
+                    None => None,
+                };
+                // the key goes to the window in front: VPX's, as its menu key was just pressed there
+                if let Some(key) = pause_with
+                    && vpx_in_front()
+                {
+                    tap_sdl(key);
+                    if let Some(link) = app.state::<PauseLink>().0.lock().unwrap().as_mut() {
+                        link.paused_with = Some(key);
+                    }
                 }
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || open_window(&handle));
@@ -265,9 +286,10 @@ pub fn start_older(app: &AppHandle, table_id: &str, played: Played, newer: &[(St
         sources: serde_json::Value::Null,
         levels: BTreeMap::new(),
         levels_then: BTreeMap::new(),
+        paused_with: None,
     });
     let app = app.clone();
-    let _ = std::thread::Builder::new().name("pause-menu-1080".into()).spawn(move || watch_older(&app, &ended, key, button));
+    let _ = std::thread::Builder::new().name("pause-menu-1080".into()).spawn(move || watch_older(&app, &ended, key, button, None));
 }
 
 /// The app's own menu over a game in Future Pinball, where it's asked for: as over VPX 10.8.0, which
@@ -281,9 +303,11 @@ pub fn start_future_pinball(app: &AppHandle, table_id: &str, table: &Path) {
     let newer = vpi_settings::read_all();
     let key = ::library::controller_1080::menu_key(&newer);
     let button = ::library::controller_1080::menu_button(&newer, &[]);
+    // the button on a controller SDL reads another way (a PlayStation controller), as VPX reads it
+    let element = ::library::controller_1080::menu_element(&newer);
     let ended = Arc::new(AtomicBool::new(false));
     FUTURE_PINBALL.store(true, Ordering::Relaxed);
-    let played = Played { settings: None, table_settings: table.with_extension("ini"), table: table.to_path_buf() };
+    let played = Played { settings: None, table_settings: table.with_extension("ini"), table: table.to_path_buf(), vpx: None };
     *app.state::<PauseLink>().0.lock().unwrap() = Some(Link {
         table_id: table_id.to_string(),
         stream: None,
@@ -298,21 +322,25 @@ pub fn start_future_pinball(app: &AppHandle, table_id: &str, table: &Path) {
         sources: serde_json::Value::Null,
         levels: BTreeMap::new(),
         levels_then: BTreeMap::new(),
+        paused_with: None,
     });
     let app = app.clone();
-    let _ = std::thread::Builder::new().name("pause-menu-fp".into()).spawn(move || watch_older(&app, &ended, key, button));
+    let _ = std::thread::Builder::new().name("pause-menu-fp".into()).spawn(move || watch_older(&app, &ended, key, button, element));
 }
 
 /// The menu's key and button watched while a game plays in VPX 10.8.0, until it ends: a press while
 /// VPX's playfield window is in front and the menu isn't open opens the menu; one held from before
 /// (the menu closed with it) waits for its release. The button on any controller XInput has
-/// (`pads::AllPads`). In Future Pinball, only once its window has answered Windows for a moment
-/// (`ANSWERING_FOR`), not while it still loads its table, which it takes no keys in; from then on
+/// (`pads::AllPads`), or on the controller SDL reads another way that `element` names, as VPX
+/// names it, read as VPX reads it (`pads::joystick`). In Future Pinball, only once its window has
+/// answered Windows for a moment (`ANSWERING_FOR`), not while it still loads its table, which it
+/// takes no keys in; from then on
 /// for the rest of the game, the menu's window made then, hidden, so it shows at once when asked for.
-fn watch_older(app: &AppHandle, ended: &AtomicBool, key: Option<u8>, button: Option<u16>) {
+fn watch_older(app: &AppHandle, ended: &AtomicBool, key: Option<u8>, button: Option<u16>, element: Option<(String, u32)>) {
     let vk = key.and_then(virtual_key);
     let mut armed = false;
     let mut all = crate::pads::AllPads::new();
+    let mut joystick = element.as_ref().and_then(|(device, _)| crate::pads::joystick::Joystick::new(device));
     let mut answering_since: Option<Instant> = None;
     let mut asked = Instant::now() - Duration::from_secs(1);
     // Future Pinball's table loaded: its window answering for a moment
@@ -340,7 +368,11 @@ fn watch_older(app: &AppHandle, ended: &AtomicBool, key: Option<u8>, button: Opt
                 let _ = app.run_on_main_thread(move || prepare_over_future_pinball(&handle));
             }
         }
-        let pad = button.is_some_and(|mask| all.read().iter().any(|g| g.buttons & mask != 0));
+        let pad = button.is_some_and(|mask| all.read().iter().any(|g| g.buttons & mask != 0))
+            || joystick.as_mut().zip(element.as_ref()).is_some_and(|(j, (_, e))| {
+                j.update();
+                j.pressed(*e, None)
+            });
         let down = pad || vk.is_some_and(key_down);
         if !down {
             armed = true;
@@ -471,6 +503,30 @@ fn tap(dik: u8) {
     send_key(dik, false);
     std::thread::sleep(Duration::from_millis(60));
     send_key(dik, true);
+}
+
+/// A key tapped in a VPX that reads the keyboard through SDL (VPX 10.9), as `tap`, but for the two
+/// SDL reads the other way round from DirectInput: Pause (DirectInput's 0xC5), which Windows and SDL
+/// tell by its scan code 0x45 unmarked, and Num Lock (0x45), by that code marked extended.
+#[cfg(windows)]
+fn tap_sdl(dik: u8) {
+    const VK_PAUSE: u16 = 0x13;
+    const VK_NUMLOCK: u16 = 0x90;
+    const EXTENDED: u32 = 0x0001;
+    const UP: u32 = 0x0002;
+    let (vk, flags) = match dik {
+        0xC5 => (VK_PAUSE, 0),
+        0x45 => (VK_NUMLOCK, EXTENDED),
+        _ => return tap(dik),
+    };
+    send_input(vk, 0x45, flags);
+    std::thread::sleep(Duration::from_millis(60));
+    send_input(vk, 0x45, flags | UP);
+}
+
+#[cfg(not(windows))]
+fn tap_sdl(dik: u8) {
+    tap(dik);
 }
 
 /// A key pressed (or let go, `up`) in the window in front, by its DirectInput code (a scan code;
@@ -1268,9 +1324,58 @@ pub fn pause_menu_do(app: AppHandle, what: String, steps: Option<i64>, id: Optio
         stream.write_all(format!("{line}\n").as_bytes()).map_err(|e| format!("VPX couldn't be told: {e}"))?;
     }
     if what != "volume" && what != "level" {
+        // a VPX paused for the menu by its Pause key played on by it again — but where the menu
+        // handed over to VPX's own, which plays on as it closes, or ended the game
+        let paused_with = link.0.lock().unwrap().as_mut().and_then(|l| l.paused_with.take());
         close_and_resume(&app);
+        if let Some(key) = paused_with
+            && what == "resume"
+        {
+            play_on_with(&app, key);
+        }
     }
     Ok(now)
+}
+
+/// The key VPX pauses a game with and plays it on again, as the settings the game plays with map it
+/// (`library::controller_1080::pause_key`).
+fn pause_key_of(played: &Played) -> Option<u8> {
+    let text = played.settings.as_ref().and_then(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(vpi_settings::vpx_settings_text);
+    ::library::controller_1080::pause_key(&vpi_settings::parse_ini(&text))
+}
+
+/// VPX played on once the menu has gone, by the key it was paused with, once its playfield has the
+/// focus back (brought to the front where another window took it meanwhile): on a thread of its own.
+/// Where it never has it back, the game stays paused, and the next menu leaves it so.
+fn play_on_with(app: &AppHandle, key: u8) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new().name("pause-menu-play-on".into()).spawn(move || {
+        let until = Instant::now() + Duration::from_millis(1500);
+        if !vpx_in_front() {
+            std::thread::sleep(Duration::from_millis(100));
+            if !vpx_in_front() {
+                bring_vpx_forward();
+            }
+        }
+        let mut back = true;
+        while !vpx_in_front() {
+            if Instant::now() > until {
+                back = false;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if back {
+            // VPX reading its keys with the focus
+            std::thread::sleep(Duration::from_millis(50));
+            back = vpx_in_front();
+        }
+        if back {
+            tap_sdl(key);
+        } else if let Some(link) = app.state::<PauseLink>().0.lock().unwrap().as_mut() {
+            link.paused_with = Some(key);
+        }
+    });
 }
 
 /// What our add-on is told of a part's level: the table's own sounds and music by the table's own
@@ -1631,13 +1736,17 @@ fn vpx_window() -> Option<(isize, i32, i32, i32, i32)> {
         fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut Rect) -> i32;
     }
     // its playfield's title, or in VR its window on the desktop's, which takes the keyboard and a
-    // cabinet's buttons while it has the focus
-    let hwnd = ["Visual Pinball Player", "Visual Pinball Desktop Display"].iter().find_map(|name| {
-        let title: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: a NUL-ended title; no class asked for
-        let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-        (!hwnd.is_null()).then_some(hwnd)
-    })?;
+    // cabinet's buttons while it has the focus; from build 7464 the playfield named for the table's
+    // file once a table plays
+    let hwnd = ["Visual Pinball Player", "Visual Pinball Desktop Display"]
+        .iter()
+        .find_map(|name| {
+            let title: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: a NUL-ended title; no class asked for
+            let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+            (!hwnd.is_null()).then_some(hwnd)
+        })
+        .or_else(playfield_named_for_its_table)?;
     let mut r = Rect::default();
     // SAFETY: a window Windows found, a rectangle to fill
     (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then(|| (hwnd as isize, r.left, r.top, r.right - r.left, r.bottom - r.top))
@@ -1646,6 +1755,43 @@ fn vpx_window() -> Option<(isize, i32, i32, i32, i32)> {
 #[cfg(not(windows))]
 fn vpx_window() -> Option<(isize, i32, i32, i32, i32)> {
     None
+}
+
+/// The class of VPX's own windows, its playfield's and its other windows' alike, as its program
+/// registers it with SDL (`SDL_RegisterApp`); its Windows editor's windows are of others.
+const VPX_CLASS: &str = "VPPlayer";
+
+/// VPX's playfield window as VPX names it from build 7464 (in 10.9.0's RC2) while a table plays: for
+/// the table's file (`<file> - Visual Pinball`, a `*` before the dash where it has changes unsaved),
+/// a window of VPX's own class shown — its other windows are titled for what they show (`Visual
+/// Pinball Backglass`).
+#[cfg(windows)]
+fn playfield_named_for_its_table() -> Option<*mut std::ffi::c_void> {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowExW(parent: *mut c_void, after: *mut c_void, class: *const u16, title: *const u16) -> *mut c_void;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+    }
+    let class: Vec<u16> = VPX_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut after: *mut c_void = std::ptr::null_mut();
+    loop {
+        // SAFETY: a NUL-ended class name; the window found last, or none to start from
+        let hwnd = unsafe { FindWindowExW(std::ptr::null_mut(), after, class.as_ptr(), std::ptr::null()) };
+        if hwnd.is_null() {
+            return None;
+        }
+        // SAFETY: a window Windows found
+        if unsafe { IsWindowVisible(hwnd) } != 0 && is_playfield_title(&window_title(hwnd as isize)) {
+            return Some(hwnd);
+        }
+        after = hwnd;
+    }
+}
+
+/// Whether one of VPX's windows is titled as its playfield is while a table plays, from build 7464.
+fn is_playfield_title(title: &str) -> bool {
+    title.ends_with(" - Visual Pinball")
 }
 
 /// Future Pinball's playfield window: the largest window shown of its program's, its handle and where
@@ -1757,11 +1903,28 @@ pub(crate) fn close_window(_hwnd: isize) {}
 /// after it, so the keys went elsewhere until it was clicked (SDL hands a controller only to the
 /// window with the focus). For up to twenty seconds from its showing, until it has stayed in front
 /// for three, or the game has ended. Windows lets another program's window to the front only from
-/// the program in front, so this one's input is joined to the front window's for the moment.
+/// the program in front, so this one's input is joined to the front window's for the moment. A
+/// message box VPX shows meanwhile — a table's script's as it starts, which VPX's Windows build waits
+/// on — kept in front of the playfield rather than behind it, the time it shows not counted.
 pub(crate) fn keep_vpx_in_front(ended: &AtomicBool) {
-    let started = Instant::now();
+    let mut started = Instant::now();
     let mut front_since: Option<Instant> = None;
+    let mut dialog_since: Option<Instant> = None;
     while !ended.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(20) {
+        if let Some(dialog) = vpx_window().and_then(|(hwnd, ..)| dialog_of(hwnd)) {
+            // brought forward as it comes, and again whenever VPX's own playfield covers it; another
+            // program the player chose left in front
+            if dialog_since.is_none() || vpx_in_front() {
+                bring_forward(dialog);
+            }
+            dialog_since.get_or_insert_with(Instant::now);
+            front_since = None;
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        if let Some(since) = dialog_since.take() {
+            started += since.elapsed();
+        }
         if vpx_in_front() {
             let since = *front_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= Duration::from_secs(3) {
@@ -1805,11 +1968,61 @@ fn vpx_in_vr() -> bool {
     false
 }
 
-/// VPX's playfield window brought to the front with the keyboard's focus, from any program in front.
+/// VPX's playfield window brought to the front with the keyboard's focus, from any program in front
+/// — or, where VPX shows a message box (a table's script's, VPinMAME's, VPX's own), that box, which
+/// the game waits on, never left behind the playfield. Future Pinball's own window alone, as its
+/// full screen needs the focus.
 #[cfg(windows)]
 fn bring_vpx_forward() {
     let Some((hwnd, ..)) = vpx_window() else { return };
-    bring_forward(hwnd);
+    let dialog = if FUTURE_PINBALL.load(Ordering::Relaxed) { None } else { dialog_of(hwnd) };
+    bring_forward(dialog.unwrap_or(hwnd));
+}
+
+/// A message box the program of a window shows, where it shows one: a window of the dialog class
+/// (`#32770`, as Windows' MessageBox and a script's MsgBox make), shown, of that program's.
+#[cfg(windows)]
+pub(crate) fn dialog_of(hwnd: isize) -> Option<isize> {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(each: unsafe extern "system" fn(*mut c_void, isize) -> i32, data: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn GetClassNameW(hwnd: *mut c_void, name: *mut u16, max: i32) -> i32;
+    }
+    struct Search {
+        pid: u32,
+        found: Option<isize>,
+    }
+    unsafe extern "system" fn each(hwnd: *mut c_void, data: isize) -> i32 {
+        // SAFETY: `data` is the search below, alive through EnumWindows
+        let search = unsafe { &mut *(data as *mut Search) };
+        let mut pid = 0;
+        // SAFETY: a window Windows handed over; a buffer of the size given
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != search.pid || IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut class = [0u16; 16];
+            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+            if String::from_utf16_lossy(&class[..n.max(0) as usize]) == "#32770" {
+                search.found = Some(hwnd as isize);
+                return 0;
+            }
+        }
+        1
+    }
+    let mut search = Search { pid: 0, found: None };
+    // SAFETY: a window Windows found
+    unsafe { GetWindowThreadProcessId(hwnd as *mut c_void, &mut search.pid) };
+    if search.pid == 0 {
+        return None;
+    }
+    // SAFETY: the callback reads the search, which outlives the enumeration
+    unsafe { EnumWindows(each, &mut search as *mut Search as isize) };
+    search.found
 }
 
 /// A window brought to the front with the keyboard's focus, from any program in front.
@@ -1848,6 +2061,14 @@ fn bring_forward(hwnd: isize) {
 #[cfg(not(windows))]
 fn bring_vpx_forward() {}
 
+#[cfg(not(windows))]
+pub(crate) fn dialog_of(_hwnd: isize) -> Option<isize> {
+    None
+}
+
+#[cfg(not(windows))]
+fn bring_forward(_hwnd: isize) {}
+
 /// Future Pinball's playfield window brought to the front with the keyboard's focus, from any
 /// program in front: whether it showed to be brought.
 #[cfg(windows)]
@@ -1879,6 +2100,42 @@ fn focus_vpx() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message box told by its kind, among its program's own windows: a plain window and a dialog
+    /// made off every screen and out of the taskbar, for the moment of the check.
+    #[cfg(windows)]
+    #[test]
+    fn a_programs_message_box_found_beside_its_window() {
+        use std::ffi::c_void;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: *mut c_void, menu: *mut c_void, inst: *mut c_void, param: *mut c_void) -> *mut c_void;
+            fn DestroyWindow(hwnd: *mut c_void) -> i32;
+        }
+        const WS_POPUP: u32 = 0x8000_0000;
+        const WS_VISIBLE: u32 = 0x1000_0000;
+        const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+        const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+        let make = |class: &str| {
+            let class: Vec<u16> = class.encode_utf16().chain([0]).collect();
+            let title: Vec<u16> = "vpi check".encode_utf16().chain([0]).collect();
+            let null = std::ptr::null_mut();
+            // SAFETY: Windows' own classes, NUL-ended names; destroyed below
+            unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), title.as_ptr(), WS_POPUP | WS_VISIBLE, -32000, -32000, 10, 10, null, null, null, null) }
+        };
+        let plain = make("Static");
+        assert!(!plain.is_null());
+        assert_eq!(dialog_of(plain as isize), None);
+        let dialog = make("#32770");
+        assert!(!dialog.is_null());
+        assert_eq!(dialog_of(plain as isize), Some(dialog as isize));
+        // SAFETY: the windows made above
+        unsafe {
+            DestroyWindow(dialog);
+            DestroyWindow(plain);
+        }
+        assert_eq!(dialog_of(plain as isize), None);
+    }
 
     fn ini(text: &str) -> Vec<(String, String, String)> {
         vpi_settings::parse_ini(text)

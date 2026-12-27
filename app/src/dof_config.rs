@@ -85,14 +85,16 @@ fn holds_boards(dir: &Path) -> bool {
 }
 
 /// Whether VPX's DOF add-on finds a configuration of toys, wherever libdof looks for one (VPX's
-/// `DOFPlugin.cpp`, libdof's `DOF::Init` and `GlobalConfig::GetIniFilesDictionary`): DOF's global
-/// configuration in the `directoutputconfig` folder of the folder the add-on's own setting names
-/// (`[Plugin.DOF]` `DOFPath`), else of VPX's settings folder (`prefs`), or in `directoutputconfig`
+/// `DOFPlugin.cpp`, libdof's `DOF::Init`, `GetGlobalConfigPath` and
+/// `GlobalConfig::GetIniFilesDictionary`): DOF's global configuration in the `directoutputconfig`
+/// folder of the folder the add-on's own setting names (`[Plugin.DOF]` `DOFPath`), else of VPX's
+/// settings folder (`prefs`) — and in VPX from build 7339, whose libdof looks where DOF's own
+/// installer puts it, in that folder's `Config` or in the folder itself — or in `directoutputconfig`
 /// of the folder VPX runs in — the table's own, as VPX makes it the working folder of a game; else a
 /// board's file or LedControl's in that first `directoutputconfig` folder, beside the table, or in
 /// the folder VPX runs in. VPX's own folder (`vpx_folder`), where VPX starts, counted the same. Without
 /// one it has no toy to fire.
-pub fn vpx_finds_one(main: &[(String, String, String)], prefs: Option<PathBuf>, table: &Path, vpx_folder: Option<&Path>) -> bool {
+pub fn vpx_finds_one(main: &[(String, String, String)], prefs: Option<PathBuf>, table: &Path, vpx_folder: Option<&Path>, version: [u16; 4]) -> bool {
     let own = vpi_settings::get(main, "Plugin.DOF", "DOFPath").map(vpi_settings::vpx_trim).filter(|p| !p.trim().is_empty()).map(PathBuf::from);
     let Some(base) = own.or(prefs) else {
         // nowhere to look: left as it is
@@ -101,8 +103,13 @@ pub fn vpx_finds_one(main: &[(String, String, String)], prefs: Option<PathBuf>, 
     let config = base.join("directoutputconfig");
     let runs_in: Vec<&Path> = table.parent().into_iter().chain(vpx_folder).collect();
     let global = |dir: &Path| dir.join("GlobalConfig_B2SServer.xml").is_file();
-    global(&config) || runs_in.iter().any(|dir| global(&dir.join("directoutputconfig"))) || holds_boards(&config) || runs_in.iter().any(|dir| holds_boards(dir))
+    let installed = version >= LOOKS_WHERE_DOF_INSTALLS_FROM && (global(&base.join("Config")) || global(&base));
+    global(&config) || installed || runs_in.iter().any(|dir| global(&dir.join("directoutputconfig"))) || holds_boards(&config) || runs_in.iter().any(|dir| holds_boards(dir))
 }
+
+/// The first VPX whose libdof also looks for DOF's global configuration in the add-on's folder's
+/// `Config` and in the folder itself, as DOF's own installer lays it out (libdof's `c4db107af`).
+const LOOKS_WHERE_DOF_INSTALLS_FROM: [u16; 4] = [10, 9, 0, 7339];
 
 /// Where the configuration is: VPX 10.8.1's folder, which its DOF add-on reads; else where our own
 /// player read it, else VPX 10.8.0's, to bring over; none when none holds a set.
@@ -181,7 +188,8 @@ mod tests {
         }
         let table = tables.join("A Table (Maker 1990).vpx");
         let none: Vec<(String, String, String)> = Vec::new();
-        let finds = |main: &[(String, String, String)], prefs: Option<std::path::PathBuf>| vpx_finds_one(main, prefs, &table, Some(&vpx));
+        const NEWER: [u16; 4] = [10, 9, 0, 7482];
+        let finds = |main: &[(String, String, String)], prefs: Option<std::path::PathBuf>| vpx_finds_one(main, prefs, &table, Some(&vpx), NEWER);
         // an empty folder, and no folder at all: none
         assert!(!finds(&none, Some(prefs.clone())));
         assert!(!finds(&none, Some(base.join("nowhere"))));
@@ -194,6 +202,17 @@ mod tests {
         std::fs::remove_file(prefs.join("directoutputconfig").join("LedControl.ini")).unwrap();
         // the folder its own setting names, in VPX's settings folder's place
         let named = vec![("Plugin.DOF".to_string(), "DOFPath".to_string(), own.display().to_string())];
+        assert!(!finds(&named, Some(prefs.clone())));
+        // DOF's global configuration where DOF's own installer puts it, in the named folder's Config
+        // or in the folder itself: read from build 7339, not before
+        std::fs::create_dir_all(own.join("Config")).unwrap();
+        std::fs::write(own.join("Config").join("GlobalConfig_B2SServer.xml"), "").unwrap();
+        assert!(finds(&named, Some(prefs.clone())));
+        assert!(!vpx_finds_one(&named, Some(prefs.clone()), &table, Some(&vpx), [10, 9, 0, 7328]));
+        std::fs::remove_file(own.join("Config").join("GlobalConfig_B2SServer.xml")).unwrap();
+        std::fs::write(own.join("GlobalConfig_B2SServer.xml"), "").unwrap();
+        assert!(finds(&named, Some(prefs.clone())));
+        std::fs::remove_file(own.join("GlobalConfig_B2SServer.xml")).unwrap();
         assert!(!finds(&named, Some(prefs.clone())));
         std::fs::write(own.join("directoutputconfig").join("GlobalConfig_B2SServer.xml"), "").unwrap();
         assert!(finds(&named, Some(prefs.clone())));
@@ -211,7 +230,7 @@ mod tests {
         std::fs::write(tables.join("directoutputconfig").join("GlobalConfig_B2SServer.xml"), "").unwrap();
         assert!(finds(&none, Some(prefs)));
         // nowhere to look: left as it is
-        assert!(vpx_finds_one(&none, None, &table, None));
+        assert!(vpx_finds_one(&none, None, &table, None, NEWER));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

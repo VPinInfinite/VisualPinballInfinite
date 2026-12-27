@@ -11,7 +11,10 @@
 //! settings made for the game alone (`changes`), and its buttons and triggers passed by the app as
 //! the keys 10.8.0 plays with (`keys`), whenever the controller is on, a trigger pressing its
 //! flipper from the point of its travel 10.8.1's settings give. A controller of another kind (a
-//! cabinet's board, a controller SDL reads another way) is left to 10.8.0's own settings. Ours.
+//! cabinet's board, a controller SDL reads another way) is left to 10.8.0's own settings. Another
+//! program playing VPX's actions with keys of its own (Future Pinball) is given any controller
+//! 10.8.1's settings map, one SDL reads another way (a PlayStation controller) read as VPX reads it,
+//! through SDL's joysticks (`keys_with`, `Input::Element`). Ours.
 
 use vpi_settings::Change;
 
@@ -148,14 +151,24 @@ fn device<'a>(newer: &'a [(String, String, String)], own: &[(String, String, Str
     mapped_device(newer)
 }
 
-/// The XInput controller 10.8.1's settings (`newer`) map, where they map no other controller.
+/// The XInput controller 10.8.1's settings (`newer`) map, where they map no other controller — a
+/// cabinet board's sensor among them, which VPX 10.8.0 reads through DirectInput, as reading
+/// controllers through XInput would leave it unread.
 fn mapped_device(newer: &[(String, String, String)]) -> Option<&str> {
-    let device =vpi_settings::get(newer, "Input", "Devices").and_then(|all| all.split(';').map(str::trim).find(|d| reads_through_xinput(d)))?;
+    let device = vpi_settings::get(newer, "Input", "Devices").and_then(|all| all.split(';').map(str::trim).find(|d| reads_through_xinput(d)))?;
     let mapped = || newer.iter().filter(|(s, n, _)| s.eq_ignore_ascii_case("Input") && n.starts_with("Mapping.")).flat_map(|(_, _, v)| ways(v));
     if mapped().any(|(d, _, _)| d.starts_with("SDLJoy_") && d != device) || !mapped().any(|(d, _, _)| d == device) {
         return None;
     }
     Some(device)
+}
+
+/// The ways 10.8.1's settings press its actions with (`Mapping.<action>`, the actions passed as keys
+/// and the in-game menu's), a nudge or plunger sensor's mapping (`Mapping.Nudge1.X`) left out, which
+/// presses none.
+fn action_mappings(newer: &[(String, String, String)]) -> impl Iterator<Item = (&str, u32, bool)> {
+    let action = |n: &str| n.strip_prefix("Mapping.").is_some_and(|a| a.eq_ignore_ascii_case("InGameUI") || KEYS.iter().any(|(k, _)| k.eq_ignore_ascii_case(a)));
+    newer.iter().filter(move |(s, n, _)| s.eq_ignore_ascii_case("Input") && action(n)).flat_map(|(_, _, v)| ways(v))
 }
 
 /// What VPX 10.8.0's settings (`own`) are changed by for a game so that the controller VPX
@@ -187,6 +200,11 @@ pub fn changes(newer: &[(String, String, String)], own: &[(String, String, Strin
 pub enum Input {
     Button(u16),
     Axis { axis: u8, point: f32, reversed: bool },
+    /// One of the elements of a controller SDL reads another way (`Keys::sdl`), as VPX names and
+    /// reads it through SDL's joysticks (its `SDLInputHandler`): a button by its number, a hat's
+    /// left, right, up or down from 0x100 (four to a hat), an axis from 0x200, the axis pressed from
+    /// a point on (or up to it, `reversed`), its value from -1 to 1 as SDL gives it over 32768.
+    Element { element: u32, axis: Option<(f32, bool)> },
 }
 
 /// The keys a controller presses in a game in 10.8.0, as DirectInput codes, each with the inputs
@@ -194,6 +212,10 @@ pub enum Input {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keys {
     pub keys: Vec<(u8, Vec<Input>)>,
+    /// The controller the keys are pressed on where SDL reads it another way than through XInput,
+    /// as VPX names it (`SDLJoy_<SDL's GUID>_<n>`), its inputs elements (`Input::Element`); none
+    /// for an XInput controller.
+    pub sdl: Option<String>,
 }
 
 /// The inputs of `device` one of 10.8.1's mappings presses an action with (several held together
@@ -219,6 +241,36 @@ fn inputs(value: &str, device: &str) -> Vec<Input> {
             xinput_mask(element).map(Input::Button)
         })
         .collect()
+}
+
+/// The elements of `device` one of 10.8.1's mappings presses an action with (several held together
+/// left out), as VPX names them: a button or a hat's direction, or an axis from a point.
+fn elements(value: &str, device: &str) -> Vec<Input> {
+    value
+        .split('|')
+        .map(str::trim)
+        .filter(|w| !w.contains('&'))
+        .filter_map(|w| {
+            let mut parts = w.split(';').map(str::trim);
+            (parts.next()? == device).then_some(())?;
+            let element: u32 = parts.next()?.parse().ok()?;
+            let axis = match parts.next() {
+                Some("o") => Some((parts.next()?.parse().ok()?, false)),
+                Some("x") => Some((parts.next()?.parse().ok()?, true)),
+                Some(_) => return None,
+                None => None,
+            };
+            // an axis read as one only from a point, a button or a hat never
+            (axis.is_some() == (element & 0xFF00 == 0x200)).then_some(Input::Element { element, axis })
+        })
+        .collect()
+}
+
+/// The controller 10.8.1's settings map that SDL reads, of any kind: the first of its devices
+/// (`[Input]` `Devices`) one of its actions' mappings names — a cabinet board mapped only as a nudge
+/// or plunger sensor passed over.
+fn mapped_sdl_device(newer: &[(String, String, String)]) -> Option<&str> {
+    vpi_settings::get(newer, "Input", "Devices")?.split(';').map(str::trim).filter(|d| d.starts_with("SDLJoy_")).find(|d| action_mappings(newer).any(|(m, _, _)| m == *d))
 }
 
 /// Keys Windows acts on itself, as DirectInput codes, never passed: the Windows keys and the menu
@@ -261,12 +313,16 @@ pub fn keys(newer: &[(String, String, String)], own: &[(String, String, String)]
 /// actions with keys of its own (Future Pinball's): `key_of` gives an action's key there, as a
 /// DirectInput code, where it plays the action; those Windows acts on itself left out.
 pub fn keys_with(newer: &[(String, String, String)], key_of: impl Fn(&str) -> Option<u8>) -> Option<Keys> {
-    let device = mapped_device(newer)?;
-    let mut out = Keys::default();
+    // an XInput controller read through XInput; else any controller SDL reads, as VPX reads it
+    let (device, sdl) = match mapped_device(newer) {
+        Some(device) => (device, false),
+        None => (mapped_sdl_device(newer)?, true),
+    };
+    let mut out = Keys { sdl: sdl.then(|| device.to_string()), ..Keys::default() };
     for &(action, _) in KEYS {
         let Some(code) = key_of(action).filter(|k| *k != 0 && !WINDOWS_KEYS.contains(k)) else { continue };
         let Some(value) = vpi_settings::get(newer, "Input", &format!("Mapping.{action}")) else { continue };
-        let pressed = inputs(value, device);
+        let pressed = if sdl { elements(value, device) } else { inputs(value, device) };
         if pressed.is_empty() {
             continue;
         }
@@ -314,12 +370,36 @@ pub fn menu_button(newer: &[(String, String, String)], own: &[(String, String, S
     ways(value).filter(|(d, _, axis)| *d == device && !axis).find_map(|(_, element, _)| xinput_mask(element))
 }
 
+/// The controller and its button 10.8.1's settings open the in-game menu with, for another program
+/// playing VPX's actions (Future Pinball), where SDL reads that controller another way than through
+/// XInput (`menu_button` gives an XInput controller's): VPX's name for it and the element, a button
+/// or a hat's direction.
+pub fn menu_element(newer: &[(String, String, String)]) -> Option<(String, u32)> {
+    if mapped_device(newer).is_some() {
+        return None;
+    }
+    let device = mapped_sdl_device(newer)?;
+    let value = vpi_settings::get(newer, "Input", "Mapping.InGameUI")?;
+    ways(value).find(|(d, element, axis)| *d == device && !axis && element & 0xFF00 != 0x200).map(|(d, element, _)| (d.to_string(), element))
+}
+
 /// The key 10.8.1's settings open the in-game menu with, as a DirectInput code: its first key alone;
 /// F12, VPX's own, where the settings don't set the menu's keys.
 pub fn menu_key(newer: &[(String, String, String)]) -> Option<u8> {
     let value = match newer.iter().rev().find(|(s, n, _)| s.eq_ignore_ascii_case("Input") && n.eq_ignore_ascii_case("Mapping.InGameUI")) {
         Some((_, _, v)) => v.as_str(),
         None => "Key;69",
+    };
+    key_of(value)
+}
+
+/// The key VPX's settings pause a game with and play it on again (`Mapping.Pause`, VPX's Pause
+/// action, which turns play on and off), as a DirectInput code: its first key alone; P, VPX's own,
+/// where the settings don't set it; none where they map it to no key.
+pub fn pause_key(newer: &[(String, String, String)]) -> Option<u8> {
+    let value = match newer.iter().rev().find(|(s, n, _)| s.eq_ignore_ascii_case("Input") && n.eq_ignore_ascii_case("Mapping.Pause")) {
+        Some((_, _, v)) => v.as_str(),
+        None => "Key;19",
     };
     key_of(value)
 }
@@ -485,6 +565,73 @@ mod tests {
         assert_eq!(menu_key(&vpi_settings::parse_ini("[Input]\nMapping.InGameUI =\n")), None);
         // a controller 10.8.0 isn't given: no button for the app to watch
         assert_eq!(menu_button(&newer(HID_PAD), &own), None);
+    }
+
+    #[test]
+    fn vpxs_pause_key_as_its_settings_map_it() {
+        // P, VPX's own, where the settings don't set it
+        assert_eq!(pause_key(&vpi_settings::parse_ini("[Input]\nMapping.Start = Key;30\n")), Some(0x19));
+        // its first key, before a controller's button; Pause itself an extended one
+        assert_eq!(pause_key(&vpi_settings::parse_ini("[Input]\nMapping.Pause = Key;72 | SDLJoy_x_1;6\n")), Some(0xC5));
+        assert_eq!(pause_key(&vpi_settings::parse_ini("[Input]\nMapping.Pause = SDLJoy_x_1;6\n")), None);
+    }
+
+    /// A DualSense paired through Bluetooth, as SDL's HID driver reads it (driver mark `h`), mapped as
+    /// VPX's own layout for it: the flippers on the triggers (axes 4 and 5), the magna saves on the
+    /// shoulders (buttons 9, 10), Cross launches, Circle starts, Triangle a coin, Create the menu, the
+    /// pad's left and right (0x100, 0x101) through VPX's menu.
+    const DUALSENSE: &str = "SDLJoy_050057564c050000e60c000000006800_1";
+
+    fn dualsense() -> Vec<(String, String, String)> {
+        let d = DUALSENSE;
+        vpi_settings::parse_ini(&format!(
+            "[Input]\nDevices = Key;{d}\n\
+             Mapping.LeftFlipper = Key;225 | {d};516;o;-0.300000\n\
+             Mapping.RightFlipper = Key;229 | {d};517;o;-0.300000\n\
+             Mapping.LeftMagna = Key;224 | {d};9\n\
+             Mapping.RightMagna = Key;228 | {d};10\n\
+             Mapping.UIDecrease = {d};256\n\
+             Mapping.UIIncrease = {d};257\n\
+             Mapping.LaunchBall = Key;40 | {d};0\n\
+             Mapping.Credit1 = Key;34 | {d};3\n\
+             Mapping.Start = Key;30 | {d};1\n\
+             Mapping.InGameUI = {d};4\n\
+             Mapping.CenterNudge = Key;44 | {d};512;x;-0.800000\n"
+        ))
+    }
+
+    #[test]
+    fn a_controller_sdl_reads_another_way_given_to_another_program_as_vpx_reads_it() {
+        // Future Pinball's keys for VPX's actions, as `future_pinball::key_for` gives them
+        let key_of = |action: &str| match action {
+            "LeftFlipper" => Some(0x2A),
+            "RightFlipper" => Some(0x36),
+            "LaunchBall" => Some(0x1C),
+            "Start" => Some(0x02),
+            "Credit1" => Some(0x06),
+            "LeftMagna" => Some(0x1D),
+            "RightMagna" => Some(0x9D),
+            "CenterNudge" => Some(0x39),
+            _ => None,
+        };
+        let keys = keys_with(&dualsense(), key_of).unwrap();
+        assert_eq!(keys.sdl.as_deref(), Some(DUALSENSE));
+        let of = |code: u8| keys.keys.iter().find(|(k, _)| *k == code).map(|(_, i)| i.clone()).unwrap_or_default();
+        let button = |element: u32| Input::Element { element, axis: None };
+        assert_eq!(of(0x2A), [Input::Element { element: 0x204, axis: Some((-0.3, false)) }]);
+        assert_eq!(of(0x36), [Input::Element { element: 0x205, axis: Some((-0.3, false)) }]);
+        assert_eq!((of(0x1C), of(0x02), of(0x06), of(0x1D), of(0x9D)), (vec![button(0)], vec![button(1)], vec![button(3)], vec![button(9)], vec![button(10)]));
+        assert_eq!(of(0x39), [Input::Element { element: 0x200, axis: Some((-0.8, true)) }]);
+        // its menu button, for the app's own menu; none for an XInput controller, which XInput gives
+        assert_eq!(menu_element(&dualsense()), Some((DUALSENSE.to_string(), 4)));
+        assert_eq!(menu_element(&newer(PAD)), None);
+        // an XInput controller as before, its inputs XInput's
+        let xinput = keys_with(&newer(PAD), key_of).unwrap();
+        assert_eq!((xinput.sdl, xinput.keys.iter().find(|(k, _)| *k == 0x2A).map(|(_, i)| i.clone())), (None, Some(vec![Input::Axis { axis: 2, point: -0.3, reversed: false }])));
+        // a button never read as an axis, nor an axis without its point
+        assert_eq!(elements(&format!("{DUALSENSE};9;o;0.5 | {DUALSENSE};516 | {DUALSENSE};258"), DUALSENSE), [button(0x102)]);
+        // no controller mapped: none
+        assert!(keys_with(&vpi_settings::parse_ini("[Input]\nDevices = Key\nMapping.Start = Key;30\n"), key_of).is_none());
     }
 
     #[test]

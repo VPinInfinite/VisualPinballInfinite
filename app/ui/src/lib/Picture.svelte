@@ -3,9 +3,26 @@
   // a table's own settings always win — the score displays, and the display timing. VPX's own settings,
   // under VPX 5436's names; each row's VPX name beside what it does. For one table (`table`), its
   // own, over every table's (`IniPage`); `picker`, the page's For.
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import IniPage from './IniPage.svelte';
 
   let { table = null, picker = false, onclose = null } = $props();
+
+  // the real DMD panels plugged in, by their USB IDs: a PIN2DMD for sure, a ZeDMD perhaps
+  let panels = $state([]);
+  onMount(() => {
+    invoke('dmd_panels').then((p) => (panels = p), () => {});
+  });
+  const plugged = (kind) => panels.find((p) => p.kind === kind);
+  const isOn = (v) => v === '1' || v === 'true';
+  const panelOn = (get) => isOn(get('Plugin.DMDUtil/Enable') ?? '0');
+  function panelWhat() {
+    const seen = panels.map((p) => (p.sure ? `a ${p.kind}` : `perhaps a ${p.kind}`));
+    const now = seen.length ? `Plugged in now: ${seen.join(' and ')}. ` : '';
+    return `${now}For a cabinet with a real LED DMD panel plugged in by USB: on, the score display shows on the panel as well as on screen, through VPX’s own DMD add-on. It shows on the kinds of panel switched on below; a PIN2DMD plugged in is switched on by itself before its first game. Nothing to install. Leave it off without a panel.`;
+  }
+  const kindRow = (kind, label, what) => ({ label, kind: 'toggle', key: `Plugin.DMDUtil/${kind}`, def: false, when: panelOn, what, vpx: `[Plugin.DMDUtil] ${kind}` });
 
   // VPX keeps a colour as Windows does, red in the lowest byte
   const hex = (v) => '#' + [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff].map((c) => c.toString(16).padStart(2, '0')).join('');
@@ -13,14 +30,15 @@
   let keyEntering = $state(false);
   let keyDraft = $state('');
   const colour = (h) => String(parseInt(h.slice(5, 7), 16) * 65536 + parseInt(h.slice(3, 5), 16) * 256 + parseInt(h.slice(1, 3), 16));
-  // VPX's eight segment display looks with build 5436's defaults (`segments::PROFILES`)
+  // VPX's eight segment display looks with the defaults of the build the app is made for (10.9.0's
+  // from RC1: each lit color its emitter's, brightness 2.5 where 1 is the screen's white)
   const SEGMENTS = [
-    ['Neon plasma', 0x001e96ff],
+    ['Neon plasma', 0x002d52ff],
     ['VFD blueish', 0x00ffef3f],
-    ['VFD greenish', 0x00ecff48],
-    ['Red LED', 0x001523ff],
+    ['VFD greenish', 0x00c8ff00],
+    ['Red LED', 0x001000ff],
     ['Green LED', 0x0023ff15],
-    ['Yellow LED', 0x0023ffff],
+    ['Yellow LED', 0x0000aaff],
     ['Generic plasma', 0x00ffffff],
     ['Generic LED', 0x00ffffff],
   ];
@@ -221,7 +239,14 @@
         { label: 'PIN2DMD colorings', kind: 'toggle', key: 'Plugin.VNI/Enable', def: true, vpx: '[Plugin.VNI] Enable' },
         { label: 'Your PIN2DMD key', kind: 'custom', name: 'key', allTables: true, keys: ['Plugin.VNI/PacKey'], what: 'Some colorings made for PIN2DMD panels come locked (a .pac file) and only play with the key of the PIN2DMD panel they were bought for. If you own a PIN2DMD panel, its key unpacks them before a game, so VPX plays them (Tools › Color DMD unpacks them at once); without one, those few colorings stay off and everything else plays. Kept in the settings file, never shown again.', vpx: '[Plugin.VNI] PacKey' },
         { label: 'Segment displays', kind: 'custom', name: 'profiles', keys: profileKeys, what: 'Each of VPX’s eight looks for older machines’ digits: its lit and unlit colors, brightness and the glow behind; a table chooses the look its displays use.', vpx: '[Alpha] Profile1…8 Color, Unlit, Brightness, DiffuseGlow' },
-        { label: 'A real DMD panel, built in', kind: 'toggle', key: 'Plugin.DMDUtil/Enable', def: false, onLabel: 'On: shown on the panel', offLabel: 'Off', what: 'For a cabinet with a real LED DMD panel plugged in by USB (or on the network): ZeDMD, PIN2DMD or Pixelcade. On, the score display shows on the panel as well as on screen, driven by libdmdutil, the same part VPX uses; it finds the panel by itself. Nothing to install. Leave it off without a panel.', vpx: '[Plugin.DMDUtil] Enable' },
+        { label: 'A real DMD panel, built in', kind: 'toggle', key: 'Plugin.DMDUtil/Enable', def: false, onLabel: 'On: shown on the panel', offLabel: 'Off', what: panelWhat, vpx: '[Plugin.DMDUtil] Enable' },
+        kindRow('ZeDMD', 'On a ZeDMD', () => {
+          const z = plugged('ZeDMD');
+          return z ? `Perhaps plugged in: ${z.chip} is one a ZeDMD is built on, and other boards use it too. On, VPX looks for the ZeDMD on such chips as each game starts.` : 'None seen plugged in. On, VPX looks for one on the USB chips a ZeDMD is built on as each game starts: leave it off without one, as other boards on those chips are disturbed by the search.';
+        }),
+        kindRow('PIN2DMD', 'On a PIN2DMD', () => (plugged('PIN2DMD') ? 'Plugged in now.' : 'None plugged in now.')),
+        kindRow('Pixelcade', 'On a Pixelcade', 'A Pixelcade has no USB ID to tell it by: on, VPX asks the serial ports for one as each game starts, so leave it off without one.'),
+        kindRow('PinDMD3', 'On a PinDMD3', 'On, VPX looks for a PinDMD3 as each game starts: leave it off without one.'),
       ],
     },
     {
@@ -284,7 +309,7 @@
         <span class="digits" style="color: {hex(litV)}; text-shadow: 0 0 10px {hex(litV)}">88:88</span>
         <label>Lit <input type="color" value={hex(litV)} oninput={(e) => set(k('Color'), colour(e.currentTarget.value))} /></label>
         <label>Unlit <input type="color" value={hex(unlitV)} oninput={(e) => set(k('Unlit'), colour(e.currentTarget.value))} /></label>
-        <label>Brightness <input class="select n" type="number" min="0.1" max="100" step="0.5" value={get(k('Brightness')) ?? 5} onchange={(e) => set(k('Brightness'), e.currentTarget.value)} /></label>
+        <label>Brightness <input class="select n" type="number" min="0.1" max="25" step="0.1" value={get(k('Brightness')) ?? 2.5} onchange={(e) => set(k('Brightness'), e.currentTarget.value)} /></label>
         <label>Glow <input class="select n" type="number" min="0" max="10" step="0.1" value={get(k('DiffuseGlow')) ?? 1} onchange={(e) => set(k('DiffuseGlow'), e.currentTarget.value)} /></label>
       </div>
     {/each}

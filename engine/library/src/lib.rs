@@ -57,3 +57,4 @@ pub mod vps;
 pub mod vpx;
 pub mod vpx_addon;
 pub mod vpx_test;
+pub mod vpmu;

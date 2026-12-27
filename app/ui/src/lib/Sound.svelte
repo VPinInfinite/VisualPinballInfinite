@@ -5,6 +5,7 @@
   // changed.
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import Icon from './Icon.svelte';
   import SpeakerPreview from './SpeakerPreview.svelte';
   import { notice } from './store.svelte.js';
@@ -31,6 +32,26 @@
   }
 
   onMount(load);
+
+  // a tone on each speaker of an output in turn: which one plays now, said beside its Test
+  let testing = $state(null);
+  let speaker = $state(null);
+  onMount(() => {
+    const off = listen('sound-test', (e) => (speaker = e.payload));
+    return () => off.then((f) => f());
+  });
+  async function test(which, output) {
+    if (testing) return;
+    testing = which;
+    speaker = null;
+    try {
+      await invoke('sound_test', { output: output || null });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+    testing = null;
+    speaker = null;
+  }
 
   async function save() {
     busy = true;
@@ -89,6 +110,12 @@
   ];
 </script>
 
+<!-- an output's Test: a tone on each of its speakers in turn, the one playing said beside it -->
+{#snippet tester(which, output)}
+  <button type="button" class="btn small" disabled={!!testing} onclick={() => test(which, output)} title="A short tone on each of its speakers in turn"><Icon name="speaker" size={14} />Test</button>
+  {#if testing === which}<span class="playing" aria-live="polite">{speaker ? `Playing: ${speaker.name}${speaker.of > 1 ? ` (${speaker.speaker + 1} of ${speaker.of})` : ''}` : 'Starting…'}</span>{/if}
+{/snippet}
+
 <div class="page" data-loading={draft || problem ? undefined : ''}>
   <header>
     <div class="title">
@@ -113,12 +140,14 @@
         <select class="select long" value={draft.playfieldOutput || ''} onchange={(e) => (draft.playfieldOutput = e.currentTarget.value || null)}>
           {#each choices(draft.playfieldOutput) as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
         </select>
+        {@render tester('playfield', draft.playfieldOutput)}
       </div>
       <div class="row">
         <span class="name">The backglass’s sounds</span>
         <select class="select long" value={draft.backglassOutput || ''} onchange={(e) => (draft.backglassOutput = e.currentTarget.value || null)}>
           {#each choices(draft.backglassOutput) as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
         </select>
+        {@render tester('backglass', draft.backglassOutput)}
       </div>
       <p class="note">A cabinet often sends the playfield’s sounds to the speakers or shakers in its body and the backglass’s to the speakers in its backbox. One set of speakers can play both.</p>
       {#if onDefault && view?.defaultName}
@@ -135,6 +164,7 @@
             <option value="">None — off</option>
             {#each choices(draft.hapticOutput).slice(1) as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
           </select>
+          {#if draft.hapticOutput}{@render tester('haptic', draft.hapticOutput)}{/if}
         </div>
         {#if draft.hapticOutput}
           <div class="row">
@@ -232,6 +262,7 @@
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .name { min-width: 190px; color: var(--fg-soft); font-size: 14px; }
   .select.long { min-width: 460px; }
+  .playing { font-size: 13px; color: var(--accent); }
   .speakers { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 20px; align-items: start; }
   @media (max-width: 900px) { .speakers { grid-template-columns: 1fr; } .preview { order: -1; } }
   .layouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }

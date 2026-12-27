@@ -60,6 +60,13 @@ pub struct Read {
     /// place of a ROM.
     #[serde(default)]
     pub spike2: bool,
+    /// Whether its machine runs in VPMU (`table::ScriptFacts::vpmu`), from a set made from the
+    /// player's own game software, not one of PinMAME's: the set its script hands VPMU's controller
+    /// (`vpmu_set`), else its game name.
+    #[serde(default)]
+    pub vpmu: bool,
+    #[serde(default)]
+    pub vpmu_set: Option<String>,
     /// Why it couldn't be read.
     pub error: Option<String>,
 }
@@ -94,8 +101,9 @@ pub struct Remembered {
 /// PinMAME naming no version; 12: the global physics set it plays; 13: whether the backglass server
 /// is its machine's controller; 14: a DMD folder its script shows nothing from left out; 15: a VR
 /// room told from the table file; 16: names from the script made folders' only where each is plain;
-/// 17: a table played through SPIKE 2 VPX told from its script, needing no ROM).
-const VERSION: u32 = 17;
+/// 17: a table played through SPIKE 2 VPX told from its script, needing no ROM; 18: a table whose
+/// machine runs in VPMU told from its script; 19: the set it hands VPMU's controller).
+const VERSION: u32 = 19;
 
 impl Remembered {
     /// The default place: `Library\tables.json` in the player's data folder.
@@ -261,6 +269,8 @@ pub fn scan(folder: &Path, remembered: &mut Remembered, mut progress: impl FnMut
                 read.uses_pup = facts.uses_pup;
                 read.b2s_controller = facts.b2s_controller;
                 read.spike2 = facts.spike2;
+                read.vpmu = facts.vpmu;
+                read.vpmu_set = facts.vpmu_set;
                 read.physics_set = facts.physics_set;
                 read.vr_room = facts.vr.room;
                 read.vr_by_itself = facts.vr.by_itself;
@@ -282,6 +292,8 @@ pub fn scan(folder: &Path, remembered: &mut Remembered, mut progress: impl FnMut
             read.uses_pup = s.uses_pup;
             read.b2s_controller = s.b2s_controller;
             read.spike2 = s.spike2;
+            read.vpmu = s.vpmu;
+            read.vpmu_set = s.vpmu_set;
         }
     }
     remembered.tables = found.iter().map(|(p, r)| (key(p), r.clone())).collect();
@@ -822,7 +834,9 @@ pub fn in_library(layout: &Layout, path: &Path) -> bool {
 pub fn holds(layout: &Layout, aliases: &Aliases, media: &[(String, PathBuf, Vec<String>)], around: &Around, path: &Path, read: &Read) -> Holds {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let beside = |ext: &str| existing(path.with_extension(ext));
-    let rom_set = read.game_name.as_deref().filter(|_| read.pinmame).map(|g| aliases.resolve(g));
+    // PinMAME's set, after VPinMAME's aliases; VPMU's as its table names it, which VPMU looks for in the
+    // same folders (`pinmame\roms` beside the table first, then PinMAME's `roms`)
+    let rom_set = read.game_name.as_deref().filter(|_| read.pinmame).map(|g| aliases.resolve(g)).or_else(|| read.vpmu_set.clone().or_else(|| read.game_name.clone()).filter(|_| read.vpmu));
     let table_dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     // its ROM, AltSound pack and colouring in its own folder first, as VPX 10.8.1's plugins look
     // (`pinmame\roms`, `altsound` or `pinmame\altsound`, `serum`, `vni` or `pinmame\altcolor`),

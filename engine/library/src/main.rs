@@ -261,14 +261,18 @@ fn run() -> Result<(), String> {
             let layout = Layout::reference();
             let aliases = library::installed::Aliases::load(&layout.vpinmame);
             let mut tables: Vec<(PathBuf, String)> = Vec::new();
+            let mut vpmu = std::collections::HashSet::new();
             for path in library::installed::table_files(&layout.tables)? {
                 let Ok(facts) = library::table::read(&path) else { continue };
                 if let Some(set) = facts.game_name.as_deref().filter(|_| facts.pinmame).map(|g| aliases.resolve(g)) {
                     tables.push((path, set));
+                } else if let Some(set) = facts.vpmu_set.as_deref().or(facts.game_name.as_deref()).filter(|_| facts.vpmu) {
+                    // a table made for VPMU: its set VPMU's own, as its script hands VPMU's controller
+                    vpmu.insert(set.to_lowercase());
                 }
             }
             let all = library::roms::all_rom_files()?;
-            let list = library::rom_inventory::inventory(&layout, &tables, &all);
+            let list = library::rom_inventory::inventory(&layout, &tables, &all, &vpmu);
             let name = |p: &PathBuf| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             for e in &list {
                 let tables: Vec<String> = e.used_by.iter().map(name).collect();
@@ -682,7 +686,7 @@ fn identify(path: &Path, db: &Database) -> Result<(), String> {
     let layout = Layout::reference();
     // with no table, the table its companions are named for, found among those installed
     let mut for_table = table_stem.clone();
-    let companion = contents.files.iter().find(|(_, k)| matches!(k, Kind::Backglass | Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::BackglassPlaces));
+    let companion = contents.files.iter().find(|(_, k)| matches!(k, Kind::Backglass | Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::BackglassPlaces | Kind::DisplayLayout));
     if table_entry.is_none()
         && let Some((e, _)) = companion
     {

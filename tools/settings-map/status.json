@@ -883,6 +883,13 @@
       "what": "The cabinet input boards (CSD's PinOne boards) already given their nudge and plunger sensors in VPX's settings, by VPX's names for them, separated by ;. A board is set up once, the first time a game starts with it plugged in, and left as the player changes it after; take one out of the list to have it set up again."
     },
     {
+      "key": "DmdPanelsSetUp",
+      "label": "Real DMD panels set up",
+      "kind": "string",
+      "def": "",
+      "what": "The kinds of real DMD panel already switched on in VPX's DMD add-on (`[Plugin.DMDUtil]`), separated by commas: a PIN2DMD is switched on once, the first time a game starts with one plugged in where VPX's own PinMAME add-on plays the machines, and left as the player changes it after; take it out of the list to have it set up again."
+    },
+    {
       "key": "VrProgram",
       "label": "The VR program VPX plays with",
       "kind": "string",

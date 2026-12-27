@@ -4,7 +4,7 @@ The library shows every table in your tables folder, with its picture, maker, ye
 
 ## Tiles or a list
 
-- **Tiles** show a picture of each table: its playfield, backglass or wheel (**Playfield**, **Backglass** or **Wheel** above the tables), at the size you set (**Size**). Under it are its name, maker and year, its stars, a tag for what plays it (**VPX**, or **FP** for Future Pinball), tags for what it holds (backglass, ROM, PinUP pack, AltSound pack, color DMD, an achievement pack) and VPS's tags for its release (VR, FSS, nFozzy, SSF, DOF and more: point at one to see what it means). Point at a tile for its play button.
+- **Tiles** show a picture of each table: its playfield, backglass or wheel (**Playfield**, **Backglass** or **Wheel** above the tables), at the size you set (**Size**). Under it are its name, maker and year, its stars, a tag for what plays it (**VPX**, or **FP** for Future Pinball), tags for what it holds (backglass, ROM, PinUP pack, AltSound pack, color DMD, an achievement pack), **Update** where VPS lists a newer release of it (point at it to see which), and VPS's tags for its release (VR, FSS, nFozzy, SSF, DOF and more: point at one to see what it means). Point at a tile for its play button.
 - **The list** shows a row for each table: maker, year, rating, version, authors, what it holds (backglass, ROM, PinUP pack, AltSound pack, color DMD, achievement pack) and when you last played it. **Columns** chooses which columns show, VPS's tags and each kind of media among them. Click a column's heading to sort by it.
 - **Sort** by name, year, maker, recently added or rating.
 - **Has**, above the tables, shows only the tables with a backglass, ROM, PinUP pack, AltSound pack, color DMD or achievement pack, or, with **VR**, those VPS lists as made for VR (VR, Hybrid or Mixed Reality: see [VR](VR)). Tick several to see only the tables that have them all.
@@ -15,7 +15,7 @@ Settings › Library sets what the library opens as (**It opens as**: tiles or a
 
 ## Groups down the side
 
-- **All tables**, **Favourites**, **Top rated** (the tables you've given stars, the most stars first), **Recently played**, **Recently added** (the newest twenty), and **Needs attention**: the tables needing a look, each kind on its own (**VPS match to confirm**, **Files missing**, **Files not right**, **Failed its test**, **Couldn't be read**, **Here twice**). Where PinUP packs are there but named so VPX won't find them, **Rename all** renames them to the names their tables' scripts ask for.
+- **All tables**, **Favourites**, **Top rated** (the tables you've given stars, the most stars first), **Recently played**, **Recently added** (the newest twenty), **Updates on VPS** (the tables VPS lists a newer release of: a later release of the same kind by one of its authors, or a later version than yours, told by its VPS match), and **Needs attention**: the tables needing a look, each kind on its own (**VPS match to confirm**, **Files missing**, **Files not right**, **Failed its test**, **Couldn't be read**, **Here twice**). Where PinUP packs are there but named so VPX won't find them, **Rename all** renames them to the names their tables' scripts ask for.
 - **Smart playlists:** **VPX** and **Future Pinball**, where your library holds both; VPin Workshop's tables, Originals, The 1990s, and playlists made from VPS's tags: a release's features such as SSF, VR or FastFlips, or a machine's themes. The five biggest show until you choose others in Settings › Library › Playlists › **Smart playlists from VPS's tags**, listed there A to Z.
 - **Your playlists:** **New playlist** makes one. **Add to a playlist…**, in a table's **…** menu or on its right-click, puts a table in one or takes it out. Settings › Library › Playlists renames, reorders or deletes them (their tables stay in the library).
 - **Browse by** maker, decade or type.
@@ -78,17 +78,19 @@ Each table is matched to its entry on VPS by its file's name, the name, version 
 
 **VPS browser** at the top has three views:
 
-- **All machines:** every machine VPS lists, as cards. Filter them by maker, era, machine type and table format, show only those **Not in my library**, and sort by newest release, name, year or most releases. **VPS has** shows only the machines VPS has a backglass, a PinUP pack or another kind of file for, each kind you tick shown as a chip.
+- **All machines:** every machine VPS lists, as cards. Filter them by maker, era, machine type, table format and the site their tables are on (VPUniverse, VPForums, Pinball Nirvana or another: with **VPS has**, what you tick there must be on that site too), show only those **Not in my library**, and sort by newest release, name, year or most releases. **VPS has** shows only the machines VPS has a backglass, a PinUP pack or another kind of file for, each kind you tick shown as a chip.
 - **For your tables:** your library against VPS's list. For each kind of file (backglasses, ROMs, PinUP packs, AltSound packs, color DMDs, POV files, wheels, toppers), how many of your tables have one, out of those VPS lists one for, and which tables have none: choose one to see VPS's files of that kind beside the list.
 - **Recommended:** machines you don't have, picked by what you play (the makers, eras, themes and designers of your favourites, your best-rated and most-played tables) and by what VPS shows (VPin Workshop's tables, many releases, a new one this month, a ROM you have with no table), each saying why. **New list** picks again.
 
-A machine's card opens a panel beside the cards: who designed it, every release and file VPS lists for it, **On VPS's site**, and **Open in my library** for one you have.
+A machine's card opens a panel beside the cards: who designed it, every release and file VPS lists for it, each saying which site it's on (the site chosen above first), **On VPS's site**, and **Open in my library** for one you have.
 
 ### A file's page inside the app
 
 A file's **Get**, in the VPS browser or on a table's page, opens its page inside the app: VPUniverse's, VPForums' or wherever its authors released it. It's a browser of the app's own, with back, forward and **Load it again**. Sign in to a site there once and you stay signed in, apart from your usual browser: **Sign out** signs you out of every site shown there, and **In my browser** opens the page in your usual browser. The button at its left goes back to what showed before.
 
 What you download there goes into `Downloads\Visual Pinball Infinite`, the bar at the top showing how much has come, and then waits under **to import** at the top of the app, each download with the table it was got for. **Import all** puts them in place through the drop window (see [Adding tables](Adding-tables)), each dropped on its own table, and what's added leaves that folder for the Recycle Bin. The cross beside a download takes it out. A download still coming can be cancelled: **Cancel** on its row under **to import**, or on its task in the list of what runs in the background.
+
+What you download for your tables in your own browser shows under **to import** too: a table, backglass, PinUP pack, AltSound pack, coloring or ROM that lands in your Downloads folder. Imported or put aside, it stays in your Downloads folder and isn't offered again. Settings › Library › **Your Downloads folder** turns it off.
 
 ## Tools
 

@@ -321,6 +321,8 @@ export const vps = $state({
   era: 'all',
   type: 'all',
   format: 'VPX',
+  /** the site its files are got from (`VPUniverse`, `VPForums`, `Pinball Nirvana`, `other`), else `all` */
+  site: 'all',
   sort: 'newest',
   notMine: false,
   has: [],
@@ -491,13 +493,33 @@ function sternCardOf(path) {
   return n.includes('.sdcard.raw') && (n.endsWith('.zip') || n.endsWith('.raw')) ? 'spike2' : null;
 }
 
-/** A Stern card dropped on the app, for SPIKE 2 VPX: one for Stern's newest board said to be no use
- *  to it; dropped on a table's page, that table prepared with it — one SPIKE 2 VPX's own maps
- *  prepare, or a build SPIKE 2 VPX made, whose card it changes — else the tables its maps prepare for
- *  the card's game offered
- *  (`app.spike2Card`). The card itself is never read here: SPIKE 2 VPX's own code takes it. */
+/** A Stern card dropped on the app: one for Stern's newest board said to be no use; dropped on the
+ *  page of a table SPIKE 2 VPX plays — one it prepared, or one made for VPMU played through it — that
+ *  table given it by SPIKE 2 VPX; else the game's set made from it by VPMU, which every table made for
+ *  VPMU of that game plays from. Where VPMU isn't here, an older SPIKE 2 VPX's own maps: the tables
+ *  they prepare for the card's game offered (`app.spike2Card`). The card itself is never read here:
+ *  VPMU's or SPIKE 2 VPX's own code takes it. */
 async function sternCard(card, tableId) {
   const name = card.split(/[\\/]/).pop();
+  if (sternCardOf(card) === 'spike3') {
+    notice(`${name} is for one of Stern’s SPIKE 3 games, which neither VPMU nor SPIKE 2 VPX plays.`, { kind: 'problem' });
+    return;
+  }
+  const t = tableId ? app.tables.find((x) => x.id === tableId) : null;
+  if (t?.spike2 || (t?.vpmu && t.throughSpike2)) {
+    await prepareWithCard(t, card);
+    return;
+  }
+  // VPMU here: the game's set made from the card
+  const vpmu = await invoke('vpmu_state').catch(() => null);
+  if (vpmu?.app) {
+    try {
+      if (await invoke('vpmu_build', { software: card })) notice(`VPMU is making its game’s set from ${name}: the bar at the top shows how it goes.`, { kind: 'info' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+    return;
+  }
   let found;
   try {
     found = await invoke('spike2_card_tables', { card });
@@ -505,12 +527,8 @@ async function sternCard(card, tableId) {
     notice(String(e), { kind: 'problem' });
     return;
   }
-  if (found.kind === 'spike3') {
-    notice(`${name} is for one of Stern’s SPIKE 3 games, which SPIKE 2 VPX doesn’t play.`, { kind: 'problem' });
-    return;
-  }
-  if (!found.installed) {
-    notice(`${name} is a Stern SPIKE 2 card, for SPIKE 2 VPX, which isn’t on this PC: Settings › Library has its download page.`, { kind: 'problem' });
+  if (!found.installed || !found.wanted.length) {
+    notice(`${name} is a Stern SPIKE 2 card: VPMU, which runs its game in VPX, makes the game’s set from it, and it isn’t in VPX yet. Settings › Library gets it.`, { kind: 'problem' });
     return;
   }
   // the tables SPIKE 2 VPX's own maps prepare for its game
@@ -519,7 +537,6 @@ async function sternCard(card, tableId) {
     notice(`SPIKE 2 VPX has no table for ${name}’s game (${found.game}) yet: it prepares the tables its own maps name, in its window’s Supported Tables.`, { kind: 'problem' });
     return;
   }
-  const t = tableId ? app.tables.find((x) => x.id === tableId) : null;
   if (t && found.tables.some((f) => f.id === t.id)) {
     await prepareWithCard(t, card);
     return;
@@ -546,7 +563,7 @@ async function sternCard(card, tableId) {
 export async function prepareWithCard(t, card) {
   try {
     const began = await invoke('spike2_prepare', { id: t.id, card });
-    if (began) notice(t.spike2 ? `Changing ${t.short}’s Stern card in SPIKE 2 VPX: the tasks list shows how it’s going.` : `Preparing ${t.short} with your Stern card in SPIKE 2 VPX: the tasks list shows how it’s going. The copy it makes becomes a build of its own.`, { kind: 'info' });
+    if (began) notice(t.spike2 || t.throughSpike2 ? `Changing ${t.short}’s Stern card in SPIKE 2 VPX: the tasks list shows how it’s going.` : t.vpmu ? `Pairing ${t.short} with its game in SPIKE 2 VPX: the tasks list shows how it’s going. It plays through SPIKE 2 VPX once it’s done.` : `Preparing ${t.short} with your Stern card in SPIKE 2 VPX: the tasks list shows how it’s going. The copy it makes becomes a build of its own.`, { kind: 'info' });
   } catch (e) {
     notice(String(e), { kind: 'problem' });
   }
@@ -707,26 +724,67 @@ export async function testTable(id) {
 /** Everything the make-media window offers, the playfield cut as VPS's pictures are. */
 export const ALL_MEDIA = { kinds: ['playfield', 'video', 'backglass', 'dmd', 'wheel'] };
 
-/** A table's media made: our player's pictures and video with no window, then the wheel drawn from
- *  its pictures, as `wanted` asks. */
-/** A table's media made (`quiet`: no notice of its own, one of many being made). */
-export async function makePictures(id, wanted = ALL_MEDIA, { quiet = false } = {}) {
-  if (app.makingIds.includes(id)) return;
-  app.makingIds.push(id);
-  try {
-    await invoke('make_pictures', { id, wanted });
-    if (wanted.kinds.includes('wheel')) {
-      // drawn from its pictures as they are now, a backglass just made among them
-      await reload();
+/** Wheels drawn one at a time, each from its table's pictures as they are when its turn comes (many
+ *  at once would hold all their pictures in memory together), said in the tasks bar while any waits
+ *  or is being drawn: how many of how many, and whose. */
+const wheels = { turn: Promise.resolve(), done: 0, of: 0, now: null, task: null };
+
+function tellWheels() {
+  const { done, of, now } = wheels;
+  if (!wheels.task) wheels.task = invoke('task_begin', { label: 'Drawing wheels', of }).catch(() => null);
+  const task = wheels.task;
+  if (done >= of) {
+    // every one drawn: the task ended, the count begun again
+    wheels.task = null;
+    wheels.done = wheels.of = 0;
+    task.then((id) => id != null && invoke('task_end', { id }).catch(() => {}));
+  } else {
+    const label = now ? `Drawing ${now}'s wheel` : 'Drawing wheels';
+    task.then((id) => id != null && invoke('task_count', { id, done, of, label }).catch(() => {}));
+  }
+}
+
+/** A table's wheel drawn in its turn and kept: from its pictures as they are then, read again first
+ *  where our player has just made some (`fresh`, a backglass among them). */
+function drawWheelFor(id, fresh) {
+  wheels.of += 1;
+  tellWheels();
+  const drawn = wheels.turn
+    .then(async () => {
+      wheels.now = tableById(id)?.short ?? null;
+      tellWheels();
+      if (fresh) await reload();
       const t = tableById(id);
       if (t) await invoke('save_wheel', { id, png: Array.from(await drawWheel(t)) });
-    }
+    })
+    .finally(() => {
+      wheels.done += 1;
+      wheels.now = null;
+      tellWheels();
+    });
+  wheels.turn = drawn.catch(() => {});
+  return drawn;
+}
+
+/** A table's media made: our player's pictures and video with no window, then the wheel drawn from
+ *  its pictures, as `wanted` asks (`quiet`: no notice of its own, one of many being made;
+ *  `gather`: a problem handed back rather than said, for a run of many to say once). What went
+ *  wrong, else null. */
+export async function makePictures(id, wanted = ALL_MEDIA, { quiet = false, gather = false } = {}) {
+  if (app.makingIds.includes(id)) return null;
+  app.makingIds.push(id);
+  let problem = null;
+  try {
+    await invoke('make_pictures', { id, wanted });
+    if (wanted.kinds.includes('wheel')) await drawWheelFor(id, wanted.kinds.some((k) => k !== 'wheel'));
     const t = tableById(id);
     if (!quiet) notice(`The media for ${t ? t.short : 'it'} are made: they’re on its page.`, { kind: 'done' });
   } catch (e) {
-    notice(String(e), { kind: 'problem' });
+    problem = String(e);
+    if (!gather) notice(problem, { kind: 'problem' });
   }
   app.makingIds = app.makingIds.filter((x) => x !== id);
+  return problem;
 }
 
 /** A Future Pinball table's media recorded from the game itself, played on the user's screens in
@@ -747,11 +805,7 @@ export async function recordMedia(id, { wheel = false } = {}) {
     if (r.problem) {
       notice(`${r.name}’s media weren’t recorded: ${r.problem}`, { kind: 'problem' });
     } else {
-      if (wheel) {
-        await reload();
-        const t = tableById(id);
-        if (t) await invoke('save_wheel', { id, png: Array.from(await drawWheel(t)) });
-      }
+      if (wheel) await drawWheelFor(id, true);
       notice(`${tableById(id)?.short ?? r.name}’s media are recorded: they’re on its page.`, { kind: 'done' });
     }
   } catch (e) {
@@ -893,6 +947,26 @@ function reload() {
   return reloading;
 }
 
+// the app's word that the library changed: read again, one reading at a time, and once more after
+// it where the word came again meanwhile — making many tables' media says it once a table
+let following = null;
+let changedAgain = false;
+function changed() {
+  if (following) {
+    changedAgain = true;
+    return;
+  }
+  following = reload()
+    .catch(() => {})
+    .finally(() => {
+      following = null;
+      if (changedAgain) {
+        changedAgain = false;
+        changed();
+      }
+    });
+}
+
 function take(reply) {
   app.status = reply.status;
   app.tables = reply.tables;
@@ -946,7 +1020,7 @@ export async function start() {
   await listen('library-status', (e) => {
     app.status = e.payload;
   });
-  await listen('library-changed', () => reload());
+  await listen('library-changed', () => changed());
   await listen('tasks', (e) => {
     app.tasks = e.payload;
   });
@@ -969,14 +1043,22 @@ export async function start() {
   });
   await listen('web-download-goes-on', (e) => notice(`${e.payload || 'The download'} couldn’t be cancelled: it goes on downloading.`, { kind: 'problem' }));
   invoke('inbox_list').then((l) => (vps.inbox = l)).catch(() => {});
+  // VPMU's sets made from the player's game software, by VPMU's app in the background
+  await listen('vpmu-built', (e) => {
+    const { made, problem } = e.payload;
+    if (made?.length) notice(`VPMU made ${made.length === 1 ? 'the set' : `${made.length} sets`} from your game software: ${made.join(', ')}. ${made.length === 1 ? 'Its tables play' : 'Their tables play'} now.`, { kind: 'done' });
+    else notice(`VPMU made no set from it${problem ? `: ${problem}` : '.'}`, { kind: 'problem' });
+  });
   // a Stern card imported by SPIKE 2 VPX on a table's page: the build it plays, opened from the
   // notice once the library has it
   await listen('spike2-prepared', (e) => {
-    const { table, problem } = e.payload;
+    const { table, problem, unpaired = [] } = e.payload;
     if (problem) {
       notice(`SPIKE 2 VPX: ${problem}`, { kind: 'problem' });
       return;
     }
+    // SPIKE 2 VPX keeps one table for a game and card: those it paired before play in VPX directly now
+    if (unpaired.length) notice(`${unpaired.join(', ')} ${unpaired.length === 1 ? 'plays' : 'play'} in VPX directly from now: SPIKE 2 VPX pairs one table for a game and card.`, { kind: 'info' });
     const name = (table || '').split('\\').pop().replace(/\.vpx$/i, '');
     const open = () => {
       const t = app.tables.find((x) => x.path.toLowerCase() === (table || '').toLowerCase());
@@ -1349,7 +1431,9 @@ export function problems(t) {
   if (t.waiting) add('missing', 'warn', 'No table file yet: get one from Table files on VPS on its page, or drop yours onto its page');
   if (t.readError) add('read', 'bad', 'Its file couldn’t be read');
   if (t.guess) add('match', 'warn', 'Its VPS match is a guess, to confirm');
-  if (t.rom && !t.holds.rom) add('missing', 'bad', `Its ROM (${t.rom}) isn’t installed. ${t.onVps.game ? 'Get it from the table’s VPS page and drop it onto the app.' : 'Drop it onto the app once you have it.'}`);
+  // a table made for VPMU: its set, which VPMU makes from your own game software
+  if (t.vpmu && (t.vpmu.state ? t.vpmu.state !== 'ready' : !t.vpmu.file)) add('missing', 'bad', t.vpmu.state === 'wrong' ? `Its VPMU set (${t.vpmu.set}) isn’t right: make it again from your game software, on its page.` : `Its VPMU set (${t.vpmu.set || t.rom}) isn’t made yet: VPMU makes it from your own game software (Make it…, on its page).`);
+  else if (t.rom && !t.holds.rom && !t.vpmu) add('missing', 'bad', `Its ROM (${t.rom}) isn’t installed. ${t.onVps.game ? 'Get it from the table’s VPS page and drop it onto the app.' : 'Drop it onto the app once you have it.'}`);
   for (const h of t.holds.helpers) if (!h.path) add('missing', 'bad', `A script it loads, ${h.name}, isn’t there`);
   for (const f of t.holds.foldersMissing) add('missing', 'warn', `The folder its script names for its DMD’s pictures, ${f}, isn’t there`);
   // the check's words name the ROM themselves
@@ -1401,6 +1485,15 @@ export const VPS_TAGS = [
 
 /** A table's tags: the files it holds, an achievement pack made for it, then VPS's for its table
  * file. */
+/** A newer release of a table VPS lists (`t.newer`), in words. */
+export function newerSaid(t) {
+  const n = t?.newer;
+  if (!n) return '';
+  if (n.sameRelease) return `VPS lists version ${n.version} of this release${n.yours ? `; yours is ${n.yours}` : ''}`;
+  const added = n.added ? `, added ${new Date(n.added).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+  return `VPS lists a newer release by its authors${n.version ? `, version ${n.version}` : ''}${added}`;
+}
+
 export function tagsOf(t) {
   const out = [];
   // what plays it: VPX, Future Pinball or Pinball FX (a page waiting for its table file, none yet)
@@ -1412,8 +1505,14 @@ export function tagsOf(t) {
   }
   // a table SPIKE 2 VPX has prepared: the Stern game's own program beside VPX, from the user's card
   if (t.spike2) out.push({ label: 'SPIKE 2', kind: 'format', fmt: 'spike2', title: 'Played through SPIKE 2 VPX, which runs Stern’s own program for the game beside VPX' });
+  // a table made for VPMU played through SPIKE 2 VPX, which pairs it with your card
+  if (t.vpmu && t.throughSpike2) out.push({ label: 'SPIKE 2', kind: 'format', fmt: 'spike2', title: 'Played through SPIKE 2 VPX, which pairs it with your card and plays it in VPX through VPMU' });
+  // a table whose machine runs in VPMU, VPX's add-on for the machines PinMAME doesn't run
+  if (t.vpmu) out.push({ label: 'VPMU', kind: 'format', fmt: 'spike2', title: 'Its machine runs in VPMU, inside VPX, from a set made from your own game software' });
+  // a newer release of it on VPS
+  if (t.newer) out.push({ label: 'Update', kind: 'update', title: newerSaid(t) });
   if (t.holds.backglass) out.push({ label: 'B2S', kind: 'has', title: 'Its backglass file' });
-  if (t.holds.rom) out.push({ label: 'ROM', kind: 'has', title: 'Its ROM' });
+  if (t.holds.rom) out.push({ label: t.vpmu ? 'Set' : 'ROM', kind: 'has', title: t.vpmu ? 'Its VPMU set' : 'Its ROM' });
   if (t.holds.pupPack) out.push({ label: 'PUP', kind: 'has', title: 'Its PinUP pack' });
   if (t.holds.altsound) out.push({ label: 'AltSound', kind: 'has', title: 'Its AltSound pack' });
   if (t.holds.colour) out.push({ label: 'Color', kind: 'has', title: 'Its color DMD' });

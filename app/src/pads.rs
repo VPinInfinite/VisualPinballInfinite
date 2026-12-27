@@ -1,6 +1,8 @@
 //! The controllers Windows' XInput lists, and the others through SDL (a PlayStation controller, a
 //! Switch Pro, a USB pad), read by the app itself while a window of its own needs them: the pause
-//! menu over VPX. A web page sees a controller only once it's been pressed while the page has the
+//! menu over VPX. And one controller as VPX names and reads it through SDL's joysticks (`Joystick`),
+//! for a game the app passes its presses to as keys (Future Pinball's), SDL started and stopped by
+//! each reader in turn (`SdlUse`), so neither stops it for the other. A web page sees a controller only once it's been pressed while the page has the
 //! focus, and Windows doesn't always give the menu the focus, while VPX, whose menu this one stands
 //! in for, reads the same controllers through SDL. Each controller's state goes to the window as the
 //! web's standard layout has it, whenever it changes, until the window is gone.
@@ -104,10 +106,61 @@ pub(crate) fn read(_slot: u32) -> Option<Gamepad> {
 /// Switch Pro, a USB pad whose layout SDL knows. Xbox controllers are left to XInput (`read`). SDL
 /// runs only while the menu shows, on the thread reading for it, its controllers heard whatever
 /// window has the focus.
+/// SDL's controllers in use on a thread, started where they weren't and let go after: the pause
+/// menu's controllers and a game's controller (`Joystick`) can be read at once, on threads of their
+/// own, so SDL is stopped whole only once the last of them lets go.
+#[cfg(windows)]
+mod sdl_use {
+    use std::sync::Mutex;
+
+    use sdl3_sys::everything::*;
+
+    /// How many readers use SDL now; held while one starts or stops it.
+    static USERS: Mutex<usize> = Mutex::new(0);
+
+    pub(crate) struct SdlUse(SDL_InitFlags);
+
+    impl SdlUse {
+        /// SDL's `flags` started for a reader, its controllers heard whatever window has the focus;
+        /// none where SDL can't start (said, for `who`).
+        pub(crate) fn start(flags: SDL_InitFlags, who: &str) -> Option<SdlUse> {
+            let mut users = USERS.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: SDL's controllers started, one reader at a time
+            unsafe {
+                SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, c"1".as_ptr());
+                if !SDL_InitSubSystem(flags) {
+                    eprintln!("{who}: SDL didn't start ({})", std::ffi::CStr::from_ptr(SDL_GetError()).to_string_lossy());
+                    return None;
+                }
+                // the controllers read as they stand, their events left unqueued
+                SDL_SetGamepadEventsEnabled(false);
+                SDL_SetJoystickEventsEnabled(false);
+            }
+            *users += 1;
+            Some(SdlUse(flags))
+        }
+    }
+
+    impl Drop for SdlUse {
+        fn drop(&mut self) {
+            let mut users = USERS.lock().unwrap_or_else(|e| e.into_inner());
+            *users = users.saturating_sub(1);
+            // SAFETY: the subsystems this reader started; SDL itself let go by the last reader
+            unsafe {
+                SDL_QuitSubSystem(self.0);
+                if *users == 0 {
+                    SDL_Quit();
+                }
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 mod others {
     use sdl3_sys::everything::*;
 
+    use super::sdl_use::SdlUse;
     use super::{Pad, axis};
 
     /// XInput's threshold for a trigger pulled (`TRIGGER_PULLED`, of 255), on SDL's scale of 32767.
@@ -115,23 +168,15 @@ mod others {
 
     pub(crate) struct Others {
         open: Vec<(SDL_JoystickID, *mut SDL_Gamepad)>,
+        // dropped after the controllers are closed
+        _sdl: SdlUse,
     }
 
     impl Others {
         /// None where SDL can't start: the Xbox controllers are read all the same.
         pub(crate) fn start() -> Option<Others> {
-            // SAFETY: SDL started on this thread alone, its controllers only; its events left
-            // unqueued, as the controllers are read as they stand (`read`)
-            unsafe {
-                SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, c"1".as_ptr());
-                if !SDL_InitSubSystem(SDL_INIT_GAMEPAD) {
-                    eprintln!("the menu's controllers: SDL didn't start ({}); Xbox controllers alone", std::ffi::CStr::from_ptr(SDL_GetError()).to_string_lossy());
-                    return None;
-                }
-                SDL_SetGamepadEventsEnabled(false);
-                SDL_SetJoystickEventsEnabled(false);
-            }
-            Some(Others { open: Vec::new() })
+            let sdl = SdlUse::start(SDL_INIT_GAMEPAD, "the menu's controllers (Xbox controllers alone)")?;
+            Some(Others { open: Vec::new(), _sdl: sdl })
         }
 
         /// Each controller SDL has now but the Xbox ones, as the web's standard layout has it.
@@ -175,13 +220,12 @@ mod others {
 
     impl Drop for Others {
         fn drop(&mut self) {
-            // SAFETY: the controllers this opened, then SDL, on the thread that started it
+            // SAFETY: the controllers this opened, on the thread that opened them; SDL let go after
+            // (`SdlUse`)
             unsafe {
                 for &(_, pad) in &self.open {
                     SDL_CloseGamepad(pad);
                 }
-                SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
-                SDL_Quit();
             }
         }
     }
@@ -231,6 +275,221 @@ mod others {
         }
 
         pub(crate) fn read(&mut self) -> Vec<super::Pad> {
+            Vec::new()
+        }
+    }
+}
+
+/// One controller as VPX names it in its settings (`SDLJoy_<SDL's GUID>_<n>`, the n-th of that GUID
+/// in SDL's order), read as VPX reads it through SDL's joysticks (its `SDLInputHandler`): a button by
+/// its number, a hat's left, right, up or down from 0x100 (four to a hat), an axis from 0x200, its
+/// value over 32768. Its GUID compared without the two bytes SDL makes from the controller's name,
+/// which another SDL may name otherwise. Looked for again each second while it isn't there (switched
+/// off, or not paired yet).
+#[cfg(windows)]
+pub(crate) mod joystick {
+    use std::time::{Duration, Instant};
+
+    use sdl3_sys::everything::*;
+
+    use super::sdl_use::SdlUse;
+
+    pub(crate) struct Joystick {
+        /// Its GUID as SDL writes it, the name's two bytes left out, and which of that GUID it is.
+        guid: String,
+        index: usize,
+        open: *mut SDL_Joystick,
+        looked: Option<Instant>,
+        /// When it was opened: until SDL has had its first report of it, its axes read as their
+        /// middle, which a trigger mapped from a point below it would read as pressed.
+        opened: Option<Instant>,
+        // dropped after the controller is closed
+        sdl: Option<SdlUse>,
+    }
+
+    /// A GUID as SDL writes it, its bytes 2 and 3 (made from the controller's name) left out.
+    fn without_name(guid: &str) -> String {
+        guid.char_indices().filter(|(i, _)| !(4..8).contains(i)).map(|(_, c)| c.to_ascii_lowercase()).collect()
+    }
+
+    /// VPX's name for a controller taken apart: its GUID, the name's bytes left out, and its number.
+    pub(crate) fn parts(name: &str) -> Option<(String, usize)> {
+        let rest = name.strip_prefix("SDLJoy_")?;
+        let (guid, n) = rest.rsplit_once('_')?;
+        (guid.len() == 32).then(|| (without_name(guid), n.parse().unwrap_or(1)))
+    }
+
+    impl Joystick {
+        /// The controller VPX names `name`, read on this thread; none where the name isn't one of
+        /// SDL's controllers or SDL can't start.
+        pub(crate) fn new(name: &str) -> Option<Joystick> {
+            let (guid, index) = parts(name)?;
+            let sdl = SdlUse::start(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD, "the game's controller")?;
+            Some(Joystick { guid, index, open: std::ptr::null_mut(), looked: None, opened: None, sdl: Some(sdl) })
+        }
+
+        /// Whether the controller is there.
+        pub(crate) fn found(&self) -> bool {
+            !self.open.is_null()
+        }
+
+        /// The controller's state read afresh; it opened where it's come, closed where it's gone.
+        pub(crate) fn update(&mut self) {
+            // SAFETY: SDL's joysticks on the thread that started them for this reader
+            unsafe {
+                SDL_UpdateJoysticks();
+                if !self.open.is_null() && !SDL_JoystickConnected(self.open) {
+                    SDL_CloseJoystick(self.open);
+                    self.open = std::ptr::null_mut();
+                }
+                if self.open.is_null() && self.looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                    self.looked = Some(Instant::now());
+                    self.open = self.find();
+                    self.opened = (!self.open.is_null()).then(Instant::now);
+                }
+            }
+        }
+
+        /// The controller among SDL's, opened: the `index`-th of its GUID in SDL's order, as VPX
+        /// counts them.
+        ///
+        /// # Safety
+        /// On the thread that started SDL for this reader.
+        unsafe fn find(&self) -> *mut SDL_Joystick {
+            let mut count = 0;
+            // SAFETY: as the caller promises; SDL's list freed below
+            let ids = unsafe { SDL_GetJoysticks(&mut count) };
+            if ids.is_null() {
+                return std::ptr::null_mut();
+            }
+            let mut seen = 0;
+            let mut found = std::ptr::null_mut();
+            for k in 0..usize::try_from(count).unwrap_or(0) {
+                // SAFETY: an ID of SDL's list, its count as SDL gave it
+                let id = unsafe { *ids.add(k) };
+                let mut text = [0 as std::ffi::c_char; 33];
+                // SAFETY: SDL writes a GUID's 32 characters and their end
+                unsafe { SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), text.as_mut_ptr(), 33) };
+                // SAFETY: the text SDL wrote, ended
+                let guid = unsafe { std::ffi::CStr::from_ptr(text.as_ptr()) }.to_string_lossy();
+                if without_name(&guid) != self.guid {
+                    continue;
+                }
+                seen += 1;
+                if seen == self.index {
+                    // SAFETY: one of SDL's controllers, closed by `update` or on drop
+                    found = unsafe { SDL_OpenJoystick(id) };
+                    break;
+                }
+            }
+            // SAFETY: SDL's list, given back
+            unsafe { SDL_free(ids.cast()) };
+            found
+        }
+
+        /// Whether an element is pressed now: a button or a hat's direction held, an axis past its
+        /// point (`axis`: the point, and whether it's pressed up to it).
+        pub(crate) fn pressed(&self, element: u32, axis: Option<(f32, bool)>) -> bool {
+            if self.open.is_null() || self.opened.is_some_and(|t| t.elapsed() < Duration::from_millis(150)) {
+                return false;
+            }
+            // SAFETY: the controller this opened, on its thread
+            unsafe {
+                match (element & 0xFF00, axis) {
+                    (0x200, Some((point, reversed))) => {
+                        let at = f32::from(SDL_GetJoystickAxis(self.open, (element & 0xFF) as i32)) / 32768.0;
+                        if reversed { at <= point } else { at >= point }
+                    }
+                    (0x100, None) => {
+                        let low = element & 0xFF;
+                        let mask = [SDL_HAT_LEFT, SDL_HAT_RIGHT, SDL_HAT_UP, SDL_HAT_DOWN][(low % 4) as usize];
+                        SDL_GetJoystickHat(self.open, (low / 4) as i32) & mask != 0
+                    }
+                    (0, None) => SDL_GetJoystickButton(self.open, element as i32),
+                    _ => false,
+                }
+            }
+        }
+
+        /// Every controller SDL has now, by its own name and as VPX would name it, for the app's
+        /// log where the one asked for isn't among them.
+        pub(crate) fn there(&self) -> Vec<String> {
+            let mut out = Vec::new();
+            let mut count = 0;
+            // SAFETY: SDL started for this reader, on its thread; its list freed below
+            let ids = unsafe { SDL_GetJoysticks(&mut count) };
+            if ids.is_null() {
+                return out;
+            }
+            let mut guids: Vec<String> = Vec::new();
+            for k in 0..usize::try_from(count).unwrap_or(0) {
+                // SAFETY: an ID of SDL's list, its count as SDL gave it
+                let id = unsafe { *ids.add(k) };
+                let mut text = [0 as std::ffi::c_char; 33];
+                // SAFETY: SDL writes a GUID's 32 characters and their end
+                unsafe { SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), text.as_mut_ptr(), 33) };
+                // SAFETY: the text SDL wrote, ended
+                let guid = unsafe { std::ffi::CStr::from_ptr(text.as_ptr()) }.to_string_lossy().into_owned();
+                let n = 1 + guids.iter().filter(|g| **g == guid).count();
+                // SAFETY: SDL's own text for the controller, or none
+                let name = unsafe { SDL_GetJoystickNameForID(id) };
+                // SAFETY: SDL's own text, ended
+                let name = if name.is_null() { String::from("a controller") } else { unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy().into_owned() };
+                out.push(format!("{name} (SDLJoy_{guid}_{n})"));
+                guids.push(guid);
+            }
+            // SAFETY: SDL's list, given back
+            unsafe { SDL_free(ids.cast()) };
+            out
+        }
+
+        /// SDL's name for the controller, where it's there.
+        pub(crate) fn name(&self) -> Option<String> {
+            if self.open.is_null() {
+                return None;
+            }
+            // SAFETY: the controller this opened; its name SDL's own text, or none
+            let name = unsafe { SDL_GetJoystickName(self.open) };
+            // SAFETY: SDL's own text, ended
+            (!name.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy().into_owned())
+        }
+    }
+
+    impl Drop for Joystick {
+        fn drop(&mut self) {
+            if !self.open.is_null() {
+                // SAFETY: the controller this opened, on its thread
+                unsafe { SDL_CloseJoystick(self.open) };
+            }
+            self.sdl.take();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) mod joystick {
+    pub(crate) struct Joystick;
+
+    impl Joystick {
+        pub(crate) fn new(_name: &str) -> Option<Joystick> {
+            None
+        }
+
+        pub(crate) fn found(&self) -> bool {
+            false
+        }
+
+        pub(crate) fn update(&mut self) {}
+
+        pub(crate) fn pressed(&self, _element: u32, _axis: Option<(f32, bool)>) -> bool {
+            false
+        }
+
+        pub(crate) fn name(&self) -> Option<String> {
+            None
+        }
+
+        pub(crate) fn there(&self) -> Vec<String> {
             Vec::new()
         }
     }
@@ -367,6 +626,48 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+
+    /// VPX's name for a controller taken apart as `Joystick` finds it: the GUID without the two bytes
+    /// SDL makes from the controller's name, and which of that GUID it is.
+    #[cfg(windows)]
+    #[test]
+    fn a_controller_found_by_vpxs_name_for_it() {
+        let (guid, n) = super::joystick::parts("SDLJoy_050057564c050000e60c000000006800_1").unwrap();
+        assert_eq!((guid.as_str(), n), ("05004c050000e60c000000006800", 1));
+        // another SDL naming it otherwise: the same controller
+        assert_eq!(super::joystick::parts("SDLJoy_05001a2b4c050000e60c000000006800_2").unwrap(), (guid, 2));
+        assert!(super::joystick::parts("Key").is_none() && super::joystick::parts("SDLJoy_short_1").is_none());
+    }
+
+    /// The controller VPX's settings name for a game (`VPI_JOYSTICK`, as `[Input]` `Devices` names it),
+    /// read as a game is given it, for a few seconds: press its buttons meanwhile. `VPI_JOYSTICK=SDLJoy_
+    /// <GUID>_1 cargo test -p app a_vpx_controller_on_this_pc -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads this PC's controllers"]
+    fn a_vpx_controller_on_this_pc() {
+        let name = std::env::var("VPI_JOYSTICK").expect("VPI_JOYSTICK");
+        let Some(mut j) = super::joystick::Joystick::new(&name) else {
+            println!("not one of SDL's controllers, or SDL didn't start");
+            return;
+        };
+        j.update();
+        println!("SDL has: {:?}", j.there());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut last = Vec::new();
+        while std::time::Instant::now() < until {
+            j.update();
+            let mut held: Vec<String> = (0..32).filter(|&b| j.pressed(b, None)).map(|b| format!("button {b}")).collect();
+            held.extend((0x100..0x110).filter(|&h| j.pressed(h, None)).map(|h| format!("hat {h:#x}")));
+            held.extend((0x200..0x206).filter(|&a| j.pressed(a, Some((0.5, false))) || j.pressed(a, Some((-0.5, true)))).map(|a| format!("axis {a:#x}")));
+            if held != last {
+                println!("{:?}: {held:?}", j.name());
+                last = held;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("found: {}", j.found());
     }
 
     #[test]

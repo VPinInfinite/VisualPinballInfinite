@@ -1,8 +1,11 @@
-//! SPIKE 2 VPX's games in the library (`library::spike2`): a table it has prepared played through
-//! its own launcher, with the card it pairs with the table, the app their front end as it is VPX's.
-//! Where it is — Windows' list of installed programs, else Program Files — what a table's page and
-//! Settings › Library say of it (`spike2_state`), its own window opened (`spike2_open`), and a game:
-//! how far its start has come in the tasks bar (the game's own program starting first can take a
+//! SPIKE 2 VPX's games in the library (`library::spike2`): from its 1.0, a table made for VPMU the
+//! player chose to play through it (`User::through_spike2`), paired in its library with their card
+//! or the VPMU set made from it; before, a table it prepared. Played through its own launcher, with
+//! the card it pairs with the table, the app their front end as it is VPX's. Where it is —
+//! Windows' list of installed programs, its newest, else where its installers put it — what a
+//! table's page and Settings › Library say of it (`spike2_state`), its own window opened
+//! (`spike2_open`), a table paired with its card or set by its own code (`spike2_prepare`), and a
+//! game: how far its start has come in the tasks bar (a set made from the card first can take a
 //! while), the app out of the way once VPX opens, the play counted once it ends, a problem told in
 //! its launcher's words. What it printed is kept in `Logs\spike2.log`.
 
@@ -18,12 +21,39 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::library::Shared;
 
-/// Where SPIKE 2 VPX is installed: where its installer says it put it, else in Program Files.
+/// Where SPIKE 2 VPX is installed, and its version: where its installers say they put it — the
+/// newest where Windows lists more than one, as an older one under Program Files can stay beside a
+/// newer one in the user's own folder — else where they put it, the user's own Programs folder
+/// (from its 1.0) or Program Files (before).
+pub fn installed() -> Option<(PathBuf, Option<String>)> {
+    let listed = registry::records().into_iter().map(|(folder, version)| (PathBuf::from(folder.trim().trim_end_matches('\\')), version));
+    let usual = [std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Programs")), std::env::var_os("ProgramFiles").map(PathBuf::from)].into_iter().flatten().map(|p| (p.join(::library::spike2::FOLDER), None));
+    let mut all: Vec<(PathBuf, Option<String>)> = listed
+        .chain(usual)
+        .filter(|(f, _)| ::library::spike2::is_install(f))
+        .map(|(f, v)| {
+            let v = v.or_else(|| ::library::spike2::version_in(&f));
+            (f, v)
+        })
+        .collect();
+    // the newest first; between equals, as Windows lists them
+    all.sort_by_key(|(_, version)| std::cmp::Reverse(version_key(version.as_deref())));
+    all.into_iter().next()
+}
+
+/// Where SPIKE 2 VPX is installed: its newest (`installed`).
 pub fn install() -> Option<PathBuf> {
-    registry::text("InstallLocation")
-        .map(|f| PathBuf::from(f.trim().trim_end_matches('\\')))
-        .filter(|f| ::library::spike2::is_install(f))
-        .or_else(|| std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(::library::spike2::FOLDER)).filter(|f| ::library::spike2::is_install(f)))
+    installed().map(|(folder, _)| folder)
+}
+
+/// A version's numbers (`1.0.0-beta2` → 1, 0, 0), to tell the newest.
+fn version_key(version: Option<&str>) -> Vec<u32> {
+    version.unwrap_or("").trim().trim_start_matches('v').split('-').next().unwrap_or("").split('.').map(|p| p.trim().parse().unwrap_or(0)).collect()
+}
+
+/// Whether the SPIKE 2 VPX installed plays through VPMU, as its 1.0 and newer do.
+fn plays_vpmu(version: Option<&str>) -> bool {
+    version.is_some_and(::library::spike2::plays_vpmu)
 }
 
 /// What a table's page and Settings › Library say of it.
@@ -33,6 +63,10 @@ pub struct State {
     /// Its folder, where it's installed, and its version, as its installer gave it.
     folder: Option<String>,
     version: Option<String>,
+    /// Whether it plays through VPMU, tables made for VPMU, as its 1.0 and newer do; the tables an
+    /// older one prepared don't play in it (`older`: how many the library has).
+    vpmu: bool,
+    older: usize,
     /// Its releases' page, for a PC without it.
     downloads: &'static str,
     /// For the table asked about: the game it pairs with it, as it reads it from the card, and the
@@ -40,9 +74,12 @@ pub struct State {
     game: Option<String>,
     card: Option<String>,
     card_there: bool,
-    /// How many of the library's tables it has prepared, and how many of those it has paired.
+    /// How many of the library's tables it plays — from its 1.0 those made for VPMU, before those it
+    /// prepared — and how many of those it has paired with their card.
     tables: usize,
     paired: usize,
+    /// For the table asked about, one made for VPMU: whether it plays through it (`through_spike2`).
+    through: bool,
     /// The VPX it starts, as its own settings choose it, and whether that's another than the one the
     /// app plays tables with.
     vpx: Option<String>,
@@ -91,12 +128,15 @@ pub async fn spike2_state(app: AppHandle, id: Option<String>) -> State {
     tauri::async_runtime::spawn_blocking(move || state(&app, id)).await.unwrap_or_else(|_| State {
         folder: None,
         version: None,
+        vpmu: false,
+        older: 0,
         downloads: ::library::spike2::DOWNLOADS,
         game: None,
         card: None,
         card_there: false,
         tables: 0,
         paired: 0,
+        through: false,
         vpx: None,
         vpx_differs: false,
         screen_follows: true,
@@ -105,17 +145,23 @@ pub async fn spike2_state(app: AppHandle, id: Option<String>) -> State {
 }
 
 fn state(app: &AppHandle, id: Option<String>) -> State {
-    let folder = install();
+    let (folder, version) = installed().map_or((None, None), |(f, v)| (Some(f), v));
+    let vpmu = plays_vpmu(version.as_deref());
     let pairings = ::library::spike2::pairings();
-    let (paths, asked, ours) = {
+    let (paths, older, asked, through, ours) = {
         let shared = app.state::<Shared>();
         let st = shared.0.lock().unwrap();
-        let paths: Vec<PathBuf> = st.tables.iter().filter(|t| t.read.spike2).map(|t| t.path.clone()).collect();
-        let asked = id.and_then(|id| st.tables.iter().find(|t| t.id == id).map(|t| (t.path.clone(), t.read.spike2)));
-        (paths, asked, st.layout.as_ref().and_then(::library::vpx::to_play).map(|v| v.program))
+        // the tables it plays: from its 1.0 those made for VPMU, before those it prepared
+        let paths: Vec<PathBuf> = st.tables.iter().filter(|t| if vpmu { t.read.vpmu } else { t.read.spike2 }).map(|t| t.path.clone()).collect();
+        let older = if vpmu { st.tables.iter().filter(|t| t.read.spike2).count() } else { 0 };
+        let asked = id.and_then(|id| st.tables.iter().find(|t| t.id == id).map(|t| (t.path.clone(), t.read.spike2 || t.read.vpmu)));
+        let through = asked.as_ref().is_some_and(|(p, _)| st.user.through_spike2.contains(&crate::library::key(p)));
+        (paths, older, asked, through, st.layout.as_ref().and_then(::library::vpx::to_play).map(|v| v.program))
     };
+    // the games its maps prepare a table for, before its 1.0 (which has none, a table made for VPMU
+    // paired as it is)
     let fits = match (&folder, &asked) {
-        (Some(f), Some((table, false))) if !::library::future_pinball::is_table(table) => fitting_games(f, table),
+        (Some(f), Some((table, false))) if !vpmu && !::library::future_pinball::is_table(table) => fitting_games(f, table),
         _ => Vec::new(),
     };
     let asked = asked.map(|(path, _)| path);
@@ -126,7 +172,9 @@ fn state(app: &AppHandle, id: Option<String>) -> State {
     };
     let pairing = asked.as_deref().and_then(|p| ::library::spike2::pairing_for(&pairings, p));
     State {
-        version: folder.as_ref().and_then(|_| registry::text("DisplayVersion")),
+        version,
+        vpmu,
+        older,
         folder: folder.map(|f| f.display().to_string()),
         downloads: ::library::spike2::DOWNLOADS,
         game: pairing.map(|p| p.title.clone()),
@@ -134,6 +182,7 @@ fn state(app: &AppHandle, id: Option<String>) -> State {
         card_there: pairing.is_some_and(|p| p.card.is_file()),
         tables: paths.len(),
         paired: paths.iter().filter(|p| ::library::spike2::pairing_for(&pairings, p).is_some()).count(),
+        through,
         vpx_differs: vpx.as_deref().zip(ours.as_deref()).is_some_and(|(v, o)| !same(v, o)),
         vpx: vpx.map(|v| v.display().to_string()),
         screen_follows: screen_follows(),
@@ -233,13 +282,59 @@ pub fn spike2_open() -> Result<(), String> {
     ::library::spike2::open_command(&folder).spawn().map(|_| ()).map_err(|e| format!("SPIKE 2 VPX didn't open: {e}"))
 }
 
+/// A table made for VPMU played through SPIKE 2 VPX from now on (`on`), or in VPX as every table:
+/// through it only where it's paired there — else false, for it to be paired first
+/// (`spike2_prepare`, which plays it through SPIKE 2 VPX once it's done).
+#[tauri::command]
+pub fn spike2_through(app: AppHandle, id: String, on: bool) -> Result<bool, String> {
+    let shared = app.state::<Shared>();
+    let path = {
+        let st = shared.0.lock().unwrap();
+        let t = st.tables.iter().find(|t| t.id == id).ok_or("That table isn't in the library any more.")?;
+        if !t.read.vpmu {
+            return Err("SPIKE 2 VPX plays tables made for VPMU, and this one isn't one.".into());
+        }
+        t.path.clone()
+    };
+    if on {
+        let (_, version) = installed().ok_or("SPIKE 2 VPX isn't on this PC: Settings › Library has its download page.")?;
+        if !plays_vpmu(version.as_deref()) {
+            return Err(format!("SPIKE 2 VPX {} plays no table made for VPMU: its 1.0 and newer do, and its download page has the newest.", version.as_deref().unwrap_or("installed here")));
+        }
+        if ::library::spike2::pairing_for(&::library::spike2::pairings(), &path).is_none() {
+            return Ok(false);
+        }
+    }
+    {
+        let mut st = shared.0.lock().unwrap();
+        let key = crate::library::key(&path);
+        if on {
+            st.user.through_spike2.insert(key);
+        } else {
+            st.user.through_spike2.remove(&key);
+        }
+        st.user.save()?;
+    }
+    let _ = app.emit("library-changed", ());
+    Ok(true)
+}
+
 const NOT_PAIRED: &str = "SPIKE 2 VPX hasn't paired this table with its Stern card yet: in SPIKE 2 VPX's Games, import the card and choose this table, then play it here.";
 
-/// A table SPIKE 2 VPX has prepared, played through its launcher with the card it pairs with it.
-pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String> {
-    let folder = install().ok_or("SPIKE 2 VPX isn't on this PC: Settings › Library has its download page.")?;
+const NOT_PAIRED_VPMU: &str = "SPIKE 2 VPX hasn't paired this table with its game yet: choose SPIKE 2 VPX again in Play this table with, on its page, or Add game in SPIKE 2 VPX's own window.";
+
+/// A table SPIKE 2 VPX plays — from its 1.0 one made for VPMU, before one it prepared — played
+/// through its launcher with the card it pairs with it.
+pub fn play_table(app: &AppHandle, id: &str, table: &Path, vr: bool) -> Result<(), String> {
+    let (folder, version) = installed().ok_or("SPIKE 2 VPX isn't on this PC: Settings › Library has its download page.")?;
+    let made_for_vpmu = app.state::<Shared>().0.lock().unwrap().tables.iter().any(|t| t.id == id && t.read.vpmu);
+    match (made_for_vpmu, plays_vpmu(version.as_deref())) {
+        (false, true) => return Err("SPIKE 2 VPX prepared this copy of the table before its 1.0, which plays Stern's games through VPMU, its own engine gone: it no longer plays. The game's table made for VPMU does: Table files on VPS, on its page, lists them.".into()),
+        (true, false) => return Err(format!("SPIKE 2 VPX {} plays no table made for VPMU: its 1.0 and newer do. Its download page has the newest; or play this table in VPX, chosen in Play this table with, on its page.", version.as_deref().unwrap_or("installed here"))),
+        _ => {}
+    }
     let pairings = ::library::spike2::pairings();
-    let pairing = ::library::spike2::pairing_for(&pairings, table).cloned().ok_or(NOT_PAIRED)?;
+    let pairing = ::library::spike2::pairing_for(&pairings, table).cloned().ok_or(if made_for_vpmu { NOT_PAIRED_VPMU } else { NOT_PAIRED })?;
     if !pairing.card.is_file() {
         return Err(format!("The Stern card SPIKE 2 VPX pairs with it isn't there any more ({}): find it again in SPIKE 2 VPX's Games.", pairing.card.display()));
     }
@@ -259,9 +354,11 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
         Err(e) => eprintln!("{name}: Stern's screen left where SPIKE 2 VPX's settings place it: {e}"),
     }
     // VPX's startup wizard kept from opening over the game, in the settings of the VPX it starts
+    let mut vpx_version = None;
     if let Some(program) = ::library::spike2::settings_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| ::library::spike2::vpx_in(&String::from_utf8_lossy(&b)))
         && let Some(version) = ::library::vpx::program_version(&program)
     {
+        vpx_version = Some(version);
         let vpx = ::library::vpx::Vpx { program, version };
         crate::direct3d::before_vpx(&vpx);
         match ::library::vpx::keep_startup_wizard_closed(&vpx) {
@@ -272,12 +369,12 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
     }
     // a VPX already running isn't this game's
     let before: HashSet<u32> = vpx_running().into_iter().collect();
-    let mut command = ::library::spike2::play_command(&folder, &pairing);
+    let mut command = ::library::spike2::play_command(&folder, &pairing, vr);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // the app's own pause menu, as for VPX's games: its launcher hands VPX what it's started with,
     // so our add-on in VPX finds the app's port; VPX's pause pauses the Stern game with it (VPX's
     // own scripts pause a machine's controller with the table)
-    let played = crate::pause_menu::Played { settings: None, table_settings: table.with_extension("ini"), table: table.to_path_buf() };
+    let played = crate::pause_menu::Played { settings: None, table_settings: table.with_extension("ini"), table: table.to_path_buf(), vpx: vpx_version };
     if let Some((port, levels)) = crate::pause_menu::start(app, id, played) {
         command.env("VPI_MENU_PORT", port.to_string()).env("VPI_MENU_LEVELS", levels);
     }
@@ -338,7 +435,8 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
             for line in std::io::BufReader::new(o).lines().map_while(Result::ok) {
                 say(&line);
                 let line = line.trim();
-                if line.eq_ignore_ascii_case("Opening VPX") {
+                // `Opening VPX`, from its 1.0 `Opening VPX with VPMU`
+                if line.to_ascii_lowercase().starts_with("opening vpx") {
                     open();
                 } else if !line.is_empty() && !opened.load(Ordering::SeqCst)
                     && let Some(t) = task.lock().unwrap().as_ref()
@@ -417,9 +515,11 @@ pub fn play_table(app: &AppHandle, id: &str, table: &Path) -> Result<(), String>
 }
 
 /// What SPIKE 2 VPX's own code is asked to do, by its own Python, as its window does it: a card
-/// imported and a table prepared with it (`prepare`), or another card for a table it has prepared
-/// (`card`). How far it's come, and what came of it, one JSON line at a time on its output.
-const DRIVER: &str = r#"import json, sys
+/// imported and a table paired with it (`prepare`: from its 1.0, a table made for VPMU, the set made
+/// from the card or the set given; before, a table prepared for it), or another card for a table it
+/// has paired (`card`). Its 1.0 told by its games' rows, which name a VPMU table (`vpmu_table`). How
+/// far it's come, and what came of it, one JSON line at a time on its output.
+const DRIVER: &str = r#"import dataclasses, json, sys
 from pathlib import Path
 
 
@@ -432,25 +532,27 @@ def main():
     mode, app, card, table = sys.argv[1:5]
     sys.path.insert(0, app)
     from spike2_vpx_setup import Setup
-    from spike2_vpx.player import Player
+    from spike2_vpx import player as players
 
-    player = Player(Setup())
+    player = players.Player(Setup())
+    vpmu = "vpmu_table" in {f.name for f in dataclasses.fields(players.Game)}
+    paired = (lambda g: g.vpmu_table) if vpmu else (lambda g: g.table)
     step = lambda message, *rest: say("step", text=str(message))
     if mode == "card":
         here = Path(table).resolve()
-        previous = next((g for g in player.library() if g.table and Path(g.table).resolve() == here), None)
+        previous = next((g for g in player.library() if paired(g) and Path(paired(g)).resolve() == here), None)
         if previous is None:
             raise ValueError("SPIKE 2 VPX has no card paired with this table any more.")
         image, _ = player.prepare_image(card, previous, progress=step)
         saved, _ = player.install_image(image, previous)
-        say("done", table=saved.table or table, game=saved.title, card=saved.image)
+        say("done", table=paired(saved) or table, game=saved.title, card=saved.image)
         return
     image, _ = player.prepare_image(card, None, progress=step)
     step("Saving the game in SPIKE 2 VPX's library")
     image, _ = player.install_image(image, None)
-    prepared = player.prepare_table(image, table, step)
+    prepared = player.prepare_table(image, table) if vpmu else player.prepare_table(image, table, step)
     player.save(prepared)
-    say("done", table=prepared.table, game=prepared.title, card=prepared.image)
+    say("done", table=paired(prepared), game=prepared.title, card=prepared.image)
 
 
 try:
@@ -469,6 +571,9 @@ struct Prepared {
     /// The table that plays the game through SPIKE 2 VPX now: the copy it made, or the same.
     table: Option<String>,
     problem: Option<String>,
+    /// Other tables made for VPMU that played through it, their pairing taken by this one (it keeps
+    /// one table for a game and card): by their names, played in VPX directly from now.
+    unpaired: Vec<String>,
 }
 
 /// A Stern card chosen in Windows' picker, imported by SPIKE 2 VPX's own code as its window imports
@@ -480,33 +585,44 @@ struct Prepared {
 /// done here. Whether it began (a card chosen).
 #[tauri::command]
 pub async fn spike2_prepare(app: AppHandle, window: tauri::Window, id: String, card: Option<String>) -> Result<bool, String> {
-    let folder = install().ok_or("SPIKE 2 VPX isn't on this PC: Settings › Library has its download page.")?;
-    let (table, name, prepared) = {
+    let (folder, version) = installed().ok_or("SPIKE 2 VPX isn't on this PC: Settings › Library has its download page.")?;
+    let vpmu = plays_vpmu(version.as_deref());
+    let (table, name, prepared, made_for_vpmu, set) = {
         let shared = app.state::<Shared>();
         let st = shared.0.lock().unwrap();
         let t = st.tables.iter().find(|t| t.id == id).ok_or("That table isn't in the library any more.")?;
-        (t.path.clone(), crate::library::view(&st, t).short, t.read.spike2)
+        // a table made for VPMU whose set is made: that set, which VPMU's app made from the card
+        let made = t.holds.rom_set.as_deref().and_then(|s| st.vpmu_sets.get(&s.to_lowercase())).is_none_or(|s| s.state == ::library::vpmu::State::Ready);
+        (t.path.clone(), crate::library::view(&st, t).short, t.read.spike2, t.read.vpmu, t.holds.rom.clone().filter(|_| t.read.vpmu && made))
     };
     if ::library::future_pinball::is_table(&table) {
         return Err("A Future Pinball table plays in Future Pinball alone.".into());
     }
-    let change = prepared && ::library::spike2::pairing_for(&::library::spike2::pairings(), &table).is_some();
-    // a card dropped on the app, else one chosen in Windows' picker
+    match (made_for_vpmu, vpmu) {
+        (false, true) => return Err("SPIKE 2 VPX pairs tables made for VPMU from its 1.0, and this one isn't one: the game's table made for VPMU is among Table files on VPS, on its page.".into()),
+        (true, false) => return Err(format!("SPIKE 2 VPX {} pairs no table made for VPMU: its 1.0 and newer do, and its download page has the newest.", version.as_deref().unwrap_or("installed here"))),
+        _ => {}
+    }
+    let change = (prepared || made_for_vpmu) && ::library::spike2::pairing_for(&::library::spike2::pairings(), &table).is_some();
+    // a card dropped on the app; else, for a table made for VPMU not paired yet, the set made from
+    // the card; else one chosen in Windows' picker
     let card = match card {
         Some(c) => {
             let c = PathBuf::from(c);
             let named = c.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if !c.is_file() || ::library::spike2::card_of(&named) != Some(::library::spike2::Card::Spike2) {
-                return Err(format!("{named} isn't a Stern SPIKE 2 card's download or image."));
+            let low = named.to_lowercase();
+            let fits = if vpmu { low.ends_with(".zip") || low.ends_with(".raw") } else { ::library::spike2::card_of(&named) == Some(::library::spike2::Card::Spike2) };
+            if !c.is_file() || !fits {
+                return Err(format!("{named} isn't a Stern SPIKE 2 card's download or image{}.", if vpmu { ", nor a VPMU set" } else { "" }));
             }
             c
         }
+        None if !change && set.is_some() => set.unwrap_or_default(),
         None => {
             let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
             let title = format!("{}: its Stern card", name);
-            let picked = tauri::async_runtime::spawn_blocking(move || crate::pick::file(owner, &title, &[("A Stern SD card's image, or its download", "*.zip;*.raw")]))
-                .await
-                .map_err(|e| e.to_string())??;
+            let kinds = if vpmu { ("A Stern SD card's image, its download, or its VPMU set", "*.zip;*.raw") } else { ("A Stern SD card's image, or its download", "*.zip;*.raw") };
+            let picked = tauri::async_runtime::spawn_blocking(move || crate::pick::file(owner, &title, &[kinds])).await.map_err(|e| e.to_string())??;
             let Some(c) = picked else { return Ok(false) };
             c
         }
@@ -532,7 +648,12 @@ pub async fn spike2_prepare(app: AppHandle, window: tauri::Window, id: String, c
         command.creation_flags(0x0800_0000);
     }
     let mut child = command.spawn().map_err(|e| format!("SPIKE 2 VPX's own Python didn't start: {e}"))?;
-    let task = crate::tasks::begin(&app, format!("{} with its Stern card, in SPIKE 2 VPX", if change { format!("Changing {name}'s card") } else { format!("Preparing {name}") }), 0);
+    let doing = match (change, made_for_vpmu) {
+        (true, _) => format!("Changing {name}'s card"),
+        (false, true) => format!("Pairing {name}"),
+        (false, false) => format!("Preparing {name}"),
+    };
+    let task = crate::tasks::begin(&app, format!("{doing} with its Stern card, in SPIKE 2 VPX"), 0);
     let (out, err) = (child.stdout.take(), child.stderr.take());
     std::thread::Builder::new()
         .name("spike2-prepare".into())
@@ -562,10 +683,36 @@ pub async fn spike2_prepare(app: AppHandle, window: tauri::Window, id: String, c
                 });
             }
             eprintln!("{name} with its Stern card through SPIKE 2 VPX: {}", problem.as_deref().unwrap_or("done"));
+            let mut unpaired = Vec::new();
             if done.is_some() {
+                // a table made for VPMU, paired: played through it from now on — and those it no
+                // longer pairs, as it keeps one table for a game and card, played in VPX directly
+                if made_for_vpmu {
+                    let pairings = ::library::spike2::pairings();
+                    let shared = app.state::<Shared>();
+                    let mut st = shared.0.lock().unwrap();
+                    let mine = crate::library::key(&table);
+                    st.user.through_spike2.insert(mine.clone());
+                    let gone: Vec<(String, String)> = st
+                        .tables
+                        .iter()
+                        .filter(|t| {
+                            let k = crate::library::key(&t.path);
+                            k != mine && st.user.through_spike2.contains(&k) && ::library::spike2::pairing_for(&pairings, &t.path).is_none()
+                        })
+                        .map(|t| (crate::library::key(&t.path), crate::library::view(&st, t).name))
+                        .collect();
+                    for (k, n) in gone {
+                        st.user.through_spike2.remove(&k);
+                        unpaired.push(n);
+                    }
+                    if let Err(e) = st.user.save() {
+                        eprintln!("{name} through SPIKE 2 VPX wasn't kept: {e}");
+                    }
+                }
                 crate::library::start(app.clone());
             }
-            let _ = app.emit("spike2-prepared", Prepared { id, table: done, problem });
+            let _ = app.emit("spike2-prepared", Prepared { id, table: done, problem, unpaired });
         })
         .map_err(|e| e.to_string())?;
     Ok(true)
@@ -730,25 +877,32 @@ mod registry {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// A text of its record, where it's there.
-    pub fn text(name: &str) -> Option<String> {
+    /// A text of its record in one place, where it's there.
+    fn text_in(root: isize, view: u32, name: &str) -> Option<String> {
         let (key, n) = (wide(::library::spike2::UNINSTALL_KEY), wide(name));
-        [(HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6464KEY), (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY), (HKEY_CURRENT_USER, 0)].into_iter().find_map(|(root, view)| {
-            let mut buf = vec![0u16; 1024];
-            let mut bytes = (buf.len() * 2) as u32;
-            // SAFETY: NUL-ended names; a buffer of `bytes` bytes for a text
-            (unsafe { RegGetValueW(root, key.as_ptr(), n.as_ptr(), RRF_RT_REG_SZ | view, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes) } == 0).then(|| {
-                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                String::from_utf16_lossy(&buf[..len])
-            })
+        let mut buf = vec![0u16; 1024];
+        let mut bytes = (buf.len() * 2) as u32;
+        // SAFETY: NUL-ended names; a buffer of `bytes` bytes for a text
+        (unsafe { RegGetValueW(root, key.as_ptr(), n.as_ptr(), RRF_RT_REG_SZ | view, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes) } == 0).then(|| {
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            String::from_utf16_lossy(&buf[..len])
         })
+    }
+
+    /// Each record of it — its folder and its version — in the PC's, either view of it, then the
+    /// user's own: an installer for every user writes the first, one for the user alone the last.
+    pub fn records() -> Vec<(String, Option<String>)> {
+        [(HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6464KEY), (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY), (HKEY_CURRENT_USER, 0)]
+            .into_iter()
+            .filter_map(|(root, view)| Some((text_in(root, view, "InstallLocation")?, text_in(root, view, "DisplayVersion"))))
+            .collect()
     }
 }
 
 #[cfg(not(windows))]
 mod registry {
-    pub fn text(_name: &str) -> Option<String> {
-        None
+    pub fn records() -> Vec<(String, Option<String>)> {
+        Vec::new()
     }
 }
 

@@ -283,7 +283,7 @@ pub fn build_add(app: AppHandle, shared: TauriState<'_, Shared>, id: String, to:
 
 /// The files of a table's own beside it that a copy of it takes along, named for it as VPX and B2S
 /// find them: its settings, POV, script, physics, backglass and the backglass's screen file.
-const OWN_FILES: [&str; 6] = ["ini", "pov", "vbs", "vpp", "directb2s", "res"];
+const OWN_FILES: [&str; 7] = ["ini", "pov", "vbs", "vpp", "directb2s", "res", "nix"];
 
 /// A name for a copy of the table file `stem` in `dir`: `<stem> (copy)`, else `(copy 2)` and on,
 /// none of its files there already.

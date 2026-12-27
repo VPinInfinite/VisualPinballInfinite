@@ -2,7 +2,7 @@
 
 Drop what you downloaded onto the app: table files, zips, 7-Zip and RAR archives (multi-part RARs too), or a whole folder of downloads at once. Or click **Add tables** at the top and drop them onto its window. The drop window opens and shows where every file will go **before anything is copied**.
 
-Looking for tables? The Virtual Pinball Spreadsheet lists them with their files, each linked to where its authors released it. The app's **VPS browser** shows it all, and what each of your tables is missing: see [Your library](Your-library#the-vps-browser). A file's **Get** there opens its page inside the app, and what you download waits under **to import** at the top, each with its table, until **Import all** brings it here: see [A file's page inside the app](Your-library#a-files-page-inside-the-app).
+Looking for tables? The Virtual Pinball Spreadsheet lists them with their files, each linked to where its authors released it. The app's **VPS browser** shows it all, and what each of your tables is missing: see [Your library](Your-library#the-vps-browser). A file's **Get** there opens its page inside the app, and what you download waits under **to import** at the top, each with its table, until **Import all** brings it here: see [A file's page inside the app](Your-library#a-files-page-inside-the-app). What you download for your tables in your own browser waits there too.
 
 ## What you can drop
 
@@ -11,11 +11,11 @@ What the Virtual Pinball Spreadsheet (VPS) lists for a table:
 - the table itself (`.vpx`) and its backglass (`.directb2s`, and B2S Pro's `.B2SPro`);
 - its ROM (a `.zip`, or a set's files), and colorings for its score display;
 - AltSound packs and its PinUP pack;
-- music, a POV (camera) file, a physics file (`.vpp`), its own settings file (`.ini`), a replacement script (`.vbs`) and the scripts it loads;
+- music, a POV (camera) file, a physics file (`.vpp`), its own settings file (`.ini`), its score display's layout (`.nix`, which tables made for VPMU come with), a replacement script (`.vbs`) and the scripts it loads;
 - manuals (`.pdf`) and read-mes;
 - pictures, videos and sounds for front ends: playfield, backglass, wheel, topper and the rest;
 - achievement packs, which are added at once (see [Achievements](Achievements#adding-a-pack));
-- a Stern SPIKE 2 game's card, handed to SPIKE 2 VPX (see [SPIKE 2](SPIKE-2#preparing-a-table));
+- a Stern SPIKE 2 game's card: VPMU makes its game's set from it (see [SPIKE 2 and VPMU](SPIKE-2#making-a-set));
 - VPUniverse's table patches (`.dif`);
 - where Future Pinball is installed, its tables (`.fpt`), the libraries they load (`.fpl`), and a table's own BAM settings (`.cfg`): see [Future Pinball](Future-Pinball#adding-its-files).
 

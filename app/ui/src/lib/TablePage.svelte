@@ -33,7 +33,7 @@
   import ScreensPage from './Screens.svelte';
   import PicturePage from './Picture.svelte';
   import CabinetPage from './Cabinet.svelte';
-  import { app, savePrefs, tableById, goLibrary, openTable, play, setFavourite, setRating, showFile, openLink, notice, problems, chooseVps, testTable, renamePacks, togglePlaylist, newPlaylist, inspect, combined, isFavourite, ratingOf, inPlaylist, openWeb, closeWeb, colorsNot, mediaWord, ownMediaOf, vps as browser } from './store.svelte.js';
+  import { app, savePrefs, tableById, goLibrary, openTable, play, setFavourite, setRating, showFile, openLink, notice, problems, chooseVps, testTable, renamePacks, togglePlaylist, newPlaylist, inspect, combined, isFavourite, ratingOf, inPlaylist, openWeb, closeWeb, colorsNot, mediaWord, ownMediaOf, vps as browser, newerSaid } from './store.svelte.js';
   import Builds from './Builds.svelte';
   import WebPanel from './WebPanel.svelte';
 
@@ -147,7 +147,7 @@
   $effect(() => {
     const id = t?.id;
     altOffer = null;
-    if (!id || !t.rom || t.holds.altsound) return;
+    if (!id || !t.rom || t.vpmu || t.holds.altsound) return;
     invoke('altsound_offer', { id })
       .then((o) => {
         if (t?.id === id) altOffer = o;
@@ -333,9 +333,19 @@
   $effect(() => {
     const id = app.tableId;
     spike2 = null;
-    if (tableById(id)?.spike2) invoke('spike2_state', { id }).then((s) => app.tableId === id && (spike2 = s)).catch(() => {});
+    if (tableById(id)?.spike2 || tableById(id)?.throughSpike2) invoke('spike2_state', { id }).then((s) => app.tableId === id && (spike2 = s)).catch(() => {});
   });
   const openSpike2 = () => invoke('spike2_open').catch((e) => notice(String(e), { kind: 'problem' }));
+
+  // VPMU's set for a table made for VPMU, made from the player's own game software (a Stern card's
+  // image) by VPMU's app, in the background: the file picked first
+  async function makeVpmuSet() {
+    try {
+      if (await invoke('vpmu_build', {})) notice('VPMU is making the set from your game software: the bar at the top shows how it goes.', { kind: 'done' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+  }
 
   async function undoPackRename(path) {
     try {
@@ -405,7 +415,8 @@
     // changed, not each time the library's read again
     untrack(() => {
       romCheck = tableById(id)?.romCheck ?? null;
-      if (tableById(id)?.holds.rom) {
+      // a machine VPMU runs has VPMU's set, which VPMU's app checks: PinMAME doesn't know it
+      if (tableById(id)?.holds.rom && !tableById(id)?.vpmu) {
         invoke('rom_check', { id })
           .then((c) => app.tableId === id && (romCheck = c))
           .catch((e) => app.tableId === id && (romCheck = ['warn', String(e)]));
@@ -482,8 +493,54 @@
       : WANTED;
     return wanted.filter(([k]) => !has(k) && !(k === 'dmd' && none.includes('dmd'))).map((w) => (w[0] === 'backglass' && none.includes('backglass') ? [w[0], w[1], 'backglasses'] : w));
   });
-  function getMissing([, , how]) {
-    if (how === 'make') mediaOpen = true;
+  // what VPinMediaDB has for it that it lacks, or has only the app's own of (its media named by VPS's
+  // games), got from there — the app's own replaced on the user's word, and kept
+  const MDB_NAMES = { wheel: 'wheel', backglass: 'backglass', playfield: 'playfield picture', 'playfield-video': 'playfield video', dmd: 'score display', 'dmd-video': 'score display video', gameinfo: 'flyer', audio: 'music' };
+  const mdbLacks = $derived.by(() => {
+    if (!t || t.waiting || !(t.mdb || []).length) return [];
+    const hasKind = (k) => (k === 'audio' ? !!t.audio : k.endsWith('-video') ? t.media.some((m) => m.kind === k) : t.media.some((m) => m.kind === k || (k !== 'playfield' && m.kind === `${k}-video`)));
+    return t.mdb.filter((k) => !hasKind(k));
+  });
+  const mdbMade = $derived(!t || t.waiting ? [] : t.mdbMade || []);
+  const mdbAll = $derived((t?.mdb || []).filter((k) => mdbLacks.includes(k) || mdbMade.includes(k)));
+  const mdbSaid = (kinds) => {
+    const words = kinds.map((k) => MDB_NAMES[k] || k);
+    return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+  };
+  // the line: what it has, and which of those here are the app's own
+  const mdbLine = $derived.by(() => {
+    const own = !mdbMade.length ? '' : !mdbLacks.length ? (mdbMade.length === 1 ? ': the one here is the app’s own' : ': the ones here are the app’s own') : `: the ${mdbSaid(mdbMade)} here ${mdbMade.length === 1 ? 'is' : 'are'} the app’s own`;
+    return `VPinMediaDB has its ${mdbSaid(mdbAll)}${own}.`;
+  });
+  // the tables whose media are being got, by their IDs: the page may show another meanwhile
+  let mdbGettingFor = $state([]);
+  const mdbGetting = $derived(!!t && mdbGettingFor.includes(t.id));
+  // the question asked where the app made its own: replace them, or leave them; asked afresh for
+  // each table
+  let mdbAsking = $state(false);
+  $effect(() => {
+    void app.tableId;
+    mdbAsking = false;
+  });
+  async function getFromMdb(kinds, replace = false) {
+    mdbAsking = false;
+    if (!kinds.length || !t) return;
+    // the table asked for, kept: the page may show another before it's done
+    const { id, short } = t;
+    if (mdbGettingFor.includes(id)) return;
+    mdbGettingFor = [...mdbGettingFor, id];
+    try {
+      const r = await invoke('mediadb_get', { items: [[id, kinds]], replace });
+      if (r.files) notice(`${short}’s ${mdbSaid(kinds)} came from VPinMediaDB.${r.replaced ? ` The app’s own ${r.replaced === 1 ? 'is' : 'are'} kept on its page, to switch back to.` : ''}`, { kind: 'done' });
+      if (r.problems.length) notice(r.problems.join('; '), { kind: 'problem' });
+    } catch (e) {
+      notice(String(e), { kind: 'problem' });
+    }
+    mdbGettingFor = mdbGettingFor.filter((x) => x !== id);
+  }
+  function getMissing([kind, , how]) {
+    if (mdbLacks.includes(kind)) getFromMdb([kind]);
+    else if (how === 'make') mediaOpen = true;
     else if (how && vpsCount(how)) find(how);
   }
   // the main picture's arrows: through all its pictures and videos in the strip's order, kind by
@@ -577,7 +634,7 @@
       return out;
     }
     if (t.waiting) out.push({ icon: 'file', kind: 'Table', detail: 'Not here yet', note: 'Get one from Table files on VPS, or drop yours onto this page', state: 'Missing', look: 'warn', actions: [['Get it…', () => find('tables')]] });
-    else out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : t.spike2 ? 'Prepared by SPIKE 2 VPX, and played through it' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
+    else out.push({ icon: 'file', kind: 'Table', detail: `${t.file}.${t.format === 'fp' ? 'fpt' : 'vpx'} · ${size(t.size)}`, note: t.format === 'fp' ? 'A Future Pinball table, played in Future Pinball through BAM' : t.spike2 ? 'Prepared by SPIKE 2 VPX, and played through it' : t.vpmu ? 'Made for VPMU: its machine runs in VPMU, inside VPX' : '', state: match[0], look: match[1], actions: [['Show', () => showFile(t, 'table')]] });
     // a Future Pinball table: its backglass, BAM's settings for it, its saved games and its PinUP
     // pack (a PinEvent table's backglass and display), each where Future Pinball's own find it
     if (t.format === 'fp') {
@@ -609,7 +666,17 @@
     if (h.backglassPro) {
       out.push({ icon: 'image', kind: 'B2S Pro backglass', remove: 'backglassPro', detail: fileName(h.backglassPro), note: 'Plays where B2S Pro is installed, before the .directb2s; VPX’s own backglass add-on and B2S Server play the .directb2s', state: 'Added', look: 'good', actions: [['Show', () => showFile(t, 'backglassPro')], ...change] });
     }
-    if (t.rom) {
+    if (t.vpmu) {
+      // VPMU's set, made from the player's own game software by VPMU's app, which checks it
+      const v = t.vpmu;
+      const make = v.there ? [['Make it…', () => makeVpmuSet()]] : [];
+      const named = v.title ? ` · ${v.title}` : '';
+      out.push(v.state === 'ready' || (!v.state && v.file)
+        ? { icon: 'chip', kind: 'VPMU set', remove: 'rom', detail: `${fileName(h.rom) || `${v.set}.zip`}${named}`, note: 'Made by VPMU from your own game software', state: 'Made', look: 'good', actions: h.rom ? [['Show', () => showFile(t, 'rom')]] : [] }
+        : v.state === 'wrong'
+          ? { icon: 'chip', kind: 'VPMU set', remove: 'rom', detail: `${fileName(h.rom) || `${v.set}.zip`}${named}`, note: 'VPMU finds files in it that aren’t the set’s: make it again from your game software.', state: 'Not right', look: 'bad', actions: [...(h.rom ? [['Show', () => showFile(t, 'rom')]] : []), ...make] }
+          : { icon: 'chip', kind: 'VPMU set', detail: `${v.set || 'Its set'}.zip${named}, made from your own game software (a Stern card’s image, for a SPIKE 2 game)`, state: 'Not made', look: 'warn', actions: make });
+    } else if (t.rom) {
       // checked file by file once the page opens; a set that isn't right offers VPS's ROMs
       const [look, said] = romCheck || ['good', ''];
       const state = !romCheck ? 'Checking…' : look === 'good' ? 'Complete' : look === 'warn' ? 'Needs a look' : 'Not right';
@@ -627,7 +694,8 @@
         // there, but under a name its script doesn't hand PinUP: the player won't find it until it's renamed
         ? { icon: 'layers', kind: 'PinUP pack', remove: 'pup-misnamed', detail: `There as ${fileName(h.pupMisnamed)}; its script asks for ${t.pupName}`, title: h.pupMisnamed, note: 'The player finds a pack by the name the table’s script asks for, so this one won’t play until it’s renamed.', state: 'Named wrong', look: 'warn', fix: 'pack', actions: [['Fix', () => (fixPack = true)]] }
         : { icon: 'layers', kind: 'PinUP pack', detail: lists('pupPacks'), state: 'Not added', look: 'none', actions: vpsCount('pupPacks') ? [['Find', () => find('pupPacks')]] : [] });
-    if (t.rom) {
+    // a machine VPMU runs plays its own sound and shows its own screen: no AltSound or coloring
+    if (t.rom && !t.vpmu) {
       // none: VPS's to find, and one made from its ROM where a pack made so would play (else why not)
       const make = altOffer?.can ? [['Make one from its ROM…', () => (altMakeOpen = true)]] : [];
       out.push(h.altsound
@@ -709,7 +777,7 @@
   };
   const READ = ['txt', 'pdf', 'md', 'rtf', 'doc', 'docx', 'htm', 'html'];
   const ADDED = {
-    music: 'Music', helperScript: 'Its scripts', nvram: 'Machine’s memory', pinmameSettings: 'Machine’s settings', bamSettings: 'BAM settings', dmdFolder: 'DMD pictures', backglass: 'Backglass',
+    music: 'Music', helperScript: 'Its scripts', nvram: 'Machine’s memory', pinmameSettings: 'Machine’s settings', bamSettings: 'BAM settings', dmdFolder: 'DMD pictures', backglass: 'Backglass', displayLayout: 'Score display layout',
     pov: 'POV', physics: 'Physics', tableSettings: 'Settings', script: 'Script', table: 'Table', rom: 'ROM', colouring: 'Coloring', media: 'Media', readme: 'Read-me', manual: 'Manual',
   };
 
@@ -777,10 +845,12 @@
     }
     h.beside.forEach((f, n) => {
       const ext = f.split('.').pop().toLowerCase();
-      const [what, why] = COMPANION[ext] || [READ.includes(ext) ? 'To read' : 'Named for it', ''];
+      // its score display's layout, which VPX reads beside it: a VPMU table's Stern LCD among it
+      const layout = ext === 'nix';
+      const [what, why] = COMPANION[ext] || [layout ? 'Its score display layout' : READ.includes(ext) ? 'To read' : 'Named for it', layout ? 'what VPX draws in its score display, and where' : ''];
       const doc = t.docs.find((d) => d.from === `beside-${n}`);
       const read = doc ? [['Read', () => (reader = { title: t.short, docs: [doc] })]] : [];
-      out.push({ icon: 'file', kind: 'Beside it', remove: `beside:${f.toLowerCase()}`, detail: `${what}: ${fileName(f)}`, title: why ? `${fileName(f)}: ${why}` : fileName(f), state: COMPANION[ext] ? 'Not used' : 'Kept', look: 'none', actions: [...read, ['Show', () => showFile(t, `beside:${n}`)]] });
+      out.push({ icon: 'file', kind: 'Beside it', remove: `beside:${f.toLowerCase()}`, detail: `${what}: ${fileName(f)}`, title: why ? `${fileName(f)}: ${why}` : fileName(f), state: COMPANION[ext] ? 'Not used' : layout ? 'Added' : 'Kept', look: layout ? 'good' : 'none', actions: [...read, ['Show', () => showFile(t, `beside:${n}`)]] });
     });
     // the drop window's, a row for each kind
     const kinds = {};
@@ -994,13 +1064,31 @@
               </button>
             {/if}
             {#each missing as w (w[0])}
-              {@const canGet = w[2] === 'make' || (w[2] && vpsCount(w[2]))}
-              <button type="button" class="thumb missing" disabled={!canGet} title={w[2] === 'make' ? `No ${w[1].toLowerCase()} yet: Make media draws one` : canGet ? `No ${w[1].toLowerCase()} yet: VPS has some` : fx ? `No ${w[1].toLowerCase()} yet: drop one on this page` : `No ${w[1].toLowerCase()} yet`} onclick={() => getMissing(w)}>
+              {@const fromMdb = mdbLacks.includes(w[0])}
+              {@const canGet = fromMdb || w[2] === 'make' || (w[2] && vpsCount(w[2]))}
+              <button type="button" class="thumb missing" disabled={!canGet || (fromMdb && mdbGetting)} title={fromMdb ? `No ${w[1].toLowerCase()} yet: VPinMediaDB has one` : w[2] === 'make' ? `No ${w[1].toLowerCase()} yet: Make media draws one` : canGet ? `No ${w[1].toLowerCase()} yet: VPS has some` : fx ? `No ${w[1].toLowerCase()} yet: drop one on this page` : `No ${w[1].toLowerCase()} yet`} onclick={() => getMissing(w)}>
                 <span class="frame empty"><Icon name="plus" size={18} /></span>
                 <span class="cap">{w[1]}</span>
               </button>
             {/each}
           </div>
+          {#if mdbAll.length}
+            {@const them = mdbMade.length === 1 ? 'it' : 'them'}
+            <!-- what VPinMediaDB has for it that it lacks, got at once; where the app made its own,
+                 asked first whether to replace them -->
+            <div class="mdb-line">
+              <Icon name="download" size={16} />
+              {#if mdbAsking}
+                <span>{mdbLacks.length ? `Replace the app’s own ${mdbSaid(mdbMade)} with VPinMediaDB’s too, or leave ${them} and get only the ${mdbSaid(mdbLacks)}?` : `Replace the app’s own ${mdbSaid(mdbMade)} with VPinMediaDB’s, or leave ${them}?`}</span>
+                <button type="button" class="btn small" onclick={() => getFromMdb(mdbAll, true)}>Replace {them}</button>
+                <button type="button" class="btn small" onclick={() => getFromMdb(mdbLacks)}>Leave {them}</button>
+                {#if mdbLacks.length}<button type="button" class="btn small ghost" onclick={() => (mdbAsking = false)}>Cancel</button>{/if}
+              {:else}
+                <span>{mdbLine}</span>
+                <button type="button" class="btn small" disabled={mdbGetting} onclick={() => (mdbMade.length ? (mdbAsking = true) : getFromMdb(mdbLacks))}>{mdbGetting ? 'Getting them…' : mdbAll.length === 1 ? 'Get it' : 'Get them'}</button>
+              {/if}
+            </div>
+          {/if}
         {/if}
         {#if t.hidden}
           <p class="hidden-note">{t.hidden === 1 ? 'One of VPS’s pictures is' : `${t.hidden} of VPS’s pictures are`} hidden from this page. <button type="button" class="link" onclick={unhide}>Show {t.hidden === 1 ? 'it' : 'them'} again</button></p>
@@ -1105,6 +1193,10 @@
           <!-- a page made for its game before its table file: its files here, waiting for it -->
           <div class="match warn"><Icon name="alert" size={18} /><span><b>No table file yet.</b> Its files are here, waiting for it. Get one of VPS’s table files below, or drop yours onto this page: it joins this page, and these files take its name.</span></div>
         {/if}
+        {#if t.newer}
+          <!-- a newer release VPS lists: among its table files below -->
+          <div class="match update"><Icon name="refresh" size={18} /><span><b>{newerSaid(t)}.</b> It’s among the table releases below.</span><button type="button" class="btn small" onclick={() => find('tables')}>See it</button></div>
+        {/if}
         {#if fx}
           <!-- what plays it, and what of the app's is VPX's alone -->
           <div class="match none"><Icon name="help" size={18} /><span>One of Pinball FX’s tables, played in Pinball FX through Steam: PLAY starts table {t.fx?.number} in the game mode chosen below. Quit from Pinball FX’s own menu to come back. What the app does for VPX’s tables alone isn’t here: its files, settings, tests and achievements.</span></div>
@@ -1115,7 +1207,10 @@
         {/if}
         {#if t.spike2}
           <!-- what plays it: SPIKE 2 VPX, the Stern game's own program beside VPX, from the user's card -->
-          {#if spike2 && !spike2.folder}
+          {#if spike2?.vpmu}
+            <!-- its 1.0 plays through VPMU alone: a copy an older one prepared plays no more -->
+            <div class="match warn"><Icon name="alert" size={18} /><span>Prepared by SPIKE 2 VPX before its {spike2.version || '1.0'}, which plays Stern’s games through VPMU now, its own engine gone: this copy no longer plays. The game’s table made for VPMU does: Table files on VPS, below, lists them.</span></div>
+          {:else if spike2 && !spike2.folder}
             <div class="match warn"><Icon name="alert" size={18} /><span>Prepared by SPIKE 2 VPX, which isn’t on this PC: it plays Stern’s SPIKE 2 games beside VPX, from your own copy of the game’s card. <button type="button" class="link" onclick={() => openLink(spike2.downloads)}>Its download page</button></span></div>
           {:else if spike2 && !spike2.card}
             <div class="match warn"><Icon name="alert" size={18} /><span>Prepared by SPIKE 2 VPX, not yet paired with its Stern card: Choose its card… under What it holds.</span></div>
@@ -1123,6 +1218,21 @@
             <div class="match warn"><Icon name="alert" size={18} /><span>SPIKE 2 VPX pairs it with the card {spike2.card}, which isn’t there any more: Change its card… under What it holds.</span></div>
           {:else}
             <div class="match none"><Icon name="play" size={18} /><span>Plays through SPIKE 2 VPX: Stern’s own program for the game runs beside VPX{spike2?.card ? `, from your card ${spike2.card}` : ''}. Its own settings — where the Stern LCD shows, its sound, VR — are in SPIKE 2 VPX.{#if spike2} <button type="button" class="link" onclick={openSpike2}>Open SPIKE 2 VPX</button>{/if}</span></div>
+          {/if}
+        {/if}
+        {#if t.vpmu}
+          <!-- what runs its machine: VPMU, VPX's add-on for the machines PinMAME doesn't run, from a set
+               made from the player's own game software -->
+          {#if !t.vpmu.there}
+            <div class="match warn"><Icon name="alert" size={18} /><span>Its machine runs in VPMU, VPX’s add-on for the machines PinMAME doesn’t run, which isn’t in VPX yet. <button type="button" class="link" onclick={() => openSettings('library')}>Get it in Settings › Library</button></span></div>
+          {:else if t.vpmu.state === 'wrong'}
+            <div class="match warn"><Icon name="alert" size={18} /><span>Its machine runs in VPMU from {t.vpmu.set}, whose file VPMU finds isn’t right: make it again from your game software. <button type="button" class="link" onclick={makeVpmuSet}>Make it…</button></span></div>
+          {:else if t.vpmu.state ? t.vpmu.state !== 'ready' : !t.vpmu.file}
+            <div class="match warn"><Icon name="alert" size={18} /><span>Its machine runs in VPMU from {t.vpmu.set}{t.vpmu.title ? `, ${t.vpmu.title}` : ''}, a set made from your own game software, which isn’t made yet. <button type="button" class="link" onclick={makeVpmuSet}>Make it…</button></span></div>
+          {:else if t.throughSpike2}
+            <div class="match none"><Icon name="play" size={18} /><span>Plays through SPIKE 2 VPX{spike2?.card ? `, paired with ${spike2.card}` : ''}: its machine runs in VPMU, inside VPX, from {t.vpmu.set}, with SPIKE 2 VPX’s own settings — where the Stern LCD shows, a cabinet’s lights from the game. <button type="button" class="link" onclick={openSpike2}>Open SPIKE 2 VPX</button></span></div>
+          {:else}
+            <div class="match none"><Icon name="chip" size={18} /><span>Its machine runs in VPMU, inside VPX, from {t.vpmu.set}{t.vpmu.title ? `, ${t.vpmu.title}` : ''}, made from your own game software.</span></div>
           {/if}
         {/if}
         {#if t.scriptUpdate}
@@ -1284,6 +1394,17 @@
                     <span class="note-buttons">
                       <button type="button" class="btn small" onclick={() => useDirect3d11(n)}>Use Direct3D 11</button>
                       <button type="button" class="btn small ghost" onclick={() => { dropNote(n); app.report = { table: t }; }}>Report it</button>
+                    </span>
+                  </div>
+                </div>
+              {:else if n.kind === 'digits'}
+                <div class="note warnbox">
+                  <Icon name="alert" size={18} />
+                  <div class="note-body">
+                    <b>VPX couldn’t draw this machine’s score as dots</b>
+                    <span>The machine shows its score on digits ({n.layout}). VPX draws a score over a PinUP pack’s backglass, or on a DMD panel, only as dots, which its AlphaDMD add-on makes from digits it knows, and it doesn’t know these. {!t.holds?.pupPack ? 'They still show on the screen; only a real DMD panel stays dark for this machine.' : t.holds?.backglass ? 'The table’s backglass file shows them: turn its PinUP pack off on this page to see it.' : 'A backglass file for it shows them: its page on VPS lists those made for it.'}</span>
+                    <span class="note-buttons">
+                      <button type="button" class="btn small ghost" onclick={() => dropNote(n)}>OK</button>
                     </span>
                   </div>
                 </div>
@@ -1664,6 +1785,8 @@
   .named .display { font-size: 64px; line-height: 1; text-transform: uppercase; color: #dbe7ff; text-shadow: 0 2px 16px rgba(76, 194, 255, 0.35); }
   .named .making { max-width: 420px; font-size: 13px; color: var(--muted); }
   .strip { display: flex; flex-wrap: wrap; gap: 12px; }
+  .mdb-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .mdb-line .btn { flex: none; }
   .thumb { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--fg-soft); font-size: 12px; text-align: left; }
   .frame { position: relative; display: block; width: 132px; height: 90px; border-radius: 10px; overflow: hidden; background: var(--picture-bg); outline: 1px solid var(--control-line); }
   .frame.on { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1755,6 +1878,8 @@
   .match.warn { color: var(--warn); }
   .match.bad { color: var(--bad); }
   .match.none { color: var(--muted); }
+  .match.update { color: #8cc8ff; align-items: center; }
+  .match.update .btn { flex: none; }
   .tested { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .soft-note { color: var(--faint); font-size: 13px; }
   .guess { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #221d10; border: 1px solid #4a3d1a; }

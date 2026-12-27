@@ -1,9 +1,11 @@
-//! SPIKE 2 VPX (Adam Bergh's, MIT, built on David Vanderburgh's Pinball Asset Decryptor): Stern's
-//! SPIKE 2 games played in VPX, the machine's own program run beside VPX, from the user's own copy
-//! of its card, in a Linux of its own under WSL 2. It isn't part of the app, nor shipped with it:
-//! found where its installer puts it; a table it has prepared told by its script; which card goes
-//! with which table read from its own list; a game started through the launcher it gives front
-//! ends, so its own settings play it (its screens, the Stern LCD, sound, VR). Ours.
+//! SPIKE 2 VPX (Adam Bergh's, MIT): Stern's SPIKE 2 games played in VPX — from its 1.0, through
+//! VPMU, VPX's add-on for the machines PinMAME doesn't run (`crate::vpmu`), a table made for VPMU
+//! paired in its own library with the player's card or VPMU set; before, the machine's own program
+//! run beside VPX, in a Linux of its own under WSL 2, from tables it prepared (`plays_through`). It
+//! isn't part of the app, nor shipped with it: found where its installer puts it; which card or set
+//! goes with which table read from its own library; a game started through the launcher it gives
+//! front ends, so its own settings play it (the set made from the card, the Stern LCD, the cabinet's
+//! lights, VR). Ours.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +15,8 @@ pub const DOWNLOADS: &str = "https://github.com/ajbergh/spike2-vpx/releases/late
 /// Its installer's record among Windows' installed programs: Inno Setup's, its `AppId` with `_is1`.
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE2-VPX_is1";
 
-/// The folder its installer puts it in, under Program Files.
+/// The folder its installer puts it in: under Program Files before its 1.0, under the user's own
+/// Programs folder since (`%LOCALAPPDATA%\Programs`).
 pub const FOLDER: &str = "SPIKE 2 VPX";
 
 /// The launcher it gives front ends, in its folder.
@@ -34,12 +37,14 @@ pub fn plays_through(script: &str) -> bool {
 }
 
 /// A card it pairs with a table: the game as it reads it from the card (`godzilla_le`), the card's
-/// image and the table it prepared for it.
+/// image — from its 1.0, the VPMU set made from it, or the set the player gave — and the table: from
+/// its 1.0 a table made for VPMU (`vpmu`), before, the one it prepared for the card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pairing {
     pub title: String,
     pub card: PathBuf,
     pub table: PathBuf,
+    pub vpmu: bool,
 }
 
 /// Its own settings, where it keeps its pairings: `setup.json` in its folder of `%LOCALAPPDATA%`.
@@ -47,8 +52,10 @@ pub fn settings_file() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Spike2Vpx").join("setup.json"))
 }
 
-/// The pairings its settings' text holds (`games`): each with its game, its card and its table; a
-/// row without them, or a text that isn't its settings, left out.
+/// The pairings its settings' text holds (`games`): each with its game, its card and its table —
+/// from its 1.0 a row's VPMU table (`vpmu_table`), before, the table it prepared (`table`), which
+/// its 1.0 keeps in an older row it hasn't paired again; a row without them, or a text that isn't
+/// its settings, left out.
 pub fn pairings_in(text: &str) -> Vec<Pairing> {
     let Ok(settings) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else {
         return Vec::new();
@@ -60,7 +67,11 @@ pub fn pairings_in(text: &str) -> Vec<Pairing> {
         .flatten()
         .filter_map(|row| {
             let text = |key: &str| row.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty());
-            Some(Pairing { title: text("title")?.to_string(), card: PathBuf::from(text("image")?), table: PathBuf::from(text("table")?) })
+            let (table, vpmu) = match text("vpmu_table") {
+                Some(t) => (t, true),
+                None => (text("table")?, false),
+            };
+            Some(Pairing { title: text("title")?.to_string(), card: PathBuf::from(text("image")?), table: PathBuf::from(table), vpmu })
         })
         .collect()
 }
@@ -82,6 +93,17 @@ pub fn pairing_for<'a>(pairings: &'a [Pairing], table: &Path) -> Option<&'a Pair
     })
 }
 
+/// Whether a version of it (`1.0.0-beta2`) plays through VPMU, as every one from its 1.0 does, its
+/// own engine gone: the tables an older one prepared don't play in it.
+pub fn plays_vpmu(version: &str) -> bool {
+    version.trim().trim_start_matches('v').split(['.', '-']).next().and_then(|m| m.parse::<u32>().ok()).is_some_and(|major| major >= 1)
+}
+
+/// Its version as its installer put it beside it (`VERSION`, from its 1.0), where it's there.
+pub fn version_in(folder: &Path) -> Option<String> {
+    std::fs::read_to_string(folder.join("VERSION")).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v.len() < 40)
+}
+
 /// Windows PowerShell, as its own launch scripts start its launcher.
 fn powershell() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
@@ -90,8 +112,8 @@ fn powershell() -> PathBuf {
 /// The command that plays a paired table as the launch scripts it exports for front ends do: its
 /// launcher with the card, the table and the game, so its own settings play it. It prints how far
 /// the start has come, a line at a time, and lasts until VPX has quit; a problem comes on its error
-/// output as `SPIKE 2 VPX: <what>`.
-pub fn play_command(folder: &Path, pairing: &Pairing) -> std::process::Command {
+/// output as `SPIKE 2 VPX: <what>`. In VR (`vr`) by its launcher's own switch, which its 1.0 has.
+pub fn play_command(folder: &Path, pairing: &Pairing, vr: bool) -> std::process::Command {
     let mut command = std::process::Command::new(powershell());
     command
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
@@ -103,6 +125,9 @@ pub fn play_command(folder: &Path, pairing: &Pairing) -> std::process::Command {
         .arg("-AppGame")
         .arg(&pairing.title)
         .current_dir(folder);
+    if vr {
+        command.arg("-Vr");
+    }
     command
 }
 
@@ -358,7 +383,7 @@ mod tests {
             {\"image\": \"G:\\\\Cards\\\\x.raw\", \"table\": \"C:\\\\Tables\\\\x.vpx\"},\
             \"not a row\"]}";
         let p = pairings_in(text);
-        assert_eq!(p, [Pairing { title: "godzilla_le".into(), card: PathBuf::from(r"G:\Cards\godzilla_le-1_16_0.raw"), table: PathBuf::from(r"C:\Tables\Godzilla limited edition (PAD).vpx") }]);
+        assert_eq!(p, [Pairing { title: "godzilla_le".into(), card: PathBuf::from(r"G:\Cards\godzilla_le-1_16_0.raw"), table: PathBuf::from(r"C:\Tables\Godzilla limited edition (PAD).vpx"), vpmu: false }]);
         assert!(pairings_in("not its settings").is_empty());
         assert!(pairings_in("{\"games\": 3}").is_empty());
         // found by its table, Windows' case and separators let differ
@@ -367,9 +392,23 @@ mod tests {
     }
 
     #[test]
+    fn its_10_pairings_of_vpmu_tables_read() {
+        // its 1.0's rows: a VPMU table paired with the set made from the card; an older row it
+        // hasn't paired again keeps the table an older one prepared
+        let text = "{\"games\": [\
+            {\"title\": \"godzilla_le\", \"image\": \"C:\\\\vPinball\\\\VisualPinball\\\\VPinMAME\\\\roms\\\\godzilla_116h.zip\", \"imported_set\": \"godzilla_116h\", \"vpmu_table\": \"C:\\\\Tables\\\\Godzilla (Sega 2021) VPMU.vpx\", \"table\": \"C:\\\\Tables\\\\Godzilla (PAD).vpx\"},\
+            {\"title\": \"deadpool_pro\", \"image\": \"G:\\\\Cards\\\\deadpool_pro.raw\", \"table\": \"C:\\\\Tables\\\\Deadpool (PAD).vpx\"}]}";
+        let p = pairings_in(text);
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].table.as_path(), p[0].vpmu, p[0].card.as_path()), (Path::new(r"C:\Tables\Godzilla (Sega 2021) VPMU.vpx"), true, Path::new(r"C:\vPinball\VisualPinball\VPinMAME\roms\godzilla_116h.zip")));
+        assert_eq!((p[1].table.as_path(), p[1].vpmu), (Path::new(r"C:\Tables\Deadpool (PAD).vpx"), false));
+        assert!(plays_vpmu("1.0.0-beta2") && plays_vpmu("v1.2.0") && !plays_vpmu("0.9.2") && !plays_vpmu("0.5.1") && !plays_vpmu(""));
+    }
+
+    #[test]
     fn a_game_started_through_its_launcher() {
-        let p = Pairing { title: "godzilla_le".into(), card: PathBuf::from(r"G:\Cards\godzilla le.raw"), table: PathBuf::from(r"C:\Tables\Godzilla's (PAD).vpx") };
-        let c = play_command(Path::new(r"C:\Program Files\SPIKE 2 VPX"), &p);
+        let p = Pairing { title: "godzilla_le".into(), card: PathBuf::from(r"G:\Cards\godzilla le.raw"), table: PathBuf::from(r"C:\Tables\Godzilla's (PAD).vpx"), vpmu: false };
+        let c = play_command(Path::new(r"C:\Program Files\SPIKE 2 VPX"), &p, false);
         assert!(c.get_program().to_string_lossy().to_lowercase().ends_with(r"windowspowershell\v1.0\powershell.exe"));
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
@@ -377,6 +416,9 @@ mod tests {
             ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", r"C:\Program Files\SPIKE 2 VPX\Play-Spike2Vpx.ps1", "-Card", r"G:\Cards\godzilla le.raw", "-Table", r"C:\Tables\Godzilla's (PAD).vpx", "-AppGame", "godzilla_le"]
         );
         assert_eq!(c.get_current_dir(), Some(Path::new(r"C:\Program Files\SPIKE 2 VPX")));
+        // in VR, by its launcher's own switch
+        let vr = play_command(Path::new(r"C:\Users\x\AppData\Local\Programs\SPIKE 2 VPX"), &p, true);
+        assert_eq!(vr.get_args().last().map(|a| a.to_string_lossy().into_owned()).as_deref(), Some("-Vr"));
     }
 
     #[test]

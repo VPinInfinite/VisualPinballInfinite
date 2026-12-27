@@ -36,6 +36,10 @@ mod pause_menu;
 mod machines;
 mod main_window;
 mod media_facts;
+mod mediadb;
+mod screen_ids;
+mod dmd_panels;
+mod downloads_watch;
 mod menu_keys;
 mod own_pictures;
 mod own_screens;
@@ -70,6 +74,7 @@ mod tunes;
 mod updates;
 mod versions;
 mod vpm_folders;
+mod vpmu;
 mod vpx_setup;
 mod vr;
 mod web_view;
@@ -930,6 +935,13 @@ async fn make_pictures(app: AppHandle, id: String, wanted: own_pictures::Wanted)
     // the screens draw a wheel for any table; the rest our player draws from a VPX table
     library::vpx_table(&path, "Drawing its playfield, backglass, score display and video")?;
     let name = table_name(&app, &id);
+    // a page made for its game before its table file, or a table file gone: nothing to draw from
+    if !path.is_file() {
+        let waiting = app.state::<Shared>().0.lock().unwrap().tables.iter().any(|t| t.id == id && t.waiting);
+        let why = if waiting { format!("{name} has no table file yet: its media are made once its table is added.") } else { format!("{name}'s table file isn't there any more: {}", path.display()) };
+        eprintln!("{name}'s media not made: {why}");
+        return Err(why);
+    }
     // one table's made at a time (`own_pictures::turn`), the others said as waiting
     let task = tasks::waiting(&app, format!("Waiting to make {name}'s media"));
     let handle = app.clone();
@@ -949,13 +961,100 @@ async fn make_pictures(app: AppHandle, id: String, wanted: own_pictures::Wanted)
         })
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?
+    .inspect_err(|e| eprintln!("{}'s media not made: {e}", table_name(&app, &made)))?;
     // what was put in PinUP Popper's folders before is the old one now
     library::forget_popper_copies(&app, &made, &remade);
     let _ = app.emit("library-changed", ());
     // what it made that's used, put where PinUP Popper shows it, when that's on (the wheel once drawn)
     popper_media::after(&app, &made, None, false);
     Ok(())
+}
+
+/// What fetching media from VPinMediaDB came to: the tables something came for, how many files
+/// came, how many of them took the place of the app's own, and what couldn't be fetched, each with
+/// its table's name.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MdbGot {
+    tables: usize,
+    files: usize,
+    replaced: usize,
+    problems: Vec<String>,
+}
+
+/// VPinMediaDB's media fetched for tables, each table's kinds as asked (those VPinMediaDB has of
+/// them), in the background, the tasks bar told how far it's got; with `replace`, each kind a table
+/// had only the app's own of (`TableView::mdb_made`) then uses VPinMediaDB's, the app's own kept
+/// beside it; then put where the front ends show them, where that's on, and the library read again
+/// (a table's music among them).
+#[tauri::command]
+async fn mediadb_get(app: AppHandle, items: Vec<(String, Vec<String>)>, replace: Option<bool>) -> Result<MdbGot, String> {
+    let replace = replace.unwrap_or(false);
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle;
+        let task = tasks::begin(&app, "Getting media from VPinMediaDB", items.len() as u32);
+        let mut out = MdbGot { tables: 0, files: 0, replaced: 0, problems: Vec::new() };
+        let mut came = Vec::new();
+        // the choices made for the app's own replaced, kept once at the end
+        let mut chosen: Vec<(String, &'static str, String)> = Vec::new();
+        for (n, (id, kinds)) in items.iter().enumerate() {
+            let found = {
+                let shared = app.state::<Shared>();
+                let st = shared.0.lock().unwrap();
+                st.tables.iter().find(|t| t.id == *id).map(|t| {
+                    let made = if replace { library::view(&st, t).mdb_made } else { Vec::new() };
+                    (t.stem.clone(), t.on_vps.game.clone().filter(|_| t.on_vps.sure), made)
+                })
+            };
+            let Some((name, game, made)) = found else { continue };
+            task.step(n as u32, Some(format!("Getting {name}'s media from VPinMediaDB")));
+            let Some(game) = game else {
+                out.problems.push(format!("{name}: it isn't matched to VPS for sure, which VPinMediaDB's media are named by"));
+                continue;
+            };
+            let got = mediadb::get(&game, kinds);
+            if !got.kinds.is_empty() {
+                out.tables += 1;
+                out.files += got.kinds.len();
+                came.push(id.clone());
+            }
+            for &kind in got.kinds.iter().filter(|k| made.contains(*k)) {
+                if let Some(pick) = mediadb::pick_of(kind) {
+                    chosen.push((id.clone(), kind, pick));
+                }
+                out.replaced += 1;
+            }
+            for p in got.problems {
+                eprintln!("{name}'s media from VPinMediaDB: {p}");
+                out.problems.push(format!("{name}: {p}"));
+            }
+        }
+        task.step(items.len() as u32, None);
+        drop(task);
+        if !chosen.is_empty() {
+            let shared = app.state::<Shared>();
+            let mut st = shared.0.lock().unwrap();
+            for (id, kind, pick) in &chosen {
+                let key = st.tables.iter().find(|t| t.id == *id).map(|t| library::key(&t.path));
+                if let Some(key) = key {
+                    st.user.chosen.entry(key).or_default().insert(kind.to_string(), pick.clone());
+                }
+            }
+            if let Err(e) = st.user.save() {
+                out.problems.push(e);
+            }
+        }
+        let _ = app.emit("library-changed", ());
+        if !came.is_empty() {
+            // put where the front ends show them, where that's on; the library read again after
+            let _ = popper_media::after_many(&app, &came).join();
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// A Future Pinball table's media recorded from Future Pinball itself, on the user's screens: its
@@ -1490,6 +1589,17 @@ async fn save_sound(settings: sound::SoundSettings) -> Result<(), String> {
     sound::save(&settings)
 }
 
+/// A tone on each speaker of a sound output in turn (None: Windows' default), each speaker told to
+/// the page as it plays (`sound-test`).
+#[tauri::command]
+async fn sound_test(app: AppHandle, output: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || sound::test(output.as_deref(), &|v| {
+        let _ = app.emit("sound-test", v);
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn save_screens(app: AppHandle, settings: screens::ScreenSettings, table: Option<String>) -> Result<(), String> {
     match table {
@@ -1668,6 +1778,7 @@ fn main() {
             page_problem,
             page_moment,
             future_pinball::fp_state,
+            future_pinball::fp_set_folder,
             future_pinball::bam_settings,
             future_pinball::bam_set,
             pinball_fx::fx_state,
@@ -1679,6 +1790,12 @@ fn main() {
             future_pinball::fp_set_dmd,
             spike2::spike2_state,
             spike2::spike2_open,
+            spike2::spike2_through,
+            vpmu::vpmu_state,
+            vpmu::vpmu_latest,
+            vpmu::vpmu_get,
+            vpmu::vpmu_build,
+            vpmu::vpmu_open,
             spike2::spike2_prepare,
             spike2::spike2_card_tables,
             spike2::spike2_set_screen,
@@ -1878,6 +1995,13 @@ fn main() {
             change_rom,
             tasks_now,
             tasks::task_stop,
+            mediadb_get,
+            sound_test,
+            dmd_panels::dmd_panels,
+            downloads_watch::downloads_set_aside,
+            tasks::task_begin,
+            tasks::task_count,
+            tasks::task_end,
             rename_packs,
             save_wheel,
             prefs,
@@ -1988,6 +2112,10 @@ fn main() {
             // the passwords that opened locked downloads, tried on the next ones
             archive_passwords::load();
             library::start(app.handle().clone());
+            // the player's Downloads folder looked at for what tables need, offered under "to import"
+            if shot.is_none() {
+                downloads_watch::start(app.handle().clone());
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

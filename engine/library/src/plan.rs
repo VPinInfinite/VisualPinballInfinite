@@ -341,7 +341,7 @@ pub fn plan(contents: &Contents, source: &Source, table: Option<&str>, rom: Opti
                 let kept = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 (Some(to), Some(format!("another backglass for it, kept beside it as “{kept}”: which one plays is chosen on its page")))
             }
-            Kind::Backglass | Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::BackglassPlaces => match table {
+            Kind::Backglass | Kind::Pov | Kind::Physics | Kind::TableSettings | Kind::Script | Kind::BackglassPlaces | Kind::DisplayLayout => match table {
                 Some(t) => {
                     let to = layout.tables.join(format!("{t}.{}", ext(p)));
                     let mut said = Vec::new();

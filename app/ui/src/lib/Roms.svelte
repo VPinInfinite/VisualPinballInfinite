@@ -81,6 +81,9 @@
         return ['warn', `Named wrongly: it’s ${r.holds}`];
       case 'unknown':
         return ['warn', 'Holds no ROM PinMAME knows'];
+      // one of VPMU's sets, which PinMAME doesn't run
+      case 'vpmu':
+        return r.unused ? ['spare', 'VPMU’s set, no table plays it'] : ['good', 'VPMU’s set'];
       case 'unreadable':
         return ['bad', 'Can’t be read'];
       default:

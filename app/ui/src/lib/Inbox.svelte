@@ -2,7 +2,8 @@
   // What's downloaded in the VPS browser's panel, waiting to be imported, in the top bar on every
   // screen while there's anything: how many, those still downloading, and a list with Import (the
   // drop window, each file to the table it was got for), each one taken out, to the Recycle Bin, and
-  // each still downloading cancelled.
+  // each still downloading cancelled. With them, what the player got for a table in their own
+  // browser, from their Downloads folder: put aside, it stays there.
   import { invoke } from '@tauri-apps/api/core';
   import Icon from './Icon.svelte';
   import { vps, notice, importWaiting } from './store.svelte.js';
@@ -18,7 +19,8 @@
   const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
   function remove(w) {
-    invoke('inbox_remove', { name: w.name }).then((l) => (vps.inbox = l)).catch((e) => notice(String(e), { kind: 'problem' }));
+    const done = w.theirs ? invoke('downloads_set_aside', { path: w.path }) : invoke('inbox_remove', { name: w.name });
+    done.then((l) => (vps.inbox = l)).catch((e) => notice(String(e), { kind: 'problem' }));
   }
   // its row goes as the download ends
   function cancel(w) {
@@ -34,7 +36,7 @@
 <svelte:window onclick={(e) => open && !e.target.closest?.('.inbox-wrap') && (open = false)} />
 
 <div class="inbox-wrap">
-  <button type="button" class="btn" class:waiting={waiting.length} aria-expanded={open} onclick={() => (open = !open)} title="What you’ve downloaded in the VPS browser, waiting to be put in place">
+  <button type="button" class="btn" class:waiting={waiting.length} aria-expanded={open} onclick={() => (open = !open)} title="What you’ve downloaded for your tables, waiting to be put in place">
     <Icon name="download" />{waiting.length} to import
   </button>
   {#if open}
@@ -43,10 +45,12 @@
       <div class="list">
         {#each vps.inbox as w (w.path)}
           <div class="item">
-            <span class="name" title={w.name}>{w.name}</span>
+            <span class="name" title={w.theirs ? `${w.name}, in your Downloads folder` : w.name}>{w.name}{#if w.theirs}<span class="from">In your Downloads folder</span>{/if}</span>
             <span class="size">{w.downloading ? 'Downloading…' : size(w.size)}</span>
             {#if w.downloading}
               <button type="button" class="btn ghost small" aria-label="Cancel downloading {w.name}" title="Cancel the download" onclick={() => cancel(w)}>Cancel</button>
+            {:else if w.theirs}
+              <button type="button" class="btn icon ghost small" aria-label="Not {w.name}" title="Not this one: it stays in your Downloads folder" onclick={() => remove(w)}><Icon name="x" size={14} /></button>
             {:else}
               <button type="button" class="btn icon ghost small" aria-label="Take {w.name} out" title="Take it out (to the Recycle Bin)" onclick={() => remove(w)}><Icon name="x" size={14} /></button>
             {/if}
@@ -73,6 +77,7 @@
   .list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
   .item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #141a26; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .from { display: block; color: var(--faint); font-size: 11.5px; }
   .size { flex: 0 0 auto; color: var(--faint); font-size: 12px; }
   .quiet { margin: 0; color: var(--muted); font-size: 12.5px; }
   .buttons { display: flex; justify-content: space-between; gap: 8px; }

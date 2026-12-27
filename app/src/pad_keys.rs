@@ -4,7 +4,9 @@
 //! same way, as its keys (`library::controller_1080::keys_with`). While a game plays, every
 //! controller XInput has is read every millisecond (`pads::AllPads`: a PC may have several paired,
 //! and a VR program's emulated pad, so the one in the player's hands is read whichever slot it's
-//! in), and each key pressed or let go in the game's window as their buttons and triggers press it
+//! in) — or, for a controller SDL reads another way (a PlayStation controller), that one as VPX
+//! reads it through SDL's joysticks (`pads::joystick`) — and each key pressed or let go in the
+//! game's window as their buttons and triggers press it
 //! — only while that window is in front (`front`), so no key reaches another window. A key held as
 //! the game's window lost the front (the pause menu over it, another window) is let go once it's
 //! back; an input held as it came back (the menu's own button, still down) presses nothing until
@@ -34,17 +36,35 @@ fn run(ended: &AtomicBool, keys: &Keys, front: fn() -> bool) {
     let mut sent = vec![false; n];
     // inputs held as the game's window came back to the front, pressing nothing until let go
     let mut held_from_away = vec![false; n];
-    // every controller there: the one in the player's hands whichever of XInput's slots it's in
+    // every controller there: the one in the player's hands whichever of XInput's slots it's in;
+    // or the one SDL reads another way, as VPX names it
     let mut all = crate::pads::AllPads::new();
+    let mut joystick = keys.sdl.as_deref().and_then(crate::pads::joystick::Joystick::new);
+    let mut named: Option<String> = None;
     // what the game was given, for the app's log after it
     let mut passed = 0u32;
     let mut away = 0u32;
     let mut seen = 0usize;
     while !ended.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(1));
-        let pads = all.read();
-        seen = seen.max(pads.len());
-        let want: Vec<bool> = keys.keys.iter().map(|(_, inputs)| pads.iter().any(|g| inputs.iter().any(|i| pressed(i, g)))).collect();
+        let pads = if keys.sdl.is_some() { Vec::new() } else { all.read() };
+        if let Some(j) = joystick.as_mut() {
+            j.update();
+            if named.is_none() {
+                named = j.name();
+            }
+        }
+        seen = seen.max(pads.len() + usize::from(joystick.as_ref().is_some_and(|j| j.found())));
+        let want: Vec<bool> = keys
+            .keys
+            .iter()
+            .map(|(_, inputs)| {
+                inputs.iter().any(|i| match i {
+                    Input::Element { element, axis } => joystick.as_ref().is_some_and(|j| j.pressed(*element, *axis)),
+                    _ => pads.iter().any(|g| pressed(i, g)),
+                })
+            })
+            .collect();
         if !front() {
             for (k, w) in want.iter().enumerate() {
                 if *w && !held_from_away[k] {
@@ -73,10 +93,16 @@ fn run(ended: &AtomicBool, keys: &Keys, front: fn() -> bool) {
     for k in (0..n).filter(|&k| sent[k]) {
         crate::pause_menu::send_key(keys.keys[k].0, true);
     }
-    eprintln!("The controller in the game: {passed} presses passed as its keys, {away} while another window was in front; {seen} controllers seen at most");
+    let how = match (&keys.sdl, named) {
+        (Some(_), Some(name)) => format!(", read through SDL ({name})"),
+        (Some(device), None) => format!(", read through SDL, but {device} was never there (SDL had: {})", joystick.as_ref().map(|j| j.there().join(", ")).filter(|t| !t.is_empty()).unwrap_or_else(|| "none".into())),
+        (None, _) => String::new(),
+    };
+    eprintln!("The controller in the game: {passed} presses passed as its keys, {away} while another window was in front; {seen} controllers seen at most{how}");
 }
 
-/// Whether one of a controller's inputs is pressed now.
+/// Whether one of an XInput controller's inputs is pressed now (an element of one SDL reads another
+/// way never: `pads::joystick` reads those).
 fn pressed(input: &Input, g: &Gamepad) -> bool {
     match input {
         Input::Button(mask) => g.buttons & mask != 0,
@@ -84,6 +110,7 @@ fn pressed(input: &Input, g: &Gamepad) -> bool {
             let at = position(*axis, g);
             if *reversed { at <= *point } else { at >= *point }
         }
+        Input::Element { .. } => false,
     }
 }
 

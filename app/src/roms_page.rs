@@ -3,6 +3,7 @@
 //! thread; and a fix carried out on the user's word — only on a set the list itself just found,
 //! never a path the screens hand over, what's removed going to the Recycle Bin.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -21,17 +22,22 @@ pub struct Row {
     pub unused: bool,
 }
 
-/// The library's layout and each table playing a ROM with the set it plays.
-fn tables(shared: &Shared) -> Result<(::library::plan::Layout, Vec<(PathBuf, String)>), String> {
+/// The library's layout, each table playing a ROM with the set it plays, and the sets VPMU runs.
+type Asked = (::library::plan::Layout, Vec<(PathBuf, String)>, HashSet<String>);
+
+/// What the list is made of (`Asked`), the sets VPMU runs among it: those its app lists, and those
+/// the library's tables made for VPMU play, which PinMAME doesn't.
+fn tables(shared: &Shared) -> Result<Asked, String> {
     let st = shared.0.lock().unwrap();
     let layout = st.layout.clone().ok_or("The library isn't read yet.")?;
     let tables = st.tables.iter().filter_map(|t| Some((t.path.clone(), t.holds.rom_set.clone()?))).collect();
-    Ok((layout, tables))
+    let vpmu = st.vpmu_sets.keys().cloned().chain(st.tables.iter().filter(|t| t.read.vpmu).filter_map(|t| t.holds.rom_set.as_deref().map(str::to_lowercase))).collect();
+    Ok((layout, tables, vpmu))
 }
 
-fn list(layout: &::library::plan::Layout, tables: &[(PathBuf, String)]) -> Result<Vec<::library::rom_inventory::Entry>, String> {
+fn list(layout: &::library::plan::Layout, tables: &[(PathBuf, String)], vpmu: &HashSet<String>) -> Result<Vec<::library::rom_inventory::Entry>, String> {
     let all = ::library::roms::all_rom_files()?;
-    Ok(::library::rom_inventory::inventory(layout, tables, &all))
+    Ok(::library::rom_inventory::inventory(layout, tables, &all, vpmu))
 }
 
 /// The sets in VPinMAME's ROM folder by their names, nothing in them read: for the VPS browser's
@@ -55,17 +61,17 @@ pub fn rom_names(shared: State<'_, Shared>) -> Vec<String> {
 /// Every set, checked, with its fixes.
 #[tauri::command]
 pub async fn rom_list(shared: State<'_, Shared>) -> Result<Vec<Row>, String> {
-    let (layout, tables) = tables(&shared)?;
+    let (layout, tables, vpmu) = tables(&shared)?;
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(list(&layout, &tables)?.into_iter().map(|entry| Row { fixes: ::library::rom_inventory::fixes(&entry), unused: entry.unused(), entry }).collect())
+        Ok(list(&layout, &tables, &vpmu)?.into_iter().map(|entry| Row { fixes: ::library::rom_inventory::fixes(&entry), unused: entry.unused(), entry }).collect())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 /// The set the list finds now at `zip`: only a zip it finds is read, shown or changed.
-fn found(layout: &::library::plan::Layout, tables: &[(PathBuf, String)], zip: &str) -> Result<::library::rom_inventory::Entry, String> {
-    list(layout, tables)?
+fn found(layout: &::library::plan::Layout, tables: &[(PathBuf, String)], vpmu: &HashSet<String>, zip: &str) -> Result<::library::rom_inventory::Entry, String> {
+    list(layout, tables, vpmu)?
         .into_iter()
         .find(|e| e.zip.as_ref().is_some_and(|z| z.to_string_lossy().eq_ignore_ascii_case(zip)))
         .ok_or_else(|| "That ROM set isn't there any more.".to_string())
@@ -74,9 +80,9 @@ fn found(layout: &::library::plan::Layout, tables: &[(PathBuf, String)], zip: &s
 /// Each file of the set whose zip the list finds at `zip`, checked as PinMAME loads it.
 #[tauri::command]
 pub async fn rom_files(shared: State<'_, Shared>, zip: String) -> Result<Vec<::library::rom_inventory::FileRow>, String> {
-    let (layout, tables) = tables(&shared)?;
+    let (layout, tables, vpmu) = tables(&shared)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let zip = found(&layout, &tables, &zip)?.zip.ok_or("That set isn't installed.")?;
+        let zip = found(&layout, &tables, &vpmu, &zip)?.zip.ok_or("That set isn't installed.")?;
         ::library::rom_inventory::files_of(&zip, &::library::roms::all_rom_files()?)
     })
     .await
@@ -86,9 +92,9 @@ pub async fn rom_files(shared: State<'_, Shared>, zip: String) -> Result<Vec<::l
 /// The set's zip shown in Explorer.
 #[tauri::command]
 pub async fn rom_show(shared: State<'_, Shared>, zip: String) -> Result<(), String> {
-    let (layout, tables) = tables(&shared)?;
+    let (layout, tables, vpmu) = tables(&shared)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let zip = found(&layout, &tables, &zip)?.zip.ok_or("That set isn't installed.")?;
+        let zip = found(&layout, &tables, &vpmu, &zip)?.zip.ok_or("That set isn't installed.")?;
         crate::shell::show(&zip)
     })
     .await
@@ -100,9 +106,9 @@ pub async fn rom_show(shared: State<'_, Shared>, zip: String) -> Result<(), Stri
 /// again after.
 #[tauri::command]
 pub async fn rom_fix(app: AppHandle, shared: State<'_, Shared>, zip: String, fix: String) -> Result<(), String> {
-    let (layout, tables) = tables(&shared)?;
+    let (layout, tables, vpmu) = tables(&shared)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let entry = found(&layout, &tables, &zip)?;
+        let entry = found(&layout, &tables, &vpmu, &zip)?;
         let chosen = ::library::rom_inventory::fixes(&entry)
             .into_iter()
             .find(|f| {

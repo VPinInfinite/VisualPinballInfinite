@@ -33,7 +33,13 @@ See [Future Pinball](Future-Pinball#its-media).
 
 Tools › Media › **Your media** lists every table's media, kind by kind (playfield, playfield video, backglass, score display, topper, wheel, flyer, instruction card, and its sound), with an empty square for what it hasn't got yet and a dash for what it has nothing to make from. Show **All** tables, those **Missing some**, or those **Complete**, and search them by name. Toppers, flyers and instruction cards come from VPS or a front end, so a table counts as complete without them. **Make missing** on a table's row makes what it lacks, and media files dropped onto its row are added for it. A Future Pinball table's row makes its wheel alone: its other media are recorded from its page's **Make media**.
 
-Above it, **Make missing media for all tables** makes what's missing for every table, one table at a time in the background, and says first how long it will take. The bar at the top of the app shows how far it's got, and what's waiting its turn.
+Above it, **Make what's missing** makes media for every table lacking them: tick the kinds to make, each saying how many tables lack it (a wheel for every table and nothing else, for one), then **Make missing media for all tables**. It works one table at a time in the background, and says first how long it will take. The bar at the top of the app shows how far it's got, and what's waiting its turn. A table's page still waiting for its table file is left out, and where some tables' media couldn't be made, it says which once it's done: each one's **Make missing**, on its row, says why.
+
+## Media from VPinMediaDB
+
+VPinMediaDB is a free collection of front-end media made for the games on VPS: real wheels, backglasses, playfields and their videos, score displays, flyers and music. Tools › Media › **Get from VPinMediaDB** gets them for every table lacking them: tick the kinds to get, each saying how many tables it has something for, then **Get them for all tables**, which says first how much there is to download. They're fetched one table at a time in the background, checked, and kept on this PC, and they show on each table's page like its other media. A table's page offers the same for that table alone, under its media.
+
+Where the app made its own of a kind, VPinMediaDB's are offered too: **Replace them** uses VPinMediaDB's in their place, keeping the app's own to switch back to on the table's page, and **Leave them** gets only what the tables lack. VPinMediaDB's list is fetched with the Internet as the library is read, once a day.
 
 ## Choosing which one shows
 

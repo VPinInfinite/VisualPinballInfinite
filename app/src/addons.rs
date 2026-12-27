@@ -406,6 +406,14 @@ pub fn set_folders(layout: &::library::plan::Layout) -> Result<(), String> {
     {
         changes.push(vpi_settings::Change::set("Plugin.PUP", "PUPFolder", pinup.display().to_string()));
     }
+    // VPMU's add-on, where VPX's settings turn it on, reads its sets from PinMAME's folder, which its
+    // own setting names: PinMAME's add-on's, else the library's
+    if ::library::vpmu::enabled(&entries) && empty(::library::vpmu::SECTION, "PinMAMEPath") {
+        let named = vpi_settings::get(&entries, "Plugin.PinMAME", "PinMAMEPath").map(|v| std::path::PathBuf::from(vpi_settings::vpx_trim(v)));
+        if let Some(dir) = named.into_iter().chain([layout.vpinmame.clone()]).find(|d| d.join("roms").is_dir()) {
+            changes.push(vpi_settings::Change::set(::library::vpmu::SECTION, "PinMAMEPath", dir.display().to_string()));
+        }
+    }
     if changes.is_empty() { Ok(()) } else { vpi_settings::save(&changes) }
 }
 

@@ -247,6 +247,14 @@ pub fn save(app: &AppHandle, id: &str, x: i32, y: i32, w: i32, h: i32) -> Result
     write(&pack, Some([x, y, w, h]))
 }
 
+/// Whether VPX's own PinUP add-on draws the table's score display over its pack's backglass: the
+/// add-on on for the table, and a place for it in the pack's displays file (set here, or come with
+/// the pack). It draws it only from a dot display, which a machine that shows its scores on digits
+/// has only through VPX's AlphaDMD add-on (`play::run_changes`).
+pub fn places_score(table: &Path, pack: &Path) -> bool {
+    crate::table_settings::pup_of(table).0 && std::fs::read(displays::file_in(pack)).ok().and_then(|t| displays::backglass_place(&t)).is_some()
+}
+
 /// The score display taken off the pack's backglass.
 pub fn remove(app: &AppHandle, id: &str) -> Result<(), String> {
     let (_, _, pack) = table_of(app, id)?;

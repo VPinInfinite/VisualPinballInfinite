@@ -64,6 +64,11 @@ pub struct State {
     pub front_ratings: HashMap<String, ::library::ratings::Rating>,
     /// PinUP Popper's list kept since the app started, before ratings were first put in it.
     pub popper_kept_for_ratings: bool,
+    /// The sets VPMU runs, by name in lower case, with their state, as its app lists them for the
+    /// library's VPX (`vpmu::refresh`); none where VPMU or its app isn't there.
+    pub vpmu_sets: HashMap<String, ::library::vpmu::Set>,
+    /// Whether VPMU's add-on is in the library's VPX, as last looked (`vpmu::refresh`).
+    pub vpmu_there: bool,
 }
 
 /// The front end the user chose for a drop's media (`prefs.mediaFrontEnd`), if any.
@@ -183,6 +188,9 @@ pub struct User {
     /// Library's, by table file's path (lower case): kept here, as VPX writes a table's own settings
     /// file over with only what it knows.
     pub play_with: BTreeMap<String, String>,
+    /// The tables whose machine runs in VPMU that play through SPIKE 2 VPX, which pairs each with
+    /// its game in its own library, where the user chose it for them, by table file's path (lower case).
+    pub through_spike2: BTreeSet<String>,
     /// The levels of each part of a table's sound as its pause menu left them, by table file's path
     /// (lower case), then by the part: an add-on's ID, `table` or `music`, 1 as it came.
     pub levels: BTreeMap<String, BTreeMap<String, f64>>,
@@ -212,6 +220,100 @@ pub struct User {
     pub waiting: BTreeMap<String, Waiting>,
     /// Pinball FX's tables the player added, by their numbers (`pinball_fx`).
     pub fx_tables: BTreeMap<u32, FxTable>,
+    /// What VPS listed for each table's release as the app first saw it, by the table's key
+    /// (`note_seen_releases`), so a version VPS lists later is told as newer.
+    pub vps_seen: BTreeMap<String, SeenRelease>,
+}
+
+/// A table's release on VPS as the app first saw it: VPS's table file, its version then, and the
+/// table file's own size and date — a table file changed since, or matched to another release, is
+/// seen afresh.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeenRelease {
+    pub file: String,
+    pub version: Option<String>,
+    pub size: u64,
+    pub modified: i64,
+}
+
+/// A newer release of a table than the one it is, as VPS lists it (`newer_of`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Newer {
+    /// VPS's table file of it.
+    pub file: String,
+    pub version: Option<String>,
+    /// The table's own version, where it's known.
+    pub yours: Option<String>,
+    /// When it came to VPS, for another release of its authors'.
+    pub added: Option<i64>,
+    /// VPS's own release of the table at a later version; else a later release by its authors.
+    pub same_release: bool,
+}
+
+/// A newer release of a table than the one it is: VPS's version of its own release, where it's later
+/// than the table's — by its file's name, else what VPS listed when the app first saw it — else
+/// the latest release of the same game by its authors, made for the same (VR or not, a mod or
+/// not), added a day or more after its own at a later version, and not one the library has (an
+/// edition added later at a version of its own is another table, not an update). Never by the
+/// version text inside a table file, which is often another's.
+fn newer_of(st: &State, t: &Table, game: &Game, file: &TableFile) -> Option<Newer> {
+    let unchanged = |s: &&SeenRelease| s.file == file.id && s.size == t.read.size && s.modified == t.read.modified;
+    let yours = ::library::matcher::name_version(&t.stem).or_else(|| st.user.vps_seen.get(&key(&t.path)).filter(unchanged).and_then(|s| s.version.clone()));
+    // another table file of the library at that version already, of the same release: the update
+    // kept as a build of its own beside this one
+    let kept = |theirs: &str| {
+        st.tables.iter().any(|o| {
+            o.path != t.path && o.on_vps.sure && o.on_vps.table_file.as_deref() == Some(file.id.as_str()) && ::library::matcher::name_version(&o.stem).is_some_and(|v| !::library::matcher::later_version(theirs, &v))
+        })
+    };
+    if let (Some(theirs), Some(own)) = (file.version.as_deref(), yours.as_deref())
+        && ::library::matcher::later_version(theirs, own)
+        && !kept(theirs)
+    {
+        return Some(Newer { file: file.id.clone(), version: Some(theirs.to_string()), yours, added: None, same_release: true });
+    }
+    let format = |f: &TableFile| f.table_format.clone().unwrap_or_else(|| "VPX".into());
+    let has = |f: &TableFile, word: &str| f.features.iter().any(|x| x.eq_ignore_ascii_case(word));
+    let made_for = |f: &TableFile| (has(f, "VR"), has(f, "MOD"));
+    let since = file.created_at?;
+    game.table_files
+        .iter()
+        .filter(|f| f.id != file.id && format(f) == format(file) && made_for(f) == made_for(file))
+        .filter(|f| f.created_at.is_some_and(|c| c > since + 86_400_000) && ::library::matcher::share_an_author(&file.authors, &f.authors))
+        .filter(|f| f.version.as_deref().zip(file.version.as_deref()).is_some_and(|(theirs, own)| ::library::matcher::later_version(theirs, own)))
+        .filter(|f| !st.tables.iter().any(|o| o.on_vps.sure && o.on_vps.table_file.as_deref() == Some(f.id.as_str())))
+        .max_by_key(|f| f.created_at)
+        .map(|f| Newer { file: f.id.clone(), version: f.version.clone(), yours: file.version.clone(), added: f.created_at, same_release: false })
+}
+
+/// What VPS lists for each table's release kept as the app first sees it (`User::vps_seen`): a
+/// table file changed since, or matched to another release, seen afresh; those no longer in the
+/// library let go.
+fn note_seen_releases(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let mut st = shared.0.lock().unwrap();
+    let Some(db) = st.db.clone() else { return };
+    let mut seen = std::mem::take(&mut st.user.vps_seen);
+    let before = seen.clone();
+    let mut keys = BTreeSet::new();
+    for t in st.tables.iter().filter(|t| t.on_vps.sure && !t.waiting && t.fx.is_none()) {
+        let (Some(game), Some(file)) = (t.on_vps.game.as_deref().and_then(|g| db.game(g)), t.on_vps.table_file.as_deref()) else { continue };
+        let Some(entry) = game.table_files.iter().find(|f| f.id == file) else { continue };
+        let k = key(&t.path);
+        keys.insert(k.clone());
+        let now = SeenRelease { file: entry.id.clone(), version: entry.version.clone(), size: t.read.size, modified: t.read.modified };
+        if seen.get(&k).is_none_or(|s| s.file != now.file || s.size != now.size || s.modified != now.modified) {
+            seen.insert(k, now);
+        }
+    }
+    seen.retain(|k, _| keys.contains(k));
+    let changed = seen != before;
+    st.user.vps_seen = seen;
+    if changed && let Err(e) = st.user.save() {
+        eprintln!("what VPS lists for the tables wasn't kept: {e}");
+    }
 }
 
 /// One of Pinball FX's tables the player added: its VPS game and its table file there, its number,
@@ -670,8 +772,11 @@ fn load(app: &AppHandle) -> Result<(), String> {
         st.status = Status { phase: "ready", problem, vps_fetched: fetched, ..Default::default() };
     }
     let _ = app.emit("library-changed", ());
+    // VPMU's sets and their state, for its tables' pages, asked of its app
+    crate::vpmu::refresh(app);
     // each table's music, for cabinet mode
-    let tunes: HashMap<String, PathBuf> = tables.iter().filter_map(|t| Some((key(&t.path), crate::tunes::of(&t.holds)?))).collect();
+    let fetched_music = |t: &Table| t.on_vps.game.as_deref().filter(|_| t.on_vps.sure).and_then(|g| crate::mediadb::fetched(g, "audio"));
+    let tunes: HashMap<String, PathBuf> = tables.iter().filter_map(|t| Some((key(&t.path), crate::tunes::of(&t.holds).or_else(|| fetched_music(t))?))).collect();
     // each table's PinUP pack checked, its layouts read, before the library's held, several at once
     let packs: Vec<&PathBuf> = tables.iter().filter_map(|t| t.holds.pup_pack.as_ref()).collect();
     let pup_checks = several_at_once(packs, |p| {
@@ -715,6 +820,7 @@ fn load(app: &AppHandle) -> Result<(), String> {
         }
     }
     note_popper_copies(app);
+    note_seen_releases(app);
     // tables just added whose ROM isn't here set to play one of their game that is
     fit_roms(app);
     set_status(app, |_| {});
@@ -763,6 +869,10 @@ fn load(app: &AppHandle) -> Result<(), String> {
             st.status.vps_fetched = modified_ms(&vps_path);
         }
         set_status(app, |_| {});
+        let _ = app.emit("library-changed", ());
+    }
+    // VPinMediaDB's list, missing or a day old, fetched afresh: the screens told what it has
+    if crate::mediadb::refresh() {
         let _ = app.emit("library-changed", ());
     }
     Ok(())
@@ -1087,6 +1197,29 @@ pub struct FxView {
     pub mode: String,
 }
 
+/// A table whose machine runs in VPMU: the set its script names, whether VPMU's add-on is in the
+/// library's VPX, and the set's state and title as VPMU's app lists them, where it was asked (none
+/// where its app isn't there: then whether the set's file is where VPMU looks says).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VpmuView {
+    pub set: Option<String>,
+    pub there: bool,
+    pub state: Option<::library::vpmu::State>,
+    pub title: Option<String>,
+    /// Its set's file where VPMU looks for it: beside the table, in `pinmame\roms`, else in
+    /// PinMAME's `roms` folder.
+    pub file: bool,
+}
+
+impl VpmuView {
+    fn of(st: &State, t: &Table) -> VpmuView {
+        let set = t.holds.rom_set.clone();
+        let listed = set.as_deref().and_then(|s| st.vpmu_sets.get(&s.to_lowercase()));
+        VpmuView { there: st.vpmu_there, state: listed.map(|s| s.state), title: listed.map(|s| s.title.clone()).filter(|t| !t.is_empty()), file: t.holds.rom.is_some(), set }
+    }
+}
+
 /// What the screens show of a table.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1101,6 +1234,10 @@ pub struct TableView<'a> {
     /// Whether it plays through SPIKE 2 VPX, the Stern game's own program beside VPX, from the
     /// user's card (`library::spike2`): a table SPIKE 2 VPX has prepared.
     pub spike2: bool,
+    /// Where its machine runs in VPMU, VPX's add-on for the machines PinMAME doesn't run
+    /// (`library::vpmu`): its set and that set's state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vpmu: Option<VpmuView>,
     /// Its table file's path in lower case, as the user's own lists keep it.
     pub key: String,
     pub path: &'a Path,
@@ -1170,6 +1307,8 @@ pub struct TableView<'a> {
     pub script_update: Option<&'a crate::script_editor::ScriptEdit>,
     /// The VPX line chosen for it over Settings › Library's (`10.8.0`), where one is.
     pub play_with: Option<&'a str>,
+    /// A table whose machine runs in VPMU played through SPIKE 2 VPX, where the user chose it.
+    pub through_spike2: bool,
     /// The newer 10.8.1 build it was found to play in, tried quietly, where its page asks.
     pub newer_plays: Option<u32>,
     /// The table it's a build of: the table files of one table share it (`builds::group_of`).
@@ -1186,6 +1325,15 @@ pub struct TableView<'a> {
     pub twin: Option<&'a str>,
     /// A page made for its game before its table file: its files are here, the table file not yet.
     pub waiting: bool,
+    /// A newer release of it VPS lists (`newer_of`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<Newer>,
+    /// The kinds of media VPinMediaDB has for its game (`mediadb::KINDS`), fetched or not.
+    pub mdb: Vec<&'static str>,
+    /// Of those, the kinds it has only the app's own of — made by our player, or a copy of one put in
+    /// a front end's folder; its music the sound of the video our player made — which VPinMediaDB's
+    /// replace on the user's word (`mediadb_get`'s `replace`).
+    pub mdb_made: Vec<&'static str>,
     /// Its table file's own version, as the file says (VPS's version can be another release's).
     pub own_version: Option<&'a str>,
     /// Its copy with the player's own pictures, beside it, by ID (`alt_pictures`).
@@ -1324,6 +1472,23 @@ fn vps_has(game: &Game) -> BTreeMap<&'static str, usize> {
     ])
 }
 
+/// Of the kinds of media VPinMediaDB has for a table, those it has only the app's own of: some of the
+/// kind, as the screens count a kind (a picture's kind holding its videos, but the playfield's), every
+/// one of them `ours`; its music where that's the sound of the video our player made of it.
+fn only_ours(mdb: &[&'static str], media: &[MediaView], music_made: bool, ours: impl Fn(&MediaView) -> bool) -> Vec<&'static str> {
+    let of_kind = |m: &MediaView, k: &str| m.kind == k || (k != "playfield" && !k.ends_with("-video") && m.kind.strip_suffix("-video") == Some(k));
+    mdb.iter()
+        .copied()
+        .filter(|&k| {
+            if k == "audio" {
+                return music_made;
+            }
+            let mut of = media.iter().filter(|m| of_kind(m, k)).peekable();
+            of.peek().is_some() && of.all(&ours)
+        })
+        .collect()
+}
+
 pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     let db = st.db.as_deref();
     let (matched, matched_file) = db.map_or((None, None), |db| installed::of(db, &t.on_vps));
@@ -1377,7 +1542,13 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     let put_in = st.user.put_in.get(&key(&t.path));
     let what_it_copies = |file: Option<&Path>| {
         let pick = put_in.and_then(|c| c.get(&file?.to_string_lossy().to_lowercase()))?;
-        Some(if pick.starts_with("vps:") { "VPS" } else { "ours" })
+        Some(if pick.starts_with("vps:") {
+            "VPS"
+        } else if pick.starts_with("mdb:") {
+            "VPinMediaDB"
+        } else {
+            "ours"
+        })
     };
     let listed = st.layout.as_ref().map(|l| ::library::installed::listed_name(&l.tables, &t.path)).unwrap_or_default();
     let popper_name = match t.fx {
@@ -1465,6 +1636,15 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
             add(kind, url, own_kind == "video", "ours", format!("ours:{own_kind}"), false, file);
         }
     }
+    // what was fetched for its game from VPinMediaDB (its music aside, which plays in cabinet mode)
+    if let Some(g) = game {
+        for (kind, .., name) in crate::mediadb::KINDS.iter().filter(|(k, ..)| *k != "audio") {
+            if let Some(path) = crate::mediadb::file(&g.id, name) {
+                let url = format!("{base}md/{}/{name}?v={}", t.id, crate::media_facts::address_stamp(&path));
+                add(kind, url, name.ends_with(".mp4"), "VPinMediaDB", format!("mdb:{name}"), false, Some(path));
+            }
+        }
+    }
     // in the kinds' order, the one used first in each: the user's choice, while it's there
     let chosen = st.user.chosen.get(&key(&t.path));
     // a kind's place; a video of a kind with none of its own (a loading video) beside its pictures
@@ -1480,14 +1660,15 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     }
     let wheels = media.iter().filter(|m| m.kind == "wheel").count();
     // a backglass: Popper's own first, then the one our player drew from the table's own backglass
-    // file, then VPS's (a small picture of it, at times cut short) — a copy of ours or VPS's put in
-    // Popper's folder counting as what it copies
+    // file, then VPinMediaDB's, then VPS's (a small picture of it, at times cut short) — a copy of
+    // ours or VPS's put in Popper's folder counting as what it copies
     let copy_of = |m: &MediaView| m.pick.strip_prefix("file:").and_then(|name| in_popper.and_then(|c| c.iter().find(|(_, f)| f.as_str() == name).map(|(pick, _)| pick.clone())));
     let backglass_rank = |m: &MediaView| match (FRONT_ENDS.contains(&m.from), m.from, copy_of(m)) {
-        (true, _, Some(of)) if of.starts_with("vps:") => 2,
+        (true, _, Some(of)) if of.starts_with("vps:") => 3,
         (true, _, Some(_)) | (_, "ours", _) => 1,
         (true, _, None) => 0,
-        _ => 2,
+        (_, "VPinMediaDB", _) => 2,
+        _ => 3,
     };
     for kind in &kinds {
         let wanted = chosen.and_then(|c| c.get(kind));
@@ -1508,6 +1689,21 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
     let (playfield, backglass, wheel, video) = (used("playfield"), used("backglass"), used("wheel"), used("playfield-video"));
 
     let key = key(&t.path);
+    // what VPinMediaDB has for its game, and of it the kinds it has only the app's own of: a kind as
+    // the screens count it (a picture's kind holding its videos, but the playfield's)
+    let mdb: Vec<&'static str> = match game {
+        Some(g) if t.fx.is_none() => crate::mediadb::kinds_for(&g.id),
+        _ => Vec::new(),
+    };
+    // a copy of ours in a front end's folder: as the app put it there (`User::put_in`), else as
+    // `User::in_popper` names it for that kind — a front end's kinds keep files of the same name
+    let ours_copied = |m: &MediaView| {
+        let Some(name) = m.pick.strip_prefix("file:") else { return false };
+        in_popper.is_some_and(|c| c.iter().any(|(pick, f)| f.as_str() == name && pick.strip_prefix("ours:").and_then(|own| OWN_KINDS.iter().find(|(o, _)| *o == own)).is_some_and(|(_, kind)| *kind == m.kind)))
+    };
+    let ours = |m: &MediaView| m.from == "ours" || m.copy == Some("ours") || ours_copied(m);
+    let music_made = !st.tunes.contains_key(&key) && crate::own_pictures::made(&t.id, "video").is_some_and(|(path, _)| crate::media_facts::has_sound(&path));
+    let mdb_made = only_ours(&mdb, &media, music_made, ours);
     // the details the user set, shown over VPS's and the file's
     let maker = game.map(|g| g.manufacturer.clone()).filter(|m| !m.is_empty()).or(file_maker);
     let year = game.and_then(|g| g.year).or(file_year);
@@ -1533,6 +1729,7 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
         },
         fx: t.fx.map(|number| FxView { number, mode: st.user.fx_tables.get(&number).and_then(|f| f.mode.clone()).unwrap_or_else(|| "Classic".into()) }),
         spike2: t.read.spike2,
+        vpmu: t.read.vpmu.then(|| VpmuView::of(st, t)),
         key: key.clone(),
         path: &t.path,
         file: &t.stem,
@@ -1579,6 +1776,7 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
         alt_made: t.holds.altsound.as_ref().is_some_and(|p| st.alt_made.contains(&self::key(p))),
         script_update: st.script_updates.contains(&key).then(|| st.user.script_edits.get(&key)).flatten(),
         play_with: st.user.play_with.get(&key).map(String::as_str),
+        through_spike2: t.read.vpmu && st.user.through_spike2.contains(&key),
         newer_plays: st.user.newer_plays.get(&key).copied(),
         main_build: st.user.main_builds.get(&group).is_some_and(|k| *k == key),
         made_for: crate::builds::made_for(st, t).key(),
@@ -1586,6 +1784,12 @@ pub fn view<'a>(st: &'a State, t: &'a Table) -> TableView<'a> {
         group,
         twin: crate::builds::twin_of(st, t),
         waiting: t.waiting,
+        newer: match (game, file) {
+            (Some(g), Some(f)) if !t.waiting && t.fx.is_none() => newer_of(st, t, g, f),
+            _ => None,
+        },
+        mdb,
+        mdb_made,
         own_version: t.read.info_version.as_deref(),
         alt_copy: crate::alt_pictures::copy_of(st, t),
         docs: docs_of(t),
@@ -1629,6 +1833,8 @@ pub struct VpsFile {
     /// in May 2026, so they say little).
     pub added: Option<i64>,
     pub links: Vec<String>,
+    /// The site each of its links is on (`link_sites`).
+    pub link_sites: Vec<&'static str>,
     pub picture: Option<String>,
     /// A table file's format and features, a colouring's kind.
     pub format: Option<String>,
@@ -1653,6 +1859,69 @@ pub struct VpsKind {
 
 fn links(urls: &[vps::Link]) -> Vec<String> {
     urls.iter().filter(|l| l.broken != Some(true) && (l.url.starts_with("https://") || l.url.starts_with("http://"))).map(|l| l.url.clone()).collect()
+}
+
+/// The sites most of VPS's files are got from, by their addresses and names; any other is
+/// `OTHER_SITE` to the VPS browser's site filter.
+const SITES: [(&str, &str); 3] = [("vpuniverse.com", "VPUniverse"), ("vpforums.org", "VPForums"), ("pinballnirvana.com", "Pinball Nirvana")];
+const OTHER_SITE: &str = "other";
+
+/// A link's host, `www.` left off.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?.trim().to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    (!host.is_empty()).then_some(host)
+}
+
+/// The name of the site a link is on, where it's one of `SITES` (its subdomains too).
+fn known_site(url: &str) -> Option<&'static str> {
+    let host = host_of(url)?;
+    SITES.iter().find(|(address, _)| host == *address || host.ends_with(&format!(".{address}"))).map(|(_, name)| *name)
+}
+
+/// Each link's site, as the VPS browser's site filter takes them: one of `SITES` by name, else
+/// `OTHER_SITE`.
+fn link_sites(links: &[String]) -> Vec<&'static str> {
+    links.iter().map(|u| known_site(u).unwrap_or(OTHER_SITE)).collect()
+}
+
+/// The sites files are on, as the VPS browser's site filter takes them: each of `SITES` by name,
+/// `OTHER_SITE` for any other; a link VPS marks broken left out.
+fn sites_of<'a>(urls: impl Iterator<Item = &'a vps::Link>) -> Vec<&'static str> {
+    let mut sites = Vec::new();
+    for l in urls.filter(|l| l.broken != Some(true) && !l.url.trim().is_empty()) {
+        let site = known_site(&l.url).unwrap_or(OTHER_SITE);
+        if !sites.contains(&site) {
+            sites.push(site);
+        }
+    }
+    sites
+}
+
+/// A machine's sites, kind by kind as `vps_has` counts them — `tables` its VPX tables, `anyTables`
+/// its tables of every format — those with none left out.
+fn vps_sites(game: &Game) -> BTreeMap<&'static str, Vec<&'static str>> {
+    let vpx = game.table_files.iter().filter(|t| t.table_format.as_deref().is_none_or(|f| f == "VPX"));
+    let assets: [(&'static str, &Vec<Asset>); 11] = [
+        ("backglasses", &game.b2s_files),
+        ("roms", &game.rom_files),
+        ("pupPacks", &game.pup_pack_files),
+        ("altSound", &game.alt_sound_files),
+        ("colour", &game.alt_color_files),
+        ("pov", &game.pov_files),
+        ("wheels", &game.wheel_art_files),
+        ("toppers", &game.topper_files),
+        ("mediaPacks", &game.media_pack_files),
+        ("sounds", &game.sound_files),
+        ("rules", &game.rule_files),
+    ];
+    let mut sites = BTreeMap::from([("tables", sites_of(vpx.flat_map(|t| t.urls.iter()))), ("anyTables", sites_of(game.table_files.iter().flat_map(|t| t.urls.iter())))]);
+    for (kind, list) in assets {
+        sites.insert(kind, sites_of(list.iter().flat_map(|a| a.urls.iter())));
+    }
+    sites.retain(|_, s| !s.is_empty());
+    sites
 }
 
 /// A YouTube video's page by its ID, where the ID is one (letters, digits, `-` and `_`).
@@ -1717,6 +1986,7 @@ fn game_files(st: &State, game: &Game, file: Option<&TableFile>) -> Vec<VpsKind>
                 comment: f.comment.clone().filter(|c| !c.is_empty()),
                 added: f.created_at.or(f.updated_at),
                 links: links(&f.urls),
+                link_sites: link_sites(&links(&f.urls)),
                 picture: picture(&f.id),
                 format: f.table_format.clone(),
                 features: f.features.clone(),
@@ -1763,6 +2033,7 @@ fn game_files(st: &State, game: &Game, file: Option<&TableFile>) -> Vec<VpsKind>
                     authors: a.authors.clone(),
                     comment: a.comment.clone().filter(|c| !c.is_empty()),
                     added: a.created_at.or(a.updated_at),
+                    link_sites: link_sites(&links),
                     links,
                     picture: picture(&a.id),
                     format: a.kind.clone(),
@@ -1800,6 +2071,8 @@ pub struct Machine {
     pub formats: Vec<String>,
     /// How many of each kind of file VPS lists (VPX tables only, as the library counts them).
     pub has: BTreeMap<&'static str, usize>,
+    /// The sites each kind's files are on, for the site filter (`vps_sites`).
+    pub sites: BTreeMap<&'static str, Vec<&'static str>>,
     /// Its table releases in every format.
     pub releases: usize,
     /// Its newest table release, in ms since 1970.
@@ -1863,6 +2136,7 @@ pub fn browser(st: &State) -> Browser {
                 theme: g.theme.clone(),
                 formats,
                 has: vps_has(g),
+                sites: vps_sites(g),
                 releases: g.table_files.len(),
                 newest: g.table_files.iter().filter_map(|f| f.created_at.or(f.updated_at)).max(),
                 picture: tables.iter().find_map(|f| picture(&f.id)).or_else(|| g.b2s_files.iter().find_map(|b| picture(&b.id))).or_else(|| picture(&g.id)),
@@ -2838,6 +3112,22 @@ pub fn turn_media(st: &mut State, id: &str, pick: &str, turn: u16) -> Result<(),
 mod tests {
     use super::*;
 
+    #[test]
+    fn vpinmediadbs_offered_where_the_app_made_its_own_alone() {
+        let m = |kind: &str, from: &'static str, copy: Option<&'static str>| MediaView { kind: kind.into(), label: String::new(), url: format!("{kind} {from}"), video: kind.ends_with("-video"), from, contain: false, pick: String::new(), chosen: false, front: false, copy, turn: 0, sound: false, file: None };
+        // the app's wheel, playfield video and score display; a backglass of ours copied into Popper's
+        // folder; VPS's playfield picture; a score display video of Popper's own
+        let media = [m("wheel", "ours", None), m("playfield", "VPS", None), m("playfield-video", "ours", None), m("backglass", "Popper", Some("ours")), m("dmd", "ours", None), m("dmd-video", "Popper", None)];
+        let ours = |v: &MediaView| v.from == "ours" || v.copy == Some("ours");
+        let mdb = ["wheel", "backglass", "playfield", "playfield-video", "dmd", "dmd-video", "gameinfo", "audio"];
+        // the score display has a video of Popper's, which counts for it; a flyer it has none of is
+        // missing, not the app's own
+        assert_eq!(only_ours(&mdb, &media, true, ours), ["wheel", "backglass", "playfield-video", "audio"]);
+        assert_eq!(only_ours(&mdb, &media, false, ours), ["wheel", "backglass", "playfield-video"]);
+        // nothing of VPinMediaDB's, nothing offered
+        assert!(only_ours(&[], &media, true, ours).is_empty());
+    }
+
     /// How long the library takes to read on this PC, step by step, as the app reads it at start,
     /// and then each table's view as the screens ask for them, twice: `cargo test -p app --release
     /// the_library_read_timed_on_this_pc -- --ignored --nocapture`. Nothing written, no window.
@@ -2910,6 +3200,34 @@ mod tests {
         let views: Vec<TableView> = st.tables.iter().map(|t| view(&st, t)).collect();
         let text = serde_json::to_string(&views).unwrap_or_default();
         println!("the screens' copy, {} KB: {:?}", text.len() / 1024, step.elapsed());
+    }
+
+    /// What VPinMediaDB would offer this PC's library, kind by kind, as Tools › Media counts it: the
+    /// tables lacking a kind, and those having only the app's own of it: `cargo test -p app
+    /// vpinmediadb_on_this_pc -- --ignored --nocapture`. Counts alone; nothing written, no window.
+    #[test]
+    #[ignore]
+    fn vpinmediadb_on_this_pc() {
+        let layout = Layout::from_folders(&vpi_settings::library_folders_now().expect("the library's folders"));
+        let user = User::load();
+        let db = Database::load(&vps::default_path().expect("APPDATA")).ok().map(Arc::new);
+        let mut remembered = Remembered::load(&Remembered::default_path().expect("APPDATA"));
+        let found = installed::scan(&layout.tables, &mut remembered, |_, _, _| {}).expect("the tables");
+        let tables = build(&layout, db.as_deref(), &user, &added::load(), found);
+        let around = ::library::installed::Around::read(&layout);
+        let fetched_music = |t: &Table| t.on_vps.game.as_deref().filter(|_| t.on_vps.sure).and_then(|g| crate::mediadb::fetched(g, "audio"));
+        let tunes = tables.iter().filter_map(|t| Some((key(&t.path), crate::tunes::of(&t.holds).or_else(|| fetched_music(t))?))).collect();
+        let mut st = State { layout: Some(layout), user, tables, popper_names: around.popper_names, fronts: around.fronts, tunes, ..Default::default() };
+        st.vps_pictures = db.as_deref().map(vps_pictures).unwrap_or_default();
+        st.db = db;
+        let views: Vec<TableView> = st.tables.iter().map(|t| view(&st, t)).filter(|v| !v.waiting && !v.hidden_table).collect();
+        let has = |v: &TableView, k: &str| if k == "audio" { v.audio.is_some() } else { v.media.iter().any(|m| m.kind == k || (k != "playfield" && !k.ends_with("-video") && m.kind.strip_suffix("-video") == Some(k))) };
+        println!("{} tables, {} VPinMediaDB has something for", views.len(), views.iter().filter(|v| !v.mdb.is_empty()).count());
+        for (kind, ..) in crate::mediadb::KINDS {
+            let missing = views.iter().filter(|v| v.mdb.contains(&kind) && !has(v, kind)).count();
+            let made = views.iter().filter(|v| v.mdb_made.contains(&kind)).count();
+            println!("  {kind}: {missing} missing, {made} only the app's own");
+        }
     }
 
     /// The library against all of VPS's list, kind by kind, as JSON: `cargo test -p app --release
@@ -3223,5 +3541,21 @@ mod tests {
         assert_eq!(from_file_name("Bram Stokers Dracula (Data East 1993)"), ("Bram Stokers Dracula".into(), Some("Data East".into()), Some(1993)));
         assert_eq!(short_name("Indiana Jones - The Pinball Adventure"), "Indiana Jones");
         assert_eq!(short_name("Harry Potter and the Goblet of Fire"), "Harry Potter and the Goblet of Fire");
+    }
+
+    #[test]
+    fn the_site_a_vps_file_is_on_told_by_its_link() {
+        assert_eq!(known_site("https://vpuniverse.com/files/file/123-a-table/"), Some("VPUniverse"));
+        assert_eq!(known_site("https://www.vpforums.org/index.php?app=downloads&showfile=1"), Some("VPForums"));
+        assert_eq!(known_site("https://pinballnirvana.com/forums/files/file/1-a-table/"), Some("Pinball Nirvana"));
+        assert_eq!(known_site("https://mega.nz/file/abc"), None);
+        // a host that only ends as one does isn't it
+        assert_eq!(known_site("https://notvpuniverse.com/files"), None);
+        assert_eq!(host_of("https://www.mega.nz:443/file/abc").as_deref(), Some("mega.nz"));
+        assert_eq!(link_sites(&["https://www.vpforums.org/x".into(), "https://mega.nz/file/abc".into()]), ["VPForums", OTHER_SITE]);
+        let link = |url: &str, broken: Option<bool>| vps::Link { url: url.into(), broken };
+        let links = [link("https://vpuniverse.com/a", None), link("https://www.vpforums.org/b", Some(true)), link("https://mega.nz/c", None), link("https://vpuniverse.com/d", Some(false))];
+        // a broken link's site left out, each site once
+        assert_eq!(sites_of(links.iter()), ["VPUniverse", OTHER_SITE]);
     }
 }

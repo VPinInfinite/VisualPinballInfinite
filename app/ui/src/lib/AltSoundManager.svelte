@@ -18,7 +18,7 @@
   let asking = $state(null);
 
   const byName = (a, b) => a.name.localeCompare(b.name);
-  const roms = $derived(app.tables.filter((t) => t.rom && !t.hiddenTable).sort(byName));
+  const roms = $derived(app.tables.filter((t) => t.rom && !t.vpmu && !t.hiddenTable).sort(byName));
   const look = (t) => (t.holds.altsound ? (t.altCheck ? t.altCheck[0] : 'good') : 'none');
   const groups = $derived([
     ['all', 'All ROM tables', roms],

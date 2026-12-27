@@ -60,6 +60,12 @@ pub enum GameNote {
     /// them (`vr_slow`).
     #[serde(rename = "vrSlow")]
     VrSlow { fps: u32 },
+    /// The machine shows its scores on digit displays VPX's AlphaDMD add-on doesn't know, so it
+    /// couldn't draw them as dots, which is how VPX shows a score display over a PinUP pack's
+    /// backglass or on a DMD panel: the digits of each of its displays (`6, 6, 6, 6, 1, 1`, a Taito
+    /// machine's), as VPX's log gives them.
+    #[serde(rename = "digits")]
+    Digits { layout: String },
 }
 
 /// Fewer frames a second than this in a headset is too few to play there (a headset shows 72 or
@@ -234,6 +240,11 @@ pub fn from_log(text: &str, supersampling: f32) -> Vec<GameNote> {
         let runtime = run.lines().find_map(|l| l.split_once("OpenXR Runtime: ").map(|(_, r)| r.trim().to_string())).unwrap_or_default();
         notes.push(GameNote::Vr { runtime, why: why.map(str::to_string) });
     }
+    // VPX's AlphaDMD add-on: `Unsupported segment layout (6 displays: 6, 6, 6, 6, 1, 1)`
+    if let Some(layout) = run.lines().find_map(|l| l.split_once("Unsupported segment layout (")).map(|(_, r)| r.trim_end().trim_end_matches(')')) {
+        let layout = layout.split_once(": ").map_or(layout, |(_, digits)| digits);
+        notes.push(GameNote::Digits { layout: layout.trim().to_string() });
+    }
     // VPX's `Window::GetDisplayConfig`: `The selected display "<asked>" is not available. Using
     // display "<used>" instead.`
     for line in run.lines() {
@@ -310,6 +321,16 @@ mod tests {
             2025-01-02 17:01:06.302 ERROR [Main] [XRD3D11Backend::XRD3D11Backend@76] ERROR: OPENXR: -1 (XR_ERROR_VALIDATION_FAILURE) Failed to find matching graphics adapter from xrGetD3D11GraphicsRequirementsKHR.\n\
             2025-01-02 17:01:06.722 ERROR [RenderThread] [VRDevice::CreateSession@710] ERROR: OPENXR: -38 (XR_ERROR_GRAPHICS_DEVICE_INVALID) Failed to create Session.\n";
         assert_eq!(from_log(log, 1.0), vec![GameNote::Vr { runtime: "SteamVR/OpenXR - 2.18.4".into(), why: None }]);
+    }
+
+    #[test]
+    fn digits_vpx_cant_draw_as_dots_are_said() {
+        let log = "2025-01-07 18:52:34.180 INFO  [Main] [VPApp::InitInstance@354] Starting VPX - v10.9.0 Beta (Rev. 7328 (01908a0fb), windows BGFX 64bits)\n\
+            2025-01-07 18:52:36.411 INFO  [Main] [AlphaDMD:AlphaDMD::SetupRenderer::<lambda_1>::operator ()@612] Unsupported segment layout (6 displays: 6, 6, 6, 6, 1, 1)\n";
+        assert_eq!(from_log(log, 1.0), vec![GameNote::Digits { layout: "6, 6, 6, 6, 1, 1".into() }]);
+        // digits it knows: nothing to say
+        let known = "Starting VPX\n[AlphaDMD:AlphaDMD::SetupRenderer::<lambda_1>::operator ()@617] Matched layout 4x7+2x2 (6 displays: 7, 7, 7, 7, 2, 2)\n";
+        assert!(from_log(known, 1.0).is_empty());
     }
 
     #[test]

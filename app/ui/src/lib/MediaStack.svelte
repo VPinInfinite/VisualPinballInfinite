@@ -25,7 +25,7 @@
 
   // the library's own media folders where there's no PinUP Popper: what's in them is the user's own
   const mine = $derived(ownMediaOf(t));
-  const FROM = $derived({ VPS: 'From VPS', Popper: mine ? 'Added by you' : 'From PinUP Popper', PinballX: 'From PinballX', PinballY: 'From PinballY', ours: 'Made by the app', table: 'The table’s own' });
+  const FROM = $derived({ VPS: 'From VPS', VPinMediaDB: 'From VPinMediaDB', Popper: mine ? 'Added by you' : 'From PinUP Popper', PinballX: 'From PinballX', PinballY: 'From PinballY', ours: 'Made by the app', table: 'The table’s own' });
   const toPopper = $derived(app.popper && t.format !== 'fx' && !own);
   // a front end's own, by its name in words
   const FRONT = { Popper: 'PinUP Popper', PinballX: 'PinballX', PinballY: 'PinballY' };

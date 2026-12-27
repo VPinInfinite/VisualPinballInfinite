@@ -500,10 +500,14 @@ pub struct Waiting {
     pub downloading: bool,
     /// The VPS machine it was got for, where its Get says.
     pub game: Option<String>,
+    /// Got in the player's own browser, in their Downloads folder (`downloads_watch`): left there
+    /// once imported or put aside.
+    pub theirs: bool,
 }
 
 /// The files waiting to be imported, the newest first, those still downloading among them; the
-/// browser's own files for a download under way (`.crdownload`, `.tmp`) aside.
+/// browser's own files for a download under way (`.crdownload`, `.tmp`) aside; with them, what the
+/// player got for a table in their own browser (`downloads_watch::offered`).
 pub fn list(app: &AppHandle) -> Result<Vec<Waiting>, String> {
     let folder = inbox(app)?;
     let going: Vec<PathBuf> = DOWNLOADING.lock().unwrap().iter().map(|(to, _, _)| to.clone()).collect();
@@ -520,16 +524,18 @@ pub fn list(app: &AppHandle) -> Result<Vec<Waiting>, String> {
             let meta = e.metadata().ok();
             let at = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
             let name = e.file_name().to_string_lossy().into_owned();
-            Waiting { game: got_for.get(&name).cloned(), path: e.path().to_string_lossy().into_owned(), size: meta.map_or(0, |m| m.len()), at, downloading: going.contains(&e.path()), name }
+            Waiting { game: got_for.get(&name).cloned(), path: e.path().to_string_lossy().into_owned(), size: meta.map_or(0, |m| m.len()), at, downloading: going.contains(&e.path()), name, theirs: false }
         })
         .collect();
     // those under way that have no file of their own yet
     for to in going {
         if !out.iter().any(|w| Path::new(&w.path) == to) {
             let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            out.push(Waiting { game: got_for.get(&name).cloned(), path: to.to_string_lossy().into_owned(), size: 0, at: i64::MAX, downloading: true, name });
+            out.push(Waiting { game: got_for.get(&name).cloned(), path: to.to_string_lossy().into_owned(), size: 0, at: i64::MAX, downloading: true, name, theirs: false });
         }
     }
+    // and what the player got in their own browser for a table, as the watch has looked into it
+    out.extend(crate::downloads_watch::offered(app, false));
     out.sort_by_key(|w| std::cmp::Reverse(w.at));
     Ok(out)
 }

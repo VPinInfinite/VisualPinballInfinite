@@ -1270,6 +1270,81 @@ fn device_channels(device: SDL_AudioDeviceID) -> Option<i32> {
     }
 }
 
+/// An output's speakers by name, in the order SDL numbers its channels for so many: stereo's left
+/// and right; 2.1 with its subwoofer; quad; 4.1; 5.1; 6.1; 7.1.
+fn speaker_names(channels: usize) -> &'static [&'static str] {
+    match channels {
+        0 | 1 => &["Mono"],
+        2 => &["Left", "Right"],
+        3 => &["Left", "Right", "Subwoofer"],
+        4 => &["Front left", "Front right", "Rear left", "Rear right"],
+        5 => &["Front left", "Front right", "Subwoofer", "Rear left", "Rear right"],
+        6 => &["Front left", "Front right", "Center", "Subwoofer", "Rear left", "Rear right"],
+        7 => &["Front left", "Front right", "Center", "Subwoofer", "Rear center", "Side left", "Side right"],
+        _ => &["Front left", "Front right", "Center", "Subwoofer", "Rear left", "Rear right", "Side left", "Side right"],
+    }
+}
+
+/// A tone on one channel of so many, interleaved: a subwoofer's low, the rest a clear note, faded
+/// in and out so nothing clicks.
+fn test_tone(channels: usize, on: usize, subwoofer: bool) -> Vec<f32> {
+    let (hz, gain, seconds) = if subwoofer { (60.0, 0.5, 0.9) } else { (660.0, 0.3, 0.6) };
+    let frames = (OUTPUT_RATE as f32 * seconds) as usize;
+    let fade = (OUTPUT_RATE as f32 * 0.015) as usize;
+    let mut out = vec![0.0f32; frames * channels];
+    for f in 0..frames {
+        let edge = (f.min(frames - 1 - f) as f32 / fade as f32).min(1.0);
+        out[f * channels + on] = (f as f32 / OUTPUT_RATE as f32 * hz * std::f32::consts::TAU).sin() * gain * edge;
+    }
+    out
+}
+
+/// A short tone played on each of an output's speakers in turn — the one named, else the default
+/// — each told to `playing` as it starts, by its number and name: the Sound page's Test. Needs
+/// SDL's audio started.
+pub fn test_speakers(name: Option<&str>, playing: &mut dyn FnMut(usize, &str)) -> Result<(), String> {
+    let device = output_named(name);
+    if name.is_some_and(|n| !n.is_empty()) && device == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK {
+        return Err(format!("the sound output \"{}\" isn't connected", name.unwrap_or_default()));
+    }
+    let channels = device_channels(device).unwrap_or(2).clamp(1, MAX_CHANNELS as i32) as usize;
+    let names = speaker_names(channels);
+    // SAFETY: SDL's audio is started; the stream is fed from this thread and destroyed before return
+    unsafe {
+        let spec = SDL_AudioSpec { format: SDL_AUDIO_F32, channels: channels as i32, freq: OUTPUT_RATE };
+        let stream = SDL_OpenAudioDeviceStream(device, &spec, None, std::ptr::null_mut());
+        if stream.is_null() {
+            return Err(format!("open the sound output: {}", crate::render::sdl_error()));
+        }
+        SDL_ResumeAudioStreamDevice(stream);
+        let mut stalled = false;
+        for (n, speaker) in names.iter().enumerate().take(channels) {
+            playing(n, speaker);
+            let tone = test_tone(channels, n, *speaker == "Subwoofer");
+            SDL_PutAudioStreamData(stream, tone.as_ptr().cast(), (tone.len() * size_of::<f32>()) as i32);
+            // played out, then a moment of quiet before the next — within the tone's length and a
+            // little more, as an output unplugged meanwhile takes no more of it
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+            while SDL_GetAudioStreamQueued(stream) > 0 {
+                if std::time::Instant::now() > until {
+                    stalled = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if stalled {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        SDL_DestroyAudioStream(stream);
+        if stalled {
+            return Err("the sound output stopped playing".into());
+        }
+    }
+    Ok(())
+}
+
 /// The output of that name (VPX's `AudioPlayer` finds its devices by name), else the default.
 fn output_named(name: Option<&str>) -> SDL_AudioDeviceID {
     let Some(name) = name.filter(|n| !n.is_empty()) else { return SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK };
@@ -1336,6 +1411,27 @@ impl Drop for Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_tone_on_one_speaker_alone() {
+        for channels in 1..=8 {
+            let names = speaker_names(channels);
+            assert_eq!(names.len(), channels, "{channels} channels named");
+            for on in 0..channels {
+                let tone = test_tone(channels, on, names[on] == "Subwoofer");
+                assert_eq!(tone.len() % channels, 0);
+                // every other speaker silent
+                assert!(tone.iter().enumerate().all(|(i, v)| i % channels == on || *v == 0.0));
+                // heard, below full scale, and faded in and out so nothing clicks
+                let peak = tone.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                assert!(peak > 0.2 && peak <= 0.5, "peak {peak}");
+                let frames = tone.len() / channels;
+                assert!(tone[on].abs() < 1e-3 && tone[(frames - 1) * channels + on].abs() < 0.05);
+            }
+        }
+        assert_eq!(speaker_names(6)[3], "Subwoofer");
+        assert_eq!(speaker_names(8)[6], "Side left");
+    }
 
     /// A WAV file of `seconds` of a 16-bit mono tone at 48 kHz.
     fn tone_wav(seconds: f32) -> Vec<u8> {

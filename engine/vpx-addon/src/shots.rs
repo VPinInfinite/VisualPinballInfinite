@@ -35,6 +35,13 @@ const WINDOWS: [(&str, &str); 6] = [
     ("B2S Backglass", "backglass"),
 ];
 
+/// How VPX titles its playfield from build 7464 while a table plays: the table's file, then this
+/// (`<file> - Visual Pinball`, a `*` before the dash where it has changes unsaved).
+const PLAYING_TITLE_END: &str = " - Visual Pinball";
+
+/// The class of VPX's own windows, as its program registers it with SDL (`SDL_RegisterApp`).
+const VPX_CLASS: &str = "VPPlayer";
+
 pub struct Shots {
     folder: PathBuf,
     key: i32,
@@ -186,6 +193,7 @@ mod win {
         pub fn IsWindowVisible(hwnd: Hwnd) -> i32;
         pub fn IsIconic(hwnd: Hwnd) -> i32;
         pub fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max: i32) -> i32;
+        pub fn GetClassNameW(hwnd: Hwnd, name: *mut u16, max: i32) -> i32;
         pub fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
         pub fn GetDC(hwnd: Hwnd) -> *mut c_void;
         pub fn ReleaseDC(hwnd: Hwnd, dc: *mut c_void) -> i32;
@@ -239,6 +247,14 @@ fn windows() -> Vec<(usize, String)> {
             let ours = pid == win::GetCurrentProcessId();
             if let Some((_, name)) = WINDOWS.iter().enumerate().find(|(i, (t, _))| *t == title && (ours || *i >= 4)).map(|(_, w)| *w) {
                 found.push((hwnd as usize, name.to_string()));
+            } else if ours && title.ends_with(PLAYING_TITLE_END) {
+                // from build 7464 the playfield is named for the table's file once a table plays,
+                // among VPX's own windows, of its class (its Windows editor's are of others)
+                let mut class = [0u16; 16];
+                let n = win::GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+                if String::from_utf16_lossy(&class[..n]) == VPX_CLASS {
+                    found.push((hwnd as usize, "playfield".to_string()));
+                }
             }
         }
         1

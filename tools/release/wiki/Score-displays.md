@@ -57,7 +57,7 @@ Settings › Picture turns Serum and PIN2DMD colorings on or off, and a table's 
 
 ## Real DMD panels
 
-- **A real DMD panel, built in** (Settings › Picture): VPX's own DMDUtil add-on shows the score display on a real LED panel plugged in by USB or on the network, such as ZeDMD, PIN2DMD or Pixelcade, as well as on screen (PIN2DMD panels with VPX 10.9, not with an [older VPX build](Installing-and-first-setup#which-build-of-vpx)). It finds the panel by itself, and there's nothing to install. Leave it off without a panel.
+- **A real DMD panel, built in** (Settings › Picture): VPX's own DMDUtil add-on shows the score display on a real LED panel plugged in by USB or on the network, such as ZeDMD, PIN2DMD or Pixelcade, as well as on screen (PIN2DMD panels with VPX 10.9, not with an [older VPX build](Installing-and-first-setup#which-build-of-vpx)). It shows on the kinds of panel switched on under it, **On a ZeDMD**, **On a PIN2DMD**, **On a Pixelcade** and **On a PinDMD3**, each saying whether one is plugged in; a PIN2DMD plugged in is switched on by itself before its first game. There's nothing to install. Leave them off without a panel.
 - **With the classic VPinMAME** playing the machines (Settings › Library › its add-ons), VPinMAME drives a panel through its own display device (`DmdDevice64.dll`, such as DMD Extensions'), set up in its own settings. Settings › Machines › **A real DMD panel for it** turns it on or off for every machine.
 
 ## FlexDMD and UltraDMD

@@ -133,10 +133,68 @@ pub(crate) fn put_in(zip: &Path, tag: &str, folder: &Path, before: Option<String
         .ok_or("no folder to keep VPX's files in")?;
     let mut records = read_put_backs();
     let brought_before = records.last().filter(|r| r.folder == folder).map(|r| ::library::vpx::came_in(&r.aside)).unwrap_or_default();
+    let was = ::library::vpx::newest_in(&[folder.to_path_buf()]).map(|v| v.version);
     ::library::vpx::install(zip, folder, &aside, &brought_before)?;
     records.push(PutBack { folder: folder.to_path_buf(), aside, before });
     write_put_backs(&records)?;
-    settle(folder, layout)
+    settle(folder, layout)?;
+    rescale_displays(was, folder);
+    Ok(())
+}
+
+/// The scale each VPX settings file's score display brightness is in, as the app last made it or
+/// found it (`VPX\display scale.json`, by the file's path in lower case): `true` for the scale of
+/// VPX's builds from 7352 on.
+fn scales_file() -> Option<PathBuf> {
+    Some(vpx_folder()?.join("display scale.json"))
+}
+
+fn read_scales() -> std::collections::BTreeMap<String, bool> {
+    scales_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_scales(scales: &std::collections::BTreeMap<String, bool>) {
+    if let Some(f) = scales_file()
+        && let Ok(text) = serde_json::to_vec_pretty(scales)
+    {
+        let _ = std::fs::write(f, text);
+    }
+}
+
+/// The score displays' brightness VPX's settings set made into the scale of the VPX now in `folder`
+/// (`library::vpx::display_brightness_changes`), in the settings file it reads, where that file is
+/// in the other scale, the one before kept beside it; said in the app's log. The scale a file is in:
+/// as the app last made it (each VPX line keeps a file of its own, VPX 10.8's and 10.9's, so a move
+/// between them leaves the other's as it was); else that of the VPX it replaced, where that read the
+/// same file; else the older one, a file of another line being one VPX 10.8 or an earlier 10.9
+/// build wrote, or made from VPX 10.8's.
+fn rescale_displays(was: Option<[u16; 4]>, folder: &Path) {
+    let (Some(was), Some(now)) = (was, ::library::vpx::newest_in(&[folder.to_path_buf()])) else { return };
+    let Some(path) = vpi_settings::vpx_settings_path_for(now.version, now.program.parent()) else { return };
+    let newer = |v: [u16; 4]| v >= ::library::vpx::DISPLAYS_SCALED_FROM;
+    let key = path.to_string_lossy().to_lowercase();
+    let mut scales = read_scales();
+    let same_file = vpi_settings::vpx_settings_path_for(was, now.program.parent()).is_some_and(|p| p == path);
+    let in_newer = scales.get(&key).copied().unwrap_or(same_file && newer(was));
+    let wanted = newer(now.version);
+    if in_newer != wanted {
+        let Ok(bytes) = std::fs::read(&path) else { return };
+        let before = String::from_utf8_lossy(&bytes).into_owned();
+        // the scale it's in given as a build of that scale
+        let from = if in_newer { ::library::vpx::DISPLAYS_SCALED_FROM } else { [10, 9, 0, 0] };
+        let changes = ::library::vpx::display_brightness_changes(&vpi_settings::parse_ini(&before), from, now.version);
+        if !changes.is_empty() {
+            if let Err(e) = vpi_settings::write_file(&path, &before, &vpi_settings::edit(&before, &changes)) {
+                eprintln!("the score displays' brightness couldn't be made into VPX {}'s scale: {e}", version_text(now.version));
+                return;
+            }
+            eprintln!("the score displays' brightness made into VPX {}'s scale: {} settings", version_text(now.version), changes.len());
+        }
+    }
+    if scales.get(&key) != Some(&wanted) {
+        scales.insert(key, wanted);
+        write_scales(&scales);
+    }
 }
 
 /// What follows a VPX build put into `folder`: its settings followed, our add-on and VPX's own put
@@ -364,8 +422,11 @@ pub fn vpx_put_back(app: AppHandle) -> Result<(), String> {
     // the latest put in first, the one before it then next to put back
     let mut records = read_put_backs();
     let record = records.pop().ok_or("There's no VPX to put back.")?;
+    let was = ::library::vpx::newest_in(std::slice::from_ref(&record.folder)).map(|v| v.version);
     ::library::vpx::put_back(&record.folder, &record.aside, &|f| ::library::install::to_recycle_bin(f))?;
     write_put_backs(&records)?;
+    // the score displays' brightness back in the scale of the VPX back in place
+    rescale_displays(was, &record.folder);
     // the add-ons as the VPX back in place plays them, at once: the classic programs set back where
     // a standalone build had set them aside (else at the next game)
     let layout = app.state::<Shared>().0.lock().unwrap().layout.clone();
@@ -405,6 +466,6 @@ mod tests {
         // the screen settings named as this VPX reads them, the player beside the app listing the screens
         crate::screens::note_vpx(&layout);
         let player = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("target").join("release").join("vpi-player.exe");
-        println!("screen settings named again: {}", crate::screens::fit_screen_names_with(Some(&player), Some(&layout.tables), false).unwrap());
+        println!("screen settings named again: {}", crate::screens::fit_screen_names_with(Some(&player), Some(&layout.tables), false, None).unwrap());
     }
 }

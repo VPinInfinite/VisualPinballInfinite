@@ -744,19 +744,21 @@ impl Kind {
     }
 }
 
-/// The VPX build the app is made and checked with: VPX 10.9.0 beta 2, build 7328, VPX's release on
-/// its releases page, each file checked against the checksum GitHub keeps of it. VPX's team takes a
-/// release's files down where it has a bad fault, as it did beta 1's: Get VPX then takes VPX's
-/// newest release of the line, else its newest automatic build, which GitHub keeps 90 days.
-pub const MADE_FOR: u16 = 7328;
+/// The VPX build the app is made and checked with: VPX 10.9.0's release candidate 4, build 7482,
+/// VPX's release on its releases page, each file checked against the checksum GitHub keeps of it.
+/// VPX's team takes a release's files down where it has a bad fault, as it did beta 1's: Get VPX then
+/// takes VPX's newest release of the line, else its newest automatic build, which GitHub keeps 90
+/// days.
+pub const MADE_FOR: u16 = 7482;
 
 /// That build's whole version.
 pub const MADE_FOR_VERSION: [u16; 4] = [10, 9, 0, MADE_FOR];
 
 /// Whether that build needs a processor with AVX: the compiler VPX's 10.9.0 builds are made with puts
 /// an AVX instruction in its plain code (`vpxor`), so that without it VPX ends as a table loads, with
-/// Windows' 0xC000001D, betas 1 and 2 alike and in either kind. VPX means to play on any processor
-/// with SSE4.2: off again once a build of it does.
+/// Windows' 0xC000001D, betas 1 and 2 and the release candidates alike, in either kind — a fault of
+/// Microsoft's compiler, VPX's team says, fixed in a version of it not out yet. VPX means to play on
+/// any processor with SSE4.2: off again once a build of it does.
 pub const MADE_FOR_NEEDS_AVX: bool = true;
 
 /// Whether this PC's processor has AVX: Intel's Pentium and Celeron went without it long after its
@@ -772,16 +774,16 @@ pub fn has_avx() -> bool {
 pub const MADE_FOR_LINE: &str = "10.9.0";
 
 /// That build's release on VPX's releases page, and its name there.
-pub const MADE_FOR_TAG: &str = "v10.9.0-7328-01908a0fb";
-pub const MADE_FOR_NAME: &str = "10.9.0 beta 2";
+pub const MADE_FOR_TAG: &str = "v10.9.0-7482-60138bc76";
+pub const MADE_FOR_NAME: &str = "10.9.0 release candidate 4";
 
 /// That build, of either kind, as Get VPX downloads it.
 pub fn made_for(kind: Kind) -> Release {
     // VPX's files as it names them since beta 2: its standalone build plainly, those with its
     // Windows editor `Legacy_<renderer>` (`zip_among`)
     let (start, size, sha256) = match kind {
-        Kind::Regular => ("VPinballX-Legacy_BGFX", 128_282_184, "cfea22c99203daf4489c00a8b9adf69a7814433ecabf79ac3284644e4a646d8b"),
-        Kind::Standalone => ("VPinballX", 123_671_367, "bd078e4e521caf45343747c940f2b003a9378ebe70f330904987cadacdfc1430"),
+        Kind::Regular => ("VPinballX-Legacy_BGFX", 128_705_442, "83c553b56bfc9043da5373cd3742fb43eac00ccc47d9f3996fa038b401bb6067"),
+        Kind::Standalone => ("VPinballX", 124_191_466, "09fcb142f7ee4c2e0f464366eedfa842ff817673636604158d89d9a8437eafb8"),
     };
     let zip = format!("{start}-{}-windows-x64-Release.zip", MADE_FOR_TAG.trim_start_matches('v'));
     Release {
@@ -799,6 +801,41 @@ pub fn made_for(kind: Kind) -> Release {
 /// builds are numbered by VPX's commits, across its lines.
 pub fn older_than_made_for(version: [u16; 4]) -> bool {
     version[..3] >= [10, 8, 1][..] && version[3] < MADE_FOR
+}
+
+/// The first VPX whose score displays take 1 as the screen's white (`b815afb`): a DMD look's dot
+/// brightness 25 by its default before, 0.85 to 2 since, a segment look's 5 before, 2.5 since, and
+/// each now no more than 25 (100 before).
+pub const DISPLAYS_SCALED_FROM: [u16; 4] = [10, 9, 0, 7352];
+
+/// The score displays' brightness VPX's settings set (`[DMD]` `Profile1…7DotBrightness`, `[Alpha]`
+/// `Profile1…8Brightness`) made into the scale of the VPX that plays them now (`to`), where they were
+/// set for one on the other side of build 7352 (`from`): a DMD look's a 25th and a segment look's a
+/// half going to the newer scale, as VPX's team advise for those kept from before, and back going
+/// back; within each VPX's range. None where the settings leave them to VPX.
+pub fn display_brightness_changes(settings: &[(String, String, String)], from: [u16; 4], to: [u16; 4]) -> Vec<vpi_settings::Change> {
+    let newer = to >= DISPLAYS_SCALED_FROM;
+    if (from >= DISPLAYS_SCALED_FROM) == newer {
+        return Vec::new();
+    }
+    let most = if newer { 25.0 } else { 100.0 };
+    let dmd = (1..=7).map(|n| ("DMD", format!("Profile{n}DotBrightness"), 25.0));
+    let segments = (1..=8).map(|n| ("Alpha", format!("Profile{n}Brightness"), 2.0));
+    dmd.chain(segments)
+        .filter_map(|(section, name, factor)| {
+            let level = vpi_settings::get(settings, section, &name)?.trim().parse::<f64>().ok().filter(|l| l.is_finite())?;
+            let level = if newer { level / factor } else { level * factor };
+            Some(vpi_settings::Change::set(section, &name, format!("{:.6}", level.clamp(0.001, most))))
+        })
+        .collect()
+}
+
+/// Whether a VPX plays on while its playfield window hasn't the focus: its builds from 10.9.0's
+/// 7373 (`39720bd03`, "remove automatic pause on focus lost"), which pause only by their Pause action,
+/// their own menu or their editor. Before, VPX paused whenever its window lost the focus, as to a
+/// menu shown over it, and played on once it had it back.
+pub fn plays_on_unfocused(version: [u16; 4]) -> bool {
+    version >= [10, 9, 0, 7373]
 }
 
 /// Whether a VPX's editor empties a folder a table is saved into as a folder (VPX's VPZ folders):
@@ -927,7 +964,7 @@ pub fn newest_automatic(line: &str, kind: Kind) -> Result<Option<Release>, Strin
 }
 
 /// A GitHub API address read through Windows' own `curl.exe`, no sign-in: its HTTP status and body.
-fn github_get(url: &str) -> Result<(u16, String), String> {
+pub(crate) fn github_get(url: &str) -> Result<(u16, String), String> {
     let out = crate::vps::curl()
         .args(["--silent", "--show-error", "--location", "--max-time", "60", "--header", "Accept: application/vnd.github+json", "--write-out", "\\n%{http_code}", url])
         .output()
@@ -1182,6 +1219,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn score_displays_brightness_made_into_the_newer_scale_and_back() {
+        let set = vpi_settings::parse_ini("[DMD]\nProfile1DotBrightness = 25.000000\nProfile2DotBrightness =\nProfile3DotBrightness = 100\n[Alpha]\nProfile1Brightness = 5.000000\nProfile8Brightness = 7\n");
+        let said = |changes: Vec<vpi_settings::Change>| changes.into_iter().map(|c| format!("{} {} {}", c.section, c.name, c.value.unwrap_or_default())).collect::<Vec<_>>();
+        let (beta2, rc4) = ([10, 9, 0, 7328], [10, 9, 0, 7482]);
+        // a 25th and a half going to the newer scale, within its range; one left to VPX untouched
+        assert_eq!(said(display_brightness_changes(&set, beta2, rc4)), ["DMD Profile1DotBrightness 1.000000", "DMD Profile3DotBrightness 4.000000", "Alpha Profile1Brightness 2.500000", "Alpha Profile8Brightness 3.500000"]);
+        // from 10.8.1 the same; back again the other way
+        assert_eq!(display_brightness_changes(&set, [10, 8, 1, 6758], rc4).len(), 4);
+        let newer = vpi_settings::parse_ini("[DMD]\nProfile1DotBrightness = 1\n[Alpha]\nProfile1Brightness = 2.5\n");
+        assert_eq!(said(display_brightness_changes(&newer, rc4, beta2)), ["DMD Profile1DotBrightness 25.000000", "Alpha Profile1Brightness 5.000000"]);
+        // within the same scale, nothing
+        assert!(display_brightness_changes(&set, [10, 9, 0, 7251], beta2).is_empty());
+        assert!(display_brightness_changes(&newer, [10, 9, 0, 7447], rc4).is_empty());
+    }
+
+    #[test]
     fn the_runtime_beside_the_app_looked_for_after_windows_own_folders() {
         let dir = std::env::temp_dir().join(format!("vpi-runtime-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1251,6 +1304,10 @@ mod tests {
             if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("vpinball")) {
                 let imports = imports_of(&std::fs::read(&p).unwrap());
                 println!("{}: {} libraries, missing {:?}", p.display(), imports.len(), missing_libraries(&p, runtime_path().as_deref()));
+                // the version and kind the app tells it by
+                let version = program_version(&p);
+                let standalone = version.map(|version| Vpx { program: p.clone(), version }.standalone());
+                println!("  version {version:?}, standalone {standalone:?}");
             }
         }
     }

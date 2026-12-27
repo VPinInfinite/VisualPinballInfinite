@@ -39,6 +39,18 @@ impl Install {
         Some(Install { folder: folder.to_path_buf(), loader: loader.is_file().then_some(loader) })
     }
 
+    /// The install a folder chosen for it holds: the folder itself; else the one above it (its BAM
+    /// or tables folder chosen); else a folder in it (the one holding Future Pinball's own chosen),
+    /// the first by name.
+    pub fn within(chosen: &Path) -> Option<Install> {
+        if let Some(found) = Install::at(chosen).or_else(|| chosen.parent().and_then(Install::at)) {
+            return Some(found);
+        }
+        let mut inside: Vec<PathBuf> = std::fs::read_dir(chosen).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        inside.sort();
+        inside.iter().find_map(|p| Install::at(p))
+    }
+
     pub fn program(&self) -> PathBuf {
         self.folder.join(PROGRAM)
     }
@@ -462,6 +474,27 @@ mod tests {
         assert!(args[5].starts_with("--use-ini=") && args[5].ends_with("DmdDevice.ini"));
         assert_eq!(args[6..], ["-g", "RetroFlair"]);
         assert_eq!(c.get_current_dir(), Some(dir.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_chosen_for_it_its_own_the_one_above_or_one_in_it() {
+        let dir = std::env::temp_dir().join(format!("vpi-fp-within-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let fp = dir.join("Future Pinball");
+        std::fs::create_dir_all(fp.join("BAM")).unwrap();
+        std::fs::create_dir_all(fp.join("Tables")).unwrap();
+        std::fs::create_dir_all(dir.join("Another")).unwrap();
+        std::fs::write(fp.join(PROGRAM), b"").unwrap();
+        std::fs::write(fp.join("BAM").join("FPLoader.exe"), b"").unwrap();
+        let found = Install { folder: fp.clone(), loader: Some(fp.join("BAM").join("FPLoader.exe")) };
+        // its own folder, its BAM or tables folder, or the folder holding it
+        for chosen in [fp.clone(), fp.join("BAM"), fp.join("Tables"), dir.clone()] {
+            assert_eq!(Install::within(&chosen), Some(found.clone()), "{}", chosen.display());
+        }
+        // a folder with no Future Pinball in or around it
+        assert_eq!(Install::within(&dir.join("Another")), None);
+        assert_eq!(Install::within(&dir.join("Not there")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -19,7 +19,7 @@
 **Future Pinball, Pinball FX, SPIKE 2 and VR**
 - [Future Pinball](Future-Pinball)
 - [Pinball FX](Pinball-FX)
-- [SPIKE 2](SPIKE-2)
+- [SPIKE 2 and VPMU](SPIKE-2)
 - [VR](VR)
 
 **Tables' extras**

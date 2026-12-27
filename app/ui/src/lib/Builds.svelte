@@ -45,22 +45,48 @@
   function fxMode(mode) {
     invoke('fx_set_mode', { id: t.id, mode }).catch((e) => notice(String(e), { kind: 'problem' }));
   }
-  // SPIKE 2 VPX as it is, for this build: offered where its own maps prepare this table for a
-  // Stern game's card
+  // SPIKE 2 VPX as it is, for this build: from its 1.0 offered for a table made for VPMU, which it
+  // pairs with the player's card; before, where its own maps prepare this table for a Stern game's card
   let s2 = $state(null);
   $effect(() => {
     const id = t.id;
     s2 = null;
     if (t.format === 'vpx') invoke('spike2_state', { id }).then((s) => t.id === id && (s2 = s)).catch(() => {});
   });
-  const offerSpike2 = $derived(!t.spike2 && !!s2?.folder && !!s2?.fits?.length);
+  const offerSpike2 = $derived(!t.spike2 && !!s2?.folder && (s2.vpmu ? !!t.vpmu : !!s2?.fits?.length));
   // made again after a choice that makes another build, so it shows what plays this one again
   let withKey = $state(0);
   async function playWith(value) {
     if (value === 'spike2') {
       withKey++;
+      // a table made for VPMU: through SPIKE 2 VPX at once where it's paired there, else paired first
+      if (t.vpmu) {
+        try {
+          if (await invoke('spike2_through', { id: t.id, on: true })) {
+            notice(`${buildLabel(t)} plays through SPIKE 2 VPX from now on${s2?.card ? `, with ${s2.card}` : ''}.`, { kind: 'done' });
+            return;
+          }
+        } catch (e) {
+          notice(String(e), { kind: 'problem' });
+          return;
+        }
+      }
       await withCard();
       return;
+    }
+    // back to VPX from SPIKE 2 VPX
+    if (t.throughSpike2) {
+      try {
+        await invoke('spike2_through', { id: t.id, on: false });
+      } catch (e) {
+        notice(String(e), { kind: 'problem' });
+        return;
+      }
+      if (!value) {
+        withKey++;
+        notice(`${buildLabel(t)} plays in VPX again, its machine in VPMU.`, { kind: 'done' });
+        return;
+      }
     }
     const line = value || null;
     call('set_play_with', { id: t.id, line }, () =>
@@ -72,7 +98,7 @@
   async function withCard() {
     try {
       const began = await invoke('spike2_prepare', { id: t.id });
-      if (began) notice(t.spike2 ? `Changing ${t.short}’s Stern card in SPIKE 2 VPX: the tasks list shows how it’s going.` : `Preparing ${t.short} with your Stern card in SPIKE 2 VPX: the tasks list shows how it’s going. The copy it makes becomes a build of its own.`, { kind: 'info' });
+      if (began) notice(t.spike2 || (t.throughSpike2 && s2?.card) ? `Changing ${t.short}’s Stern card in SPIKE 2 VPX: the tasks list shows how it’s going.` : t.vpmu ? `Pairing ${t.short} with its game in SPIKE 2 VPX: the tasks list shows how it’s going. It plays through SPIKE 2 VPX once it’s done.` : `Preparing ${t.short} with your Stern card in SPIKE 2 VPX: the tasks list shows how it’s going. The copy it makes becomes a build of its own.`, { kind: 'info' });
     } catch (e) {
       notice(String(e), { kind: 'problem' });
     }
@@ -222,19 +248,23 @@
   <div class="with">
     <label for="play-with">Play this table with</label>
     {#key withKey}
-      <select id="play-with" class="select" value={t.spike2 ? 'spike2' : (t.playWith ?? '')} disabled={t.spike2} onchange={(e) => playWith(e.currentTarget.value)}>
+      <select id="play-with" class="select" value={t.spike2 || t.throughSpike2 ? 'spike2' : (t.playWith ?? '')} disabled={t.spike2} onchange={(e) => playWith(e.currentTarget.value)}>
         {#if t.spike2}
           <option value="spike2">SPIKE 2 VPX</option>
         {:else}
           <option value="">VPX {newerLine}</option>
-          {#if (hasOlder && !app.vpxOlder) || t.playWith === '10.8.0'}<option value="10.8.0">VPX 10.8.0</option>{/if}
-          {#if offerSpike2}<option value="spike2">SPIKE 2 VPX, with your Stern card…</option>{/if}
+          <!-- VPMU runs in VPX 10.9 and newer alone -->
+          {#if (!t.vpmu && hasOlder && !app.vpxOlder) || t.playWith === '10.8.0'}<option value="10.8.0">VPX 10.8.0</option>{/if}
+          {#if offerSpike2 || t.throughSpike2}<option value="spike2">{t.vpmu ? 'SPIKE 2 VPX' : 'SPIKE 2 VPX, with your Stern card…'}</option>{/if}
         {/if}
       </select>
     {/key}
     {#if t.spike2}
       <span class="soft">{s2?.card ? `With your Stern card, ${s2.card}.` : s2 && !s2.folder ? 'SPIKE 2 VPX isn’t on this PC.' : s2 ? 'Not paired with its Stern card yet.' : ''}</span>
       {#if s2?.folder}<button type="button" class="btn small ghost" onclick={withCard}>{s2.card ? 'Change its card…' : 'Choose its card…'}</button>{/if}
+    {:else if t.throughSpike2}
+      <span class="soft">{s2?.card ? `Paired with ${s2.card}: SPIKE 2 VPX plays it in VPX with its own settings — the Stern LCD, a cabinet’s lights from the game, VR.` : s2 && !s2.folder ? 'SPIKE 2 VPX isn’t on this PC.' : s2 ? 'Not paired with its game in SPIKE 2 VPX any more.' : ''}</span>
+      {#if s2?.folder}<button type="button" class="btn small ghost" onclick={withCard}>{s2.card ? 'Change its card…' : 'Pair it…'}</button>{/if}
     {:else}
       <span class="soft">{t.playWith ? 'For this build alone, over Settings › Library’s VPX.' : 'Settings › Library’s VPX, as every table plays.'}</span>
     {/if}

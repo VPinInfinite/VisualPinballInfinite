@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$tag = 'v3.8.11'
+$tag = 'v3.8.12'
 $BuildRoot = [IO.Path]::GetFullPath($BuildRoot)
 $src = Join-Path $BuildRoot 'libarchive'
 

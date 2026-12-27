@@ -53,6 +53,7 @@
     { id: 'rated', label: 'Top rated', icon: 'star', list: rated },
     { id: 'played', label: 'Recently played', icon: 'clock', list: played },
     { id: 'added', label: 'Recently added', icon: 'inbox', list: recentlyAdded },
+    { id: 'updates', label: 'Updates on VPS', icon: 'refresh', list: oneEach(V.filter((t) => t.newer)) },
     { id: 'attention', label: 'Needs attention', icon: 'alert', list: oneEach(V.filter(needsAttention)) },
   ]);
 
@@ -135,6 +136,7 @@
     rated: 'Tables you give stars to on their pages gather here, the most stars first.',
     played: 'The tables you play show up here, the latest first.',
     added: 'Tables you add show up here, the newest first.',
+    updates: 'No table here has a newer release on VPS than the one you have.',
     attention: 'Nothing needs attention: every table has what it asks for.',
     'attention:match': 'Every table’s VPS match is confirmed.',
     'attention:missing': 'No table is missing a file it asks for.',

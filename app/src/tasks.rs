@@ -2,7 +2,8 @@
 //! task's words and how far it's come, told to the screens (`tasks`) whenever it changes. A task
 //! may wait its turn (making media, one table at a time) and may have steps, each said done as it
 //! is (hovering shows every task queued and in progress). A task that can be stopped — a download —
-//! is stopped from its line in that list (`task_stop`).
+//! is stopped from its line in that list (`task_stop`). The screens say there what they do
+//! themselves, the wheels they draw (`task_begin`, `task_count`, `task_end`).
 
 use std::sync::{Arc, Mutex};
 
@@ -56,6 +57,11 @@ pub fn waiting(app: &AppHandle, label: impl Into<String>) -> Running {
 }
 
 fn queue(app: &AppHandle, label: impl Into<String>, of: u32, waiting: bool) -> Running {
+    Running { app: app.clone(), id: add(app, label, of, waiting) }
+}
+
+/// A task put in the list: its ID.
+fn add(app: &AppHandle, label: impl Into<String>, of: u32, waiting: bool) -> u64 {
     let id = {
         let tasks = app.state::<Tasks>();
         let mut t = tasks.0.lock().unwrap();
@@ -65,19 +71,32 @@ fn queue(app: &AppHandle, label: impl Into<String>, of: u32, waiting: bool) -> R
         id
     };
     tell(app);
-    Running { app: app.clone(), id }
+    id
+}
+
+/// A task in the list changed, by its ID.
+fn change(app: &AppHandle, id: u64, f: impl FnOnce(&mut Task)) {
+    {
+        let tasks = app.state::<Tasks>();
+        let mut t = tasks.0.lock().unwrap();
+        if let Some(task) = t.1.iter_mut().find(|t| t.id == id) {
+            f(task);
+        }
+    }
+    tell(app);
+}
+
+/// A task out of the list, by its ID, and what stops it.
+fn end(app: &AppHandle, id: u64) {
+    let tasks = app.state::<Tasks>();
+    tasks.0.lock().unwrap().1.retain(|t| t.id != id);
+    tasks.1.lock().unwrap().retain(|(i, _)| *i != id);
+    tell(app);
 }
 
 impl Running {
     fn change(&self, f: impl FnOnce(&mut Task)) {
-        {
-            let tasks = self.app.state::<Tasks>();
-            let mut t = tasks.0.lock().unwrap();
-            if let Some(task) = t.1.iter_mut().find(|t| t.id == self.id) {
-                f(task);
-            }
-        }
-        tell(&self.app);
+        change(&self.app, self.id, f);
     }
 
     /// How far it's come, and what it's doing now, where that changes.
@@ -130,11 +149,31 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let tasks = self.app.state::<Tasks>();
-        tasks.0.lock().unwrap().1.retain(|t| t.id != self.id);
-        tasks.1.lock().unwrap().retain(|(id, _)| *id != self.id);
-        tell(&self.app);
+        end(&self.app, self.id);
     }
+}
+
+/// A task the screens do themselves, the wheels they draw from tables' pictures, said in the list
+/// as the app's own are: begun, `of` steps; its ID, to count and end it by.
+#[tauri::command]
+pub fn task_begin(app: AppHandle, label: String, of: u32) -> u64 {
+    add(&app, label, of, false)
+}
+
+/// How far a task of the screens' own has come: `done` of `of`, and what it's doing now.
+#[tauri::command]
+pub fn task_count(app: AppHandle, id: u64, done: u32, of: u32, label: String) {
+    change(&app, id, |task| {
+        task.done = done;
+        task.of = of;
+        task.label = label;
+    });
+}
+
+/// A task of the screens' own ended.
+#[tauri::command]
+pub fn task_end(app: AppHandle, id: u64) {
+    end(&app, id);
 }
 
 /// A task stopped, as its line in the list asks.

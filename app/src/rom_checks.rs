@@ -106,7 +106,8 @@ fn run(app: &AppHandle) {
         let Some(layout) = st.layout.as_ref() else { return };
         // each set in the folder its table keeps it in: its own `pinmame\roms`, else VPinMAME's
         let mut folders: std::collections::HashMap<String, std::path::PathBuf> = std::collections::HashMap::new();
-        for t in &st.tables {
+        // a machine VPMU runs has VPMU's set, which PinMAME doesn't know: VPMU's app checks it
+        for t in st.tables.iter().filter(|t| !t.read.vpmu) {
             if let (Some(zip), Some(set)) = (&t.holds.rom, &t.holds.rom_set) {
                 folders.entry(set.to_lowercase()).or_insert_with(|| zip.parent().map(std::path::Path::to_path_buf).unwrap_or_default());
             }

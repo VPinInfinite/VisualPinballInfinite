@@ -492,6 +492,9 @@ pub struct TableFacts {
     pub b2s_controller: bool,
     /// Whether it plays through SPIKE 2 VPX (`ScriptFacts::spike2`).
     pub spike2: bool,
+    /// Whether its machine runs in VPMU (`ScriptFacts::vpmu`), and the set it hands VPMU's controller.
+    pub vpmu: bool,
+    pub vpmu_set: Option<String>,
     /// The one of VPX's eight global physics sets it plays (its Physics set property, 1 to 8),
     /// where it plays one in its own values' place.
     pub physics_set: Option<u32>,
@@ -623,7 +626,7 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
     let mut vpx = vpin::vpx::VpxFile::open(file).map_err(|e| e.to_string())?;
     let info = vpx.read_tableinfo().map_err(|e| e.to_string())?;
     let data = vpx.read_gamedata().map_err(|e| e.to_string())?;
-    let ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller, spike2 } = script_facts(&data.code.string);
+    let ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller, spike2, vpmu, vpmu_set } = script_facts(&data.code.string);
     // its parts, for its VR room; a table whose parts can't be read is read without them
     let items = vpx.read_gameitems().ok();
     let vr = vr_facts(&data.code.string, items.as_deref());
@@ -648,6 +651,8 @@ fn read_from(file: std::fs::File, stem: &str, made: Option<i64>) -> Result<Table
         uses_pup,
         b2s_controller,
         spike2,
+        vpmu,
+        vpmu_set,
         physics_set: (data.override_physics > 0).then_some(data.override_physics),
         vr,
     })
@@ -703,6 +708,11 @@ pub struct ScriptFacts {
     /// user's card (`spike2::plays_through`): it needs no ROM, though it loads its system script as
     /// a PinMAME table's script loads VPinMAME's.
     pub spike2: bool,
+    /// Whether its machine runs in VPMU, VPX's add-on for the machines PinMAME doesn't run
+    /// (`vpmu::plays_through`): its game name is VPMU's set, not PinMAME's, where the script hands
+    /// VPMU's controller no other (`vpmu_set`, `vpmu::set_in`).
+    pub vpmu: bool,
+    pub vpmu_set: Option<String>,
 }
 
 /// The script that plays for the table at `path`, as it's kept: the one beside it (`<table>.vbs`),
@@ -990,7 +1000,13 @@ pub fn script_facts(script: &str) -> ScriptFacts {
     // none climbs out of the folder it's for (a table's script is a download's)
     let game_name = GAME_NAME.captures(&script).map(|c| c[1].to_string()).filter(|g| crate::installed::plain_name(g));
     let spike2 = crate::spike2::plays_through(&script);
-    let pinmame = game_name.is_some() && LOAD_VPM.is_match(&script) && !spike2;
+    // a machine VPMU runs isn't PinMAME's, though an older table for it loads VPMU's system script
+    // through `LoadVPMALT`, as one for PinMAME loads VPinMAME's
+    let vpmu = crate::vpmu::plays_through(&script) && !spike2;
+    let pinmame = game_name.is_some() && LOAD_VPM.is_match(&script) && !spike2 && !vpmu;
+    // the set it hands VPMU's controller, which may be another than its game name (a table that keeps
+    // its scores under a name of its own)
+    let vpmu_set = if vpmu { crate::vpmu::set_in(&script) } else { None };
     let pup_names = pup_names(&script, game_name.as_deref());
     let helpers: Vec<String> = helper_scripts(&script).into_iter().filter(|h| crate::installed::plain_name(h)).collect();
     let music: Vec<String> = music_names(&script).into_iter().filter(|m| crate::installed::plain_path(m)).collect();
@@ -1000,7 +1016,7 @@ pub fn script_facts(script: &str) -> ScriptFacts {
     // VPX's `controller.vbs` makes the backglass server the controller, unless the script turns it
     // off; a script may make it so itself
     let b2s_controller = (helpers.iter().any(|h| h.eq_ignore_ascii_case("controller.vbs")) && !B2S_OFF.is_match(&script)) || B2S_CONTROLLER.is_match(&script);
-    ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller, spike2 }
+    ScriptFacts { game_name, pinmame, pup_names, helpers, music, folders, saved_under, uses_pup, b2s_controller, spike2, vpmu, vpmu_set }
 }
 
 /// The game name a script gives, if any.

@@ -622,6 +622,8 @@ pub fn add(app: &AppHandle, choices: Vec<Choice>, already: Already, test: bool) 
     went_in.dedup();
     for file in went_in.iter().filter(|f| !held.contains(f)) {
         crate::web_view::imported(app, file);
+        // or the player's Downloads folder: not offered again, left where it is
+        crate::downloads_watch::imported(app, file);
     }
     // the tables added, and those files were put in place for: each set to play a ROM of its game it
     // has, where the one its script asks for isn't here, once the library's read again (VPX's

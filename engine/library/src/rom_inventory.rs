@@ -27,7 +27,8 @@ pub struct Entry {
     pub zip: Option<PathBuf>,
     pub size: u64,
     /// What it is: `good`, `files missing`, `wrong files`, `needs its parent`, `misnamed`,
-    /// `unknown`, `unreadable`, `not installed`.
+    /// `unknown`, `unreadable`, `not installed`, or `vpmu`: one of the sets VPMU runs, which
+    /// PinMAME doesn't, made from the player's own game software.
     pub status: &'static str,
     /// How it looks — good, warn or bad, as a table page's checks look — and in words.
     pub look: &'static str,
@@ -80,8 +81,9 @@ pub fn identify(found: &[Found], all: &[Set]) -> Option<String> {
 
 /// Every set the library has, and those `tables` ask for (each table with its set, after
 /// VPinMAME's aliases) that aren't there; `all`, every set PinMAME knows with its files
-/// (`roms::all_rom_files`). Sets there first, by name, then those asked for.
-pub fn inventory(layout: &Layout, tables: &[(PathBuf, String)], all: &[Set]) -> Vec<Entry> {
+/// (`roms::all_rom_files`); `vpmu`, the sets VPMU runs (in lower case), told as its own, not read.
+/// Sets there first, by name, then those asked for.
+pub fn inventory(layout: &Layout, tables: &[(PathBuf, String)], all: &[Set], vpmu: &HashSet<String>) -> Vec<Entry> {
     let by_name: HashMap<String, &Set> = all.iter().map(|s| (s.set.to_lowercase(), s)).collect();
     let parent_of = |set: &str| by_name.get(set).and_then(|s| s.parent()).map(str::to_lowercase);
     // VPinMAME's folder, and each table's own
@@ -132,6 +134,11 @@ pub fn inventory(layout: &Layout, tables: &[(PathBuf, String)], all: &[Set]) -> 
                 parent_of: parent_of_tables.clone(),
                 other_version_of: Vec::new(),
             };
+            // one of VPMU's, which PinMAME doesn't run: VPMU's app checks it
+            if vpmu.contains(&name) && !by_name.contains_key(&name) {
+                out.push(entry("vpmu", "good", "A set VPMU runs, made from your own game software: VPMU checks it.".to_string(), None, None));
+                continue;
+            }
             let files = match files_of(&name) {
                 Ok(f) => f,
                 Err(e) => {
@@ -179,6 +186,7 @@ pub fn inventory(layout: &Layout, tables: &[(PathBuf, String)], all: &[Set]) -> 
         ts.sort();
         let s = by_name.get(&set).copied();
         let text = match s {
+            None if vpmu.contains(&set) => format!("A table made for VPMU plays {set}, which isn't made yet: VPMU makes it from your own game software (Make it…, on the table's page)."),
             Some(_) => format!("A table plays {set}, which isn't installed: get it from the table's VPS page."),
             None => format!("A table asks for {set}, which PinMAME doesn't know: its script may name it wrongly (Change the ROM on its page)."),
         };
@@ -410,7 +418,7 @@ mod tests {
         let own = layout.tables.join("Game").join("game.vpx");
         zip(&own.parent().unwrap().join("pinmame").join("roms").join("game_11.zip"), &[("g11.bin", clone_main)]);
         let tables = vec![(layout.tables.join("a.vpx"), "game_11".to_string()), (own.clone(), "game_11".into()), (layout.tables.join("b.vpx"), "other".into())];
-        let list = inventory(&layout, &tables, &all);
+        let list = inventory(&layout, &tables, &all, &HashSet::new());
         // each file of a set, as the page's Files list shows them
         let statuses = |zip: &Path| files_of(zip, &all).unwrap().into_iter().map(|f| (f.name, f.status)).collect::<Vec<_>>();
         let s = |n: &str, st: &'static str| (n.to_string(), st);

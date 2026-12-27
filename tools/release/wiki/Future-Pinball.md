@@ -13,6 +13,8 @@ Settings › Library › **Future Pinball** says where it is, **With BAM** or **
 
 Where it isn't found, **Get Future Pinball with BAM** opens BAM's download page in the app's own browser. Download the installer of Future Pinball with BAM there: it lands in `Downloads\Visual Pinball Infinite`. Run it from there, then **Look again**. **Future Pinball's site** opens its makers' site the same way.
 
+Where the one the app found isn't the one you play, or it wasn't found at all, **Choose Future Pinball's folder…** points it at yours: the folder holding Future Pinball, the one above it or one inside it. The library is read again with its tables. A problem report names the folder it uses.
+
 ## Its tables in your library
 
 Its tables are the ones in its `Tables` folder, and one folder down. Each is matched to its game on the Virtual Pinball Spreadsheet among VPS's Future Pinball table files, for its pictures and facts, and shows in the library with the rest (see [Your library](Your-library)):
@@ -30,7 +32,7 @@ For each game, the app sets Future Pinball up as your settings pages have VPX, a
 - **Screens:** the playfield goes where Settings › Screens puts VPX's playfield, at its size, filling its screen or in a window. Where the backglass shows in a window of its own, Future Pinball's backbox goes there, unless the table plays a PinUP pack, whose screens show instead.
 - **Sound:** Future Pinball's sound plays through the playfield's output in Settings › Sound, and a PinUP pack's through the backglass's.
 - **Keys:** the keys Settings › Controls gives the flippers and the upper flippers, the magna-saves, launching the ball, start, coins 1 to 3 and the three nudges. **Esc** ends the game.
-- **A controller:** its buttons and triggers are passed to Future Pinball as those keys, from every controller connected, while Future Pinball's window is in front. Its menu button opens the pause menu (below).
+- **A controller:** its buttons and triggers are passed to Future Pinball as those keys, from every controller connected, while Future Pinball's window is in front, as Settings › Controls maps them: an Xbox controller, a PlayStation one or any other VPX's settings map. Its menu button opens the pause menu (below).
 - **Its score display:** where DMD Extensions is set up beside Future Pinball, as Future Pinball's guides set it up (`dmdext.exe` and FP Intercept's `OpenGL32.dll` in its folder), it starts with the game, and its virtual DMD shows where Settings › Screens puts the score display; a real DMD panel shows it as DMD Extensions' own settings say. **Its score display through DMD Extensions**, in Settings › Library › Future Pinball, turns it off.
 - **A screen Windows scales** (above 100% in Windows' display settings): Future Pinball is drawn at the screen's own pixels, so it fills the screen rather than run past its edges.
 - **Fullscreen optimizations:** **Turn off fullscreen optimizations**, in Settings › Library › Future Pinball, turns Windows' own setting off for Future Pinball and BAM's loader during its games. Future Pinball's guides set it against stutters in its full screen: leave it unticked unless you see them.

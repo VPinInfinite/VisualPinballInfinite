@@ -268,6 +268,20 @@ pub async fn fp_state() -> Result<FpState, String> {
     .map_err(|e| e.to_string())
 }
 
+/// Future Pinball's folder chosen in Settings › Library, where the one found isn't the player's:
+/// the install it holds (`Install::within`) kept in the settings (`[VPI]` `FuturePinballFolder`),
+/// which come before the folders looked in; the library read again, its Future Pinball tables the
+/// chosen install's.
+#[tauri::command]
+pub async fn fp_set_folder(app: AppHandle, folder: String) -> Result<FpState, String> {
+    let chosen = PathBuf::from(folder.trim());
+    let install = ::library::future_pinball::Install::within(&chosen).ok_or_else(|| format!("Future Pinball isn’t in {}: choose the folder holding {}.", chosen.display(), ::library::future_pinball::PROGRAM))?;
+    vpi_settings::save(&[vpi_settings::Change::set("VPI", "FuturePinballFolder", install.folder.display())]).map_err(|e| e.to_string())?;
+    eprintln!("Future Pinball's folder chosen: {}", install.folder.display());
+    crate::library::start(app);
+    fp_state().await
+}
+
 /// Windows' fullscreen optimizations turned off for Future Pinball's games, or left on (Settings ›
 /// Library): set for each game, put back after.
 #[tauri::command]

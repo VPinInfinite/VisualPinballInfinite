@@ -1,7 +1,8 @@
 <script>
   // The VPS browser: every machine the Virtual Pinball Spreadsheet lists, with its picture, the
-  // catalog's filters — maker, era, machine type, table format, a sort, only machines not in the
-  // library — and "VPS has" chips, the cards' and the side panel's sizes adjustable; the machine chosen
+  // catalog's filters — maker, era, machine type, table format, the site its files are got from, a
+  // sort, only machines not in the library — and "VPS has" chips, the cards' and the side panel's
+  // sizes adjustable; the machine chosen
   // beside the cards with every file VPS lists for it, so there's no need to visit VPS's site. Its
   // search is the top bar's while it shows, apart from the library's. Beside every machine, what's to
   // get for the user's own tables (`VpsYours`) and machines picked for them (`VpsPicks`). A file's Get
@@ -56,6 +57,21 @@
 
   const era = (year) => (!year ? null : year < 1970 ? 'pre70' : year < 1980 ? '1970s' : year < 1990 ? '1980s' : year < 2000 ? '1990s' : '2000s');
 
+  // the sites VPS's files are got from, those most are on by name, as the app tells them
+  const SITES = [
+    ['VPUniverse', 'VPUniverse'],
+    ['VPForums', 'VPForums'],
+    ['Pinball Nirvana', 'Pinball Nirvana'],
+    ['other', 'Other sites'],
+  ];
+  // a machine on a site: its tables of the format shown there, and of each kind VPS must have
+  const tableKind = $derived(vps.format === 'any' ? 'anyTables' : 'tables');
+  const onSite = (m, site) => (m.sites?.[tableKind] || []).includes(site) && vps.has.every((k) => (m.sites?.[k] || []).includes(site));
+  // how many machines have their tables on each site, of the format shown
+  const siteCounts = $derived(Object.fromEntries(SITES.map(([s]) => [s, vps.machines.filter((m) => (m.sites?.[tableKind] || []).includes(s)).length])));
+  // Pinball FX's tables are Steam's: no site to choose
+  const bySite = $derived(vps.site !== 'all' && vps.format !== 'FX');
+
   // the makers, the most machines first
   const makers = $derived.by(() => {
     const counts = new Map();
@@ -74,6 +90,7 @@
         (vps.type === 'all' || m.badge === vps.type) &&
         (!vps.notMine || !m.mine) &&
         vps.has.every((k) => m.has[k] > 0) &&
+        (!bySite || onSite(m, vps.site)) &&
         (!q || [m.name, m.maker, ...m.designers, ...m.authors, ...m.roms, ...m.theme].some(has)),
     );
     const s = vps.sort;
@@ -149,7 +166,7 @@
   }
 
   function clearAll() {
-    Object.assign(vps, { query: '', maker: 'all', era: 'all', type: 'all', format: 'VPX', notMine: false, has: [] });
+    Object.assign(vps, { query: '', maker: 'all', era: 'all', type: 'all', format: 'VPX', site: 'all', notMine: false, has: [] });
   }
 
   // the panel's width, dragged at its edge
@@ -226,6 +243,12 @@
         <option value="FX">Pinball FX tables</option>
         <option value="any">Any format</option>
       </select>
+      {#if vps.format !== 'FX'}
+        <select class="select" bind:value={vps.site} aria-label="Download site" title="Only machines whose tables, and what you’ve ticked under VPS has, are on this site">
+          <option value="all">Any site</option>
+          {#each SITES as [s, label] (s)}<option value={s}>{label} ({siteCounts[s].toLocaleString()})</option>{/each}
+        </select>
+      {/if}
       <select class="select" bind:value={vps.sort} aria-label="Sort by" title="Sort by">
         <option value="newest">Newest release first</option>
         <option value="name">By name</option>
@@ -314,7 +337,7 @@
         </div>
         {#if game}
           <p class="hint">Get shows a file’s page here: sign in on the site, and what you download waits for import.</p>
-          <VpsFiles kinds={game.kinds} bind:open={openKinds} onget={getFile} />
+          <VpsFiles kinds={game.kinds} bind:open={openKinds} onget={getFile} site={bySite ? vps.site : null} />
         {:else}
           <p class="quiet">Looking…</p>
         {/if}

@@ -11,6 +11,8 @@ Two outputs, as in VPX:
 
 Each is Windows' default output, or one you choose by name. A cabinet often sends the playfield's sounds to the speakers or shakers in its body and the backglass's to the speakers in its backbox. One set of speakers can play both. On Windows' default, VPX plays through whatever Windows plays through as a table starts, which Windows can change by itself (a screen with speakers waking up, headphones plugged in): choose your speakers by name to keep them.
 
+**Test**, beside each output, plays a short tone on each of its speakers in turn, saying which one is playing: a 5.1 or 7.1 set's every speaker, so you can tell they're plugged in where they should be. The bass shaker's output has one too.
+
 - **In VPX 10.8.0,** which keeps settings of its own, each game is given these outputs and the volumes too: the table's sounds on the playfield's output, and the machine's sound and a PinUP pack's on the backglass's. In a newer VPX set to play with the classic VPinMAME or PinUP Player (Settings › Library › Its add-ons), their sound plays on the backglass's output the same way.
 - **In Future Pinball's games,** Future Pinball's own sound plays through the playfield's output, and a PinUP pack's through the backglass's: see [Future Pinball](Future-Pinball#playing).
 

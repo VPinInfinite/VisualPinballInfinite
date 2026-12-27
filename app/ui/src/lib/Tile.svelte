@@ -118,6 +118,7 @@
   .tag { padding: 2px 7px; border-radius: 5px; background: var(--tag-bg); color: var(--tag-fg); font-size: 11px; font-weight: 600; }
   .tag.ach { background: rgba(255, 198, 92, 0.14); color: #ffc65c; }
   .tag.vps { background: var(--mark-bg); color: var(--mark-fg); }
+  .tag.update { background: rgba(77, 163, 255, 0.16); color: #8cc8ff; }
   /* what plays it, in the settings pages' tags' colours (ForTag), SPIKE 2 VPX's its own; an edge
      drawn inside, so no tag grows */
   .tag.vpx { background: var(--tag-bg); color: var(--tag-fg); box-shadow: inset 0 0 0 1px #333b6a; }

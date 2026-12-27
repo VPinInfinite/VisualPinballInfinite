@@ -95,6 +95,65 @@ fn outputs() -> Result<Outputs, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("The player's list of sound outputs couldn't be read: {e}"))
 }
 
+/// A tone on each speaker of an output in turn, by our player (`vpi-player --sound-test`), each
+/// speaker told to `playing` as it starts: its number, name, and how many the output has. The
+/// output by its name, else Windows' default.
+pub fn test(output: Option<&str>, playing: &dyn Fn(serde_json::Value)) -> Result<(), String> {
+    use std::io::BufRead;
+    let mut command = Command::new(crate::screens::player()?);
+    command.arg("--sound-test").arg(output.unwrap_or("")).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: the player is a console program; no console shows
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|e| format!("The player couldn't play the test: {e}"))?;
+    let out = child.stdout.take();
+    // what it says of a problem read beside, so neither pipe fills while the other is read
+    let errors = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut said = String::new();
+            let _ = std::io::Read::read_to_string(&mut e, &mut said);
+            said
+        })
+    });
+    // a test that never ends — an output that stops answering — ended after a minute, many
+    // speakers' worth
+    let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+    let (ended, ended_rx) = std::sync::mpsc::channel::<()>();
+    let watch = {
+        let child = child.clone();
+        std::thread::spawn(move || {
+            if ended_rx.recv_timeout(std::time::Duration::from_secs(60)).is_err() {
+                let _ = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).kill();
+            }
+        })
+    };
+    if let Some(out) = out {
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                playing(v);
+            }
+        }
+    }
+    let status = loop {
+        if let Some(s) = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let _ = ended.send(());
+    let _ = watch.join();
+    let said = errors.and_then(|h| h.join().ok()).unwrap_or_default();
+    if status.success() {
+        Ok(())
+    } else {
+        let why = said.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(|l| l.trim_start_matches("vpi-player: ").to_string());
+        Err(why.map_or("The test sound couldn't be played.".into(), |w| format!("The test sound couldn't be played: {w}.")))
+    }
+}
+
 /// The settings as the file has them, each unset one as VPX's own default.
 fn settings_of(entries: &[(String, String, String)]) -> SoundSettings {
     let get = |section: &str, name: &str| vpi_settings::get(entries, section, name).map(|v| vpi_settings::vpx_trim(v).to_string());

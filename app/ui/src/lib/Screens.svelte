@@ -787,6 +787,7 @@
               <p class="note">
                 {#if w.id === 'playfield'}
                   {#if table}Clockwise, for this table, in the {draft.view === 'cabinet' ? 'cabinet' : 'desktop'} view.{:else}Clockwise, for every table, in the {draft.view === 'cabinet' ? 'cabinet' : 'desktop'} view; a table turned in VPX’s own menu (Point Of View) keeps its own.{/if}
+                  {#if draft.view === 'cabinet' && view?.suitsTheScreen}0° (VPX turns it to suit the screen): upright on a portrait screen, a quarter turn on a landscape one.{/if}
                 {:else}
                   Clockwise, inside its window: for a screen mounted on its side that Windows still shows the usual way round.
                 {/if}
